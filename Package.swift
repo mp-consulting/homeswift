@@ -875,7 +875,7 @@ let package = Package(
         .testTarget(
             name: "TapoTests",
             dependencies: [
-                "Homeswift", "HomeswiftPlugin", "HomeswiftNetwork", "HomeswiftAI", "HomeswiftTapo", "HomeswiftFFmpeg",
+                "Homeswift", "HomeswiftPlugin", "HomeswiftNetwork", "HomeswiftAI", "HomeswiftTapo", "HomeswiftFFmpeg", "HomeswiftWebRTC",
                 .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "_CryptoExtras", package: "swift-crypto"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),

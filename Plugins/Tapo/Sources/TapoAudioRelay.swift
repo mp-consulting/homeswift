@@ -27,7 +27,14 @@ final class TapoAudioRelay: Sendable {
 
     /// `clockRate` is the RTP clock of the codec (48000 for Opus, the sample rate for AAC-ELD).
     static func start(target: (address: String, isIPv6: Bool, port: Int), sourcePort: Int, clockRate: Int, key: Data? = nil, restampTo: Int? = nil,
-                      name: String = "Audio", log: Logger) async throws -> TapoAudioRelay {
+                      delay: Duration = TapoAudioRelay.delay, name: String = "Audio", log: Logger) async throws -> TapoAudioRelay {
+        // Restamped packets are encrypted here: without a key for that, no relay (FFmpeg then sends its own SRTP),
+        // never plain audio on the network.
+        var restamp: TapoRTPRestamp?
+        if let restampTo {
+            guard let key, let made = TapoRTPRestamp(key: key, from: clockRate, to: restampTo) else { throw RelayError(description: "no SRTP key to encrypt the restamped audio with") }
+            restamp = made
+        }
         let input = try await UDPSocket.bind(host: "127.0.0.1", port: 0, bufferSize: 512)
         let output: UDPSocket
         do {
@@ -39,28 +46,37 @@ final class TapoAudioRelay: Sendable {
         guard let inputPort = input.localPort else {
             await input.close()
             await output.close()
-            throw RelayError()
+            throw RelayError(description: "the audio relay has no local port")
         }
-        return TapoAudioRelay(input: input, output: output, inputPort: inputPort, target: target, clockRate: clockRate, key: key, restampTo: restampTo, name: name, log: log)
+        return TapoAudioRelay(input: input, output: output, inputPort: inputPort, target: target, clockRate: clockRate, key: key, restamp: restamp,
+                              reportClock: restampTo ?? clockRate, delay: delay, name: name, log: log)
     }
 
     struct RelayError: Error, CustomStringConvertible {
-        var description: String { "the audio relay has no local port" }
+        var description: String
     }
 
     private init(input: UDPSocket, output: UDPSocket, inputPort: Int, target: (address: String, isIPv6: Bool, port: Int), clockRate: Int, key: Data?,
-                 restampTo: Int?, name: String, log: Logger) {
+                 restamp initialRestamp: TapoRTPRestamp?, reportClock: Int, delay: Duration, name: String, log: Logger) {
         self.input = input
         self.output = output
         self.inputPort = inputPort
         let host = target.address, port = target.port
         task = Task {
-            var schedule = TapoRTPSchedule(clockRate: clockRate, delay: Self.delay)
-            // With `restampTo`, FFmpeg sends plain RTP: its timestamps are brought from `clockRate` to that clock, and the
-            // packets encrypted here (SRTP's tag covers the header, so FFmpeg's own SRTP could not be restamped).
-            var restamp = restampTo.flatMap { rate in key.flatMap { TapoRTPRestamp(key: $0, from: clockRate, to: rate) } }
-            // HomeKit's RTCP to this port: its receiver reports say how the audio arrives (debug log).
-            let reports = TapoReceiverReports(key: key, clockRate: clockRate)
+            var schedule = TapoRTPSchedule(clockRate: clockRate, delay: delay)
+            // With a restamp, FFmpeg sends plain RTP: its timestamps are brought to HomeKit's clock and the packets
+            // encrypted here (SRTP's tag covers the header, so FFmpeg's own SRTP could not be restamped).
+            var restamp = initialRestamp
+            // HomeKit's RTCP to this port: its receiver reports say how the audio arrives (debug log), on the clock
+            // the viewer counts in.
+            let reports = TapoReceiverReports(key: key, clockRate: reportClock)
+            // Each packet with the time it came, so one that waited behind the others is known for it.
+            let (arrivals, arrived) = AsyncStream.makeStream(of: (Data, ContinuousClock.Instant).self, bufferingPolicy: .bufferingNewest(512))
+            let reader = Task {
+                for await (data, _) in input.datagrams { arrived.yield((data, .now)) }
+                arrived.finish()
+            }
+            defer { reader.cancel() }
             let drain = Task {
                 for await (data, _) in output.datagrams {
                     if let line = reports.describe(data) { log.debug("\(name): the viewer reports its audio \(line).") }
@@ -69,9 +85,12 @@ final class TapoAudioRelay: Sendable {
             defer { drain.cancel() }
             var sent = 0, worstLate = Duration.zero, worstGap = Duration.zero
             var last: ContinuousClock.Instant?, reported = ContinuousClock.now
-            for await (data, _) in input.datagrams {
+            for await (data, arrival) in arrivals {
                 let bytes = [UInt8](data)
-                let due = schedule.sendTime(for: bytes, now: .now)
+                // Audio that waited too long behind a burst (FFmpeg stalled, then sent it all) is dropped: sent late,
+                // it would keep every packet after it as late.
+                if ContinuousClock.now - arrival > delay + schedule.slack { continue }
+                let due = schedule.sendTime(for: bytes, arrival: arrival)
                 if let due { try? await Task.sleep(until: due, tolerance: .milliseconds(2), clock: .continuous) }
                 guard !Task.isCancelled else { break }
                 var data = data
@@ -103,15 +122,17 @@ final class TapoAudioRelay: Sendable {
     }
 }
 
-/// When each RTP packet goes: `delay` after the first, plus its timestamp's distance from the first's on `clockRate`.
-/// RTCP (types 200 to 204) goes at once. Packets far behind their time (FFmpeg stalled) or far ahead (a timestamp jump)
-/// set a new start, so the relay never piles up lateness nor waits for nothing.
+/// When each RTP packet goes: `delay` after the first came, plus its timestamp's distance from the first's on
+/// `clockRate`. RTCP (types 200 to 204) goes at once. A packet whose time is far before it came (FFmpeg stalled), or
+/// more than `delay + slack` after (a backlog pushed the times out, or the timestamps jumped), sets a new start from
+/// its own arrival, so the relay never piles up lateness nor waits for nothing.
 struct TapoRTPSchedule {
     let clockRate: Int
     let delay: Duration
-    /// How far behind its time a packet may go before the schedule starts again; and how far ahead.
+    /// How far before its arrival a packet's time may be before the schedule starts again.
     var behind: Duration = .milliseconds(300)
-    var ahead: Duration = .seconds(2)
+    /// How much later than `delay` after its arrival a packet may be sent.
+    var slack: Duration = .milliseconds(200)
 
     private var anchor: (time: ContinuousClock.Instant, timestamp: UInt32)?
 
@@ -120,24 +141,24 @@ struct TapoRTPSchedule {
         self.delay = delay
     }
 
-    /// The time to send `packet`, or nil to send it now.
-    mutating func sendTime(for packet: [UInt8], now: ContinuousClock.Instant) -> ContinuousClock.Instant? {
+    /// The time to send `packet`, which came at `arrival`; nil to send it now.
+    mutating func sendTime(for packet: [UInt8], arrival: ContinuousClock.Instant) -> ContinuousClock.Instant? {
         guard packet.count >= 12, packet[0] >> 6 == 2 else { return nil }
         // RTCP shares the port: its packet types are 200 to 204 where RTP has a marker bit and a payload type.
         if (200...204).contains(packet[1]) { return nil }
         let timestamp = UInt32(packet[4]) << 24 | UInt32(packet[5]) << 16 | UInt32(packet[6]) << 8 | UInt32(packet[7])
-        guard let anchor else {
-            self.anchor = (now + delay, timestamp)
-            return now + delay
+        if let anchor {
+            // The distance on the RTP clock, across a wrap of the 32-bit timestamp.
+            let ticks = Int(Int32(bitPattern: timestamp &- anchor.timestamp))
+            let at = anchor.time + .nanoseconds(Int64(ticks) * 1_000_000_000 / Int64(clockRate))
+            if at >= arrival - behind, at <= arrival + delay + slack {
+                // Far from the anchor, the next packet becomes it: the 32-bit distance never overflows on a long stream.
+                if abs(ticks) > 1 << 28 { self.anchor = (at, timestamp) }
+                return at
+            }
         }
-        // The distance on the RTP clock, across a wrap of the 32-bit timestamp.
-        let ticks = Int(Int32(bitPattern: timestamp &- anchor.timestamp))
-        let at = anchor.time + .nanoseconds(Int64(ticks) * 1_000_000_000 / Int64(clockRate))
-        if at < now - behind || at > now + ahead {
-            self.anchor = (now + delay, timestamp)
-            return now + delay
-        }
-        return at
+        anchor = (arrival + delay, timestamp)
+        return arrival + delay
     }
 }
 
@@ -182,7 +203,9 @@ struct TapoRTPRestamp {
     private var context: SRTPContext
     let from: Int
     let to: Int
+    /// A timestamp from FFmpeg and what it became: the others are counted from it.
     private var first: UInt32?
+    private var firstScaled: UInt32 = 0
 
     init?(key: Data, from: Int, to: Int) {
         guard key.count == 30, let context = try? SRTPContext(masterKey: Array(key.prefix(16)), masterSalt: Array(key.suffix(14))) else { return nil }
@@ -195,10 +218,18 @@ struct TapoRTPRestamp {
     mutating func scaled(_ timestamp: UInt32) -> UInt32 {
         guard let first else {
             self.first = timestamp
+            firstScaled = timestamp
             return timestamp
         }
         let ticks = Int64(Int32(bitPattern: timestamp &- first))
-        return first &+ UInt32(truncatingIfNeeded: ticks * Int64(to) / Int64(from))
+        let scaled = firstScaled &+ UInt32(truncatingIfNeeded: ticks * Int64(to) / Int64(from))
+        // Far from the first, and where the scaling is exact, this one becomes the first: the 32-bit distance would
+        // overflow after 12 hours of a stream at 48 kHz.
+        if ticks > 1 << 28, ticks * Int64(to) % Int64(from) == 0 {
+            self.first = timestamp
+            firstScaled = scaled
+        }
+        return scaled
     }
 
     /// The packet restamped and encrypted; nil when it is neither RTP nor RTCP, or cannot be encrypted.

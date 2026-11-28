@@ -82,6 +82,8 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
     private var prepared: [String: Prepared] = [:]
     private var sessions: [String: Session] = [:]
     private var nextToken = 0
+    /// Sessions whose start is under way (the relay is being set up): a stop meanwhile takes them out.
+    private var starting: Set<String> = []
 
     init(name: String, videoIndex: Int, feed: TapoCameraFeed, snapshots: TapoSnapshotStore, ffmpeg: FfmpegOptions, ports: RtpPortAllocator, inputFps: Int,
          audioCodec: AudioStreamingCodecType? = nil, log: Logger) {
@@ -244,7 +246,8 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
     }
 
     private func startStream(_ request: StartStreamRequest) async throws {
-        guard let entry = prepared[request.sessionID] else { throw HAPStatusError(.serviceCommunicationFailure) }
+        guard let entry = prepared.removeValue(forKey: request.sessionID) else { throw HAPStatusError(.serviceCommunicationFailure) }
+        starting.insert(request.sessionID)
         let arguments = Self.arguments(
             videoIndex: videoIndex, request: request, target: (entry.address, entry.isIPv6, entry.videoPort, entry.videoKey, entry.videoSSRC),
             ffmpeg: ffmpeg, inputFps: inputFps, debug: log.logLevel <= .debug)
@@ -269,9 +272,10 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
                 request: request, target: (target.0, target.1, target.2, entry.audioKey, entry.audioSSRC), encoder: encoder,
                 plain: audioRelay != nil && restampTo != nil, debug: log.logLevel <= .debug))
         }
-        // Stopped while the relay started (the stop took the prepared entry and its ports): nothing starts.
-        guard prepared.removeValue(forKey: request.sessionID) != nil else {
+        // Stopped while the relay started: nothing starts, and the ports go back.
+        guard starting.remove(request.sessionID) != nil else {
             await audioRelay?.stop()
+            release(entry)
             return
         }
         // What the viewer asked for, and where it goes: a home hub relays for a viewer away (or on another network).
@@ -404,6 +408,7 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
 
     func stopStream(_ sessionID: String, token: Int? = nil) async {
         if let entry = prepared.removeValue(forKey: sessionID) { release(entry) }
+        starting.remove(sessionID)
         guard let session = sessions[sessionID], token == nil || session.token == token else { return }
         sessions.removeValue(forKey: sessionID)
         session.watcher?.cancel()
@@ -422,5 +427,6 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
         for id in Array(sessions.keys) { await stopStream(id) }
         for entry in prepared.values { release(entry) }
         prepared = [:]
+        starting = []
     }
 }

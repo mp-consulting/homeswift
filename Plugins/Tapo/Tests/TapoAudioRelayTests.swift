@@ -1,6 +1,7 @@
 import Foundation
 import HomeswiftNetwork
 import HomeswiftWebRTC
+import NIOConcurrencyHelpers
 import Testing
 
 @testable import HomeswiftTapo
@@ -16,37 +17,37 @@ struct TapoAudioRelayTests {
         var schedule = TapoRTPSchedule(clockRate: 48_000, delay: .milliseconds(120))
         let now = ContinuousClock.now
         // A burst of three 20 ms packets at once: 120, 140 and 160 ms from now.
-        #expect(schedule.sendTime(for: Self.rtp(timestamp: 1000), now: now) == now + .milliseconds(120))
-        #expect(schedule.sendTime(for: Self.rtp(timestamp: 1960), now: now) == now + .milliseconds(140))
-        #expect(schedule.sendTime(for: Self.rtp(timestamp: 2920), now: now) == now + .milliseconds(160))
+        #expect(schedule.sendTime(for: Self.rtp(timestamp: 1000), arrival: now) == now + .milliseconds(120))
+        #expect(schedule.sendTime(for: Self.rtp(timestamp: 1960), arrival: now) == now + .milliseconds(140))
+        #expect(schedule.sendTime(for: Self.rtp(timestamp: 2920), arrival: now) == now + .milliseconds(160))
         // The next burst, 64 ms later, follows on.
-        #expect(schedule.sendTime(for: Self.rtp(timestamp: 3880), now: now + .milliseconds(64)) == now + .milliseconds(180))
+        #expect(schedule.sendTime(for: Self.rtp(timestamp: 3880), arrival: now + .milliseconds(64)) == now + .milliseconds(180))
     }
 
     @Test func theTimestampWraps() {
         var schedule = TapoRTPSchedule(clockRate: 48_000, delay: .milliseconds(120))
         let now = ContinuousClock.now
-        _ = schedule.sendTime(for: Self.rtp(timestamp: UInt32.max - 479), now: now)
-        #expect(schedule.sendTime(for: Self.rtp(timestamp: 480), now: now) == now + .milliseconds(140))
+        _ = schedule.sendTime(for: Self.rtp(timestamp: UInt32.max - 479), arrival: now)
+        #expect(schedule.sendTime(for: Self.rtp(timestamp: 480), arrival: now) == now + .milliseconds(140))
     }
 
     @Test func rtcpGoesAtOnce() {
         var schedule = TapoRTPSchedule(clockRate: 48_000, delay: .milliseconds(120))
         var report = Self.rtp(timestamp: 0)
         report[1] = 200
-        #expect(schedule.sendTime(for: report, now: .now) == nil)
-        #expect(schedule.sendTime(for: [1, 2, 3], now: .now) == nil)
+        #expect(schedule.sendTime(for: report, arrival: .now) == nil)
+        #expect(schedule.sendTime(for: [1, 2, 3], arrival: .now) == nil)
     }
 
     @Test func aStallOrAJumpStartsAgain() {
         var schedule = TapoRTPSchedule(clockRate: 48_000, delay: .milliseconds(120))
         let now = ContinuousClock.now
-        _ = schedule.sendTime(for: Self.rtp(timestamp: 0), now: now)
+        _ = schedule.sendTime(for: Self.rtp(timestamp: 0), arrival: now)
         // FFmpeg stalled a second: the packet's time is long past, so the schedule starts again from now.
         let late = now + .seconds(1)
-        #expect(schedule.sendTime(for: Self.rtp(timestamp: 960), now: late) == late + .milliseconds(120))
+        #expect(schedule.sendTime(for: Self.rtp(timestamp: 960), arrival: late) == late + .milliseconds(120))
         // A jump of a minute in the timestamps: no minute's wait.
-        #expect(schedule.sendTime(for: Self.rtp(timestamp: 960 + 48_000 * 60), now: late) == late + .milliseconds(120))
+        #expect(schedule.sendTime(for: Self.rtp(timestamp: 960 + 48_000 * 60), arrival: late) == late + .milliseconds(120))
     }
 
     static let key = Data((0..<30).map { UInt8($0) })
@@ -96,32 +97,52 @@ struct TapoAudioRelayTests {
         #expect(reports.describe(Data([1, 2, 3])) == nil)
     }
 
-    /// Bursts of three packets every 60 ms through a real relay come out one every 20 ms.
+    /// A backlog that pushed a packet's time more than the slack past its delay starts the schedule again from it.
+    @Test func aBacklogDoesNotStayLate() {
+        var schedule = TapoRTPSchedule(clockRate: 48_000, delay: .milliseconds(120))
+        let now = ContinuousClock.now
+        _ = schedule.sendTime(for: Self.rtp(timestamp: 0), arrival: now)
+        // 50 packets came at once: the 20th would go 400 ms after the delay.
+        #expect(schedule.sendTime(for: Self.rtp(timestamp: 960 * 20), arrival: now) == now + .milliseconds(120))
+    }
+
+    /// A stream of days: the distances never overflow, in the schedule or the restamping.
+    @Test func aLongStreamKeepsItsPace() throws {
+        var schedule = TapoRTPSchedule(clockRate: 48_000, delay: .milliseconds(120))
+        var restamp = try #require(TapoRTPRestamp(key: Self.key, from: 48_000, to: 24_000))
+        let start = ContinuousClock.now
+        var timestamp: UInt32 = 0, expected: UInt32 = 0
+        // A packet every 10 minutes of stream, for 30 hours: past 2^31 ticks and the 32-bit wrap.
+        let step: UInt32 = 48_000 * 600
+        for index in 0..<180 {
+            let arrival = start + .seconds(600 * index)
+            #expect(schedule.sendTime(for: Self.rtp(timestamp: timestamp), arrival: arrival) == arrival + .milliseconds(120))
+            #expect(restamp.scaled(timestamp) == expected)
+            timestamp &+= step
+            expected &+= step / 2
+        }
+    }
+
+    /// A burst of packets through a real relay arrives whole, in order and spread over their time, not at once.
     @Test func theRelaySpacesABurst() async throws {
         let receiver = try await UDPSocket.bind(host: "127.0.0.1", port: 0, bufferSize: 64)
         let sender = try await UDPSocket.bind(host: "127.0.0.1", port: 0)
         let relay = try await TapoAudioRelay.start(
-            target: ("127.0.0.1", false, try #require(receiver.localPort)), sourcePort: 0, clockRate: 48_000, log: testLogger)
-        let collector = Task { () -> [ContinuousClock.Instant] in
-            var times: [ContinuousClock.Instant] = []
-            for await _ in receiver.datagrams {
-                times.append(.now)
-                if times.count == 12 { break }
-            }
-            return times
+            target: ("127.0.0.1", false, try #require(receiver.localPort)), sourcePort: 0, clockRate: 48_000, delay: .milliseconds(10), log: testLogger)
+        let received = NIOLockedValueBox<[(sequence: UInt8, at: ContinuousClock.Instant)]>([])
+        let collector = Task {
+            for await (data, _) in receiver.datagrams { received.withLockedValue { $0.append((data[3], .now)) } }
         }
-        for burst in 0..<4 {
-            for index in 0..<3 {
-                let number = burst * 3 + index
-                try await sender.send(Data(Self.rtp(timestamp: UInt32(number * 960), sequence: UInt16(number))), to: "127.0.0.1", port: relay.inputPort)
-            }
-            try await Task.sleep(for: .milliseconds(60))
+        // Six packets at once, 10 ms of timestamps apart.
+        for number in 0..<6 {
+            try await sender.send(Data(Self.rtp(timestamp: UInt32(number * 480), sequence: UInt16(number))), to: "127.0.0.1", port: relay.inputPort)
         }
-        let times = await collector.value
-        #expect(times.count == 12)
-        let gaps = zip(times, times.dropFirst()).map { $1 - $0 }
-        // Each about 20 ms; none sent with its neighbour, none 60 ms after it (a loaded machine gets some slack).
-        #expect(gaps.allSatisfy { $0 > .milliseconds(5) && $0 < .milliseconds(50) }, "\(gaps)")
+        #expect(await eventually { received.withLockedValue { $0.count } == 6 })
+        let packets = received.withLockedValue { $0 }
+        #expect(packets.map(\.sequence) == [0, 1, 2, 3, 4, 5])
+        // 50 ms of timestamps from the first to the last: at least most of it on the clock (a busy machine only adds).
+        if let first = packets.first, let last = packets.last { #expect(last.at - first.at >= .milliseconds(35)) }
+        collector.cancel()
         await relay.stop()
         await receiver.close()
         await sender.close()
