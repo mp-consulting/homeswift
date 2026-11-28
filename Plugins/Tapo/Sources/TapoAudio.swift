@@ -257,6 +257,7 @@ struct TapoAudioJitterBuffer {
     var margin: Duration = .milliseconds(60)
     var window: Duration = .seconds(15)
     var catchUp: Duration = .milliseconds(300)
+    var shrinkAfter: Duration = .milliseconds(100)
     var quiet: Double = 400
 
     private var pending = Data()
@@ -343,7 +344,9 @@ struct TapoAudioJitterBuffer {
             silence += Self.frameBytes
             return Data(count: Self.frameBytes)
         }
-        if delay > target + 2 * frameSeconds, pending.count >= 2 * Self.frameBytes, isQuiet(pending.prefix(Self.frameBytes)) {
+        // Only once well behind (`shrinkAfter`): each skip is a small splice, and a target that moves a little with
+        // every burst should not cost one each time.
+        if delay > target + Self.seconds(shrinkAfter), pending.count >= 2 * Self.frameBytes, isQuiet(pending.prefix(Self.frameBytes)) {
             // Further behind than needed: a quiet frame skipped.
             skipFrame()
         }

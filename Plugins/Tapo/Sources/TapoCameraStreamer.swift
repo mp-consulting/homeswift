@@ -68,6 +68,8 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
         var process: FfmpegProcess
         /// The audio's FFmpeg, fed by `audioClock`.
         var audioProcess: FfmpegProcess?
+        /// Paces the audio's packets on their way to HomeKit.
+        var audioRelay: TapoAudioRelay?
         var viewer: Int?
         var pump: Task<Void, Never>?
         /// Releases the camera's audio to FFmpeg in real time (`TapoAudioJitterBuffer`).
@@ -80,6 +82,8 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
     private var prepared: [String: Prepared] = [:]
     private var sessions: [String: Session] = [:]
     private var nextToken = 0
+    /// Sessions whose start is under way (the relay is being set up): a stop meanwhile takes them out.
+    private var starting: Set<String> = []
 
     init(name: String, videoIndex: Int, feed: TapoCameraFeed, snapshots: TapoSnapshotStore, ffmpeg: FfmpegOptions, ports: RtpPortAllocator, inputFps: Int,
          audioCodec: AudioStreamingCodecType? = nil, log: Logger) {
@@ -203,23 +207,28 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
     /// The audio's FFmpeg: the camera's audio as 16 kHz PCM on standard input, released in real time
     /// (`TapoAudioJitterBuffer`), encoded with `encoder` (`audioEncoder`) to HomeKit's audio port as SRTP.
     static func audioArguments(request: StartStreamRequest, target: (address: String, isIPv6: Bool, port: Int, key: Data, ssrc: UInt32),
-                               encoder: [String], debug: Bool) -> [String] {
+                               encoder: [String], plain: Bool = false, debug: Bool) -> [String] {
         let info = request.audio
         let host = target.isIPv6 ? "[\(target.address)]" : target.address
         return ["-hide_banner", "-nostats", "-f", "s16le", "-ar", "\(TapoAudioConverter.outputRate)", "-ac", "1", "-i", "pipe:0", "-map", "0:a:0", "-vn", "-sn", "-dn"]
             + encoder + [
                 "-flags", "+global_header", "-ar", "\(info.sampleRate)k", "-b:a", "\(max(info.maxBitRate, 16))k", "-ac", "\(max(info.channel, 1))",
-                "-payload_type", "\(info.pt)", "-ssrc", "\(target.ssrc)", "-f", "rtp", "-flush_packets", "1",
-                "-srtp_out_suite", "AES_CM_128_HMAC_SHA1_80", "-srtp_out_params", target.key.base64EncodedString(),
-                "srtp://\(host):\(target.port)?rtcpport=\(target.port)&pkt_size=\(audioPacketSize)",
-                "-loglevel", debug ? "level+verbose" : "level+error"]
+                "-payload_type", "\(info.pt)", "-ssrc", "\(target.ssrc)", "-f", "rtp", "-flush_packets", "1"]
+            // Plain RTP to the relay on the loopback, which restamps and encrypts it (`TapoRTPRestamp`); SRTP otherwise.
+            + (plain ? ["rtp://\(host):\(target.port)?rtcpport=\(target.port)&pkt_size=\(audioPacketSize)"]
+                : ["-srtp_out_suite", "AES_CM_128_HMAC_SHA1_80", "-srtp_out_params", target.key.base64EncodedString(),
+                   "srtp://\(host):\(target.port)?rtcpport=\(target.port)&pkt_size=\(audioPacketSize)"])
+            + ["-loglevel", debug ? "level+verbose" : "level+error"]
     }
 
     /// The encoder for HomeKit's audio codec: Opus from libopus, AAC-ELD from libfdk_aac or AudioToolbox; nil when FFmpeg
     /// has none for it.
     static func audioEncoder(_ info: AudioInfo, ffmpeg: FfmpegOptions) -> [String]? {
         switch info.codec {
-        case .opus: return ffmpeg.hasOpusEncoder ? ffmpeg.opusEncoder(packetTime: info.packetTime) : nil
+        case .opus:
+            // Speech at HomeKit's 24 kbit/s: `voip` (SILK, made for it) where the shared arguments ask for `lowdelay`
+            // (CELT alone, which sounds compressed at that rate), for a few milliseconds more of delay.
+            return ffmpeg.hasOpusEncoder ? ffmpeg.opusEncoder(packetTime: info.packetTime).map { $0 == "lowdelay" ? "voip" : $0 } : nil
         case .aacELD:
             let encoder = ffmpeg.audioEncoder()
             return encoder.isEmpty ? nil : encoder + ["-profile:a", "38"]
@@ -238,14 +247,36 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
 
     private func startStream(_ request: StartStreamRequest) async throws {
         guard let entry = prepared.removeValue(forKey: request.sessionID) else { throw HAPStatusError(.serviceCommunicationFailure) }
+        starting.insert(request.sessionID)
         let arguments = Self.arguments(
             videoIndex: videoIndex, request: request, target: (entry.address, entry.isIPv6, entry.videoPort, entry.videoKey, entry.videoSSRC),
             ffmpeg: ffmpeg, inputFps: inputFps, debug: log.logLevel <= .debug)
-        // The audio's own FFmpeg, when the camera offers audio and FFmpeg has an encoder for the codec HomeKit chose.
-        let audioProcess = (audioCodec == nil ? nil : Self.audioEncoder(request.audio, ffmpeg: ffmpeg)).map { encoder in
-            FfmpegProcess(ffmpeg, commandLineArgs: Self.audioArguments(
-                request: request, target: (entry.address, entry.isIPv6, entry.audioPort, entry.audioKey, entry.audioSSRC), encoder: encoder,
-                debug: log.logLevel <= .debug))
+        // The audio's own FFmpeg, when the camera offers audio and FFmpeg has an encoder for the codec HomeKit chose. It
+        // sends to a relay that paces its packets on the way to HomeKit (`TapoAudioRelay`); without one, straight.
+        var audioProcess: FfmpegProcess?
+        var audioRelay: TapoAudioRelay?
+        if audioCodec != nil, let encoder = Self.audioEncoder(request.audio, ffmpeg: ffmpeg) {
+            // FFmpeg counts Opus's RTP timestamps at 48 kHz (RFC 7587); HomeKit, at the sample rate it asked for.
+            let isOpus = request.audio.codec == .opus
+            let clockRate = isOpus ? 48_000 : request.audio.sampleRate * 1000
+            let restampTo = isOpus ? request.audio.sampleRate * 1000 : nil
+            do {
+                audioRelay = try await TapoAudioRelay.start(
+                    target: (entry.address, entry.isIPv6, entry.audioPort), sourcePort: entry.audioReturnPort, clockRate: clockRate, key: entry.audioKey,
+                    restampTo: restampTo, name: name, log: log)
+            } catch {
+                log.warning("\(name): no audio relay (\(error)): the audio goes unpaced.")
+            }
+            let target = audioRelay.map { ("127.0.0.1", false, $0.inputPort) } ?? (entry.address, entry.isIPv6, entry.audioPort)
+            audioProcess = FfmpegProcess(ffmpeg, commandLineArgs: Self.audioArguments(
+                request: request, target: (target.0, target.1, target.2, entry.audioKey, entry.audioSSRC), encoder: encoder,
+                plain: audioRelay != nil && restampTo != nil, debug: log.logLevel <= .debug))
+        }
+        // Stopped while the relay started: nothing starts, and the ports go back.
+        guard starting.remove(request.sessionID) != nil else {
+            await audioRelay?.stop()
+            release(entry)
+            return
         }
         // What the viewer asked for, and where it goes: a home hub relays for a viewer away (or on another network).
         let audioLine = audioProcess == nil ? "no audio" : "\(request.audio.codec == .opus ? "Opus" : "AAC-ELD") at \(request.audio.sampleRate) kHz in \(request.audio.packetTime) ms packets"
@@ -254,7 +285,8 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
         let token = nextToken
         let sessionID = request.sessionID
         let process = FfmpegProcess(ffmpeg, commandLineArgs: arguments)
-        sessions[sessionID] = Session(token: token, process: process, audioProcess: audioProcess, ports: [entry.videoReturnPort, entry.audioReturnPort])
+        sessions[sessionID] = Session(token: token, process: process, audioProcess: audioProcess, audioRelay: audioRelay,
+                                      ports: [entry.videoReturnPort, entry.audioReturnPort])
         process.start()
         // The audio is a bonus: its FFmpeg ending leaves the picture going.
         audioProcess?.start()
@@ -376,12 +408,14 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
 
     func stopStream(_ sessionID: String, token: Int? = nil) async {
         if let entry = prepared.removeValue(forKey: sessionID) { release(entry) }
+        starting.remove(sessionID)
         guard let session = sessions[sessionID], token == nil || session.token == token else { return }
         sessions.removeValue(forKey: sessionID)
         session.watcher?.cancel()
         session.pump?.cancel()
         session.audioClock?.cancel()
         session.audioProcess?.stop()
+        await session.audioRelay?.stop()
         if let viewer = session.viewer { await feed.leave(viewer) }
         await session.socket?.close()
         session.process.stop()
@@ -393,5 +427,6 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
         for id in Array(sessions.keys) { await stopStream(id) }
         for entry in prepared.values { release(entry) }
         prepared = [:]
+        starting = []
     }
 }

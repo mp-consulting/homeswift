@@ -111,7 +111,11 @@ accessories in the Home app, which lose their rooms and automations.
   AAC-ELD (libfdk_aac, or AudioToolbox on a Mac, whose 512-sample frames the Home app plays crackling). With neither encoder, the camera has no microphone in the Home app. The
   camera's audio comes in bursts, so it is held in a jitter buffer that adapts to them (about 0.2 to 0.3 s behind the
   camera on a steady connection, more on a bursty one) and grows or shrinks only in quiet moments; the Home app's audio
-  has an FFmpeg of its own, so the picture's stalls never stall it. The web UI's live view carries it as AAC.
+  has an FFmpeg of its own, so the picture's stalls never stall it. The web UI's live view carries it as AAC. Opus goes to HomeKit through a relay in the plugin, which sends
+  a packet every 20 ms (FFmpeg sends them in clumps) and counts their timestamps at the sample rate HomeKit asked for
+  (FFmpeg counts at 48 kHz, which an iPhone plays cut). A phone that has no sound after an update that changed the
+  codec (the log's stream line says it asked for AAC-ELD) reads the new one once its bridge is removed from the Home
+  app and added again.
 - The password is sent as the camera asks for it (its SHA-256, then its MD5 once on a new connection), never in clear,
   and neither the password, its hashes nor the session's keys are logged. A refused password is reported once and not
   tried again until the next view.
