@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.38.3] - 2026-11-28
+
 ### Fixed
 
 - Tapo cameras: the Home app's sound on an iPhone was cut every moment. FFmpeg counts Opus's RTP timestamps at 48 kHz
