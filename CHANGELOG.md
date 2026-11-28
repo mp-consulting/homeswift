@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.38.2] - 2026-11-28
+
 ### Fixed
 
 - Tapo cameras: no sound in the Home app when a home hub asked for 60 ms Opus packets at 24 kHz. Those
