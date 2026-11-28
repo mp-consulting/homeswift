@@ -49,6 +49,31 @@ import Testing
         await restarted.stop()
     }
 
+    /// A camera that offers another audio codec (TLVs as base64 strings, as the camera code writes them): a
+    /// controller reads the stream configurations once, with the database, and no event says they changed, so they
+    /// count as structure. Other values never do.
+    @Test func aCamerasStreamConfigurationsBumpTheNumber() async throws {
+        func camera(audio: String, brightness: Int = 0) -> Accessory {
+            let stream = Service(.cameraRTPStreamManagement, name: "Camera")
+            stream.characteristic(.supportedAudioStreamConfiguration).value = .string(audio)
+            let light = Service(.lightbulb, name: "Light", optional: [.brightness])
+            light.characteristic(.brightness).value = .int(brightness)
+            return Accessory(id: "camera", name: "Camera", category: .ipCamera, services: [stream, light])
+        }
+        let server = try HAPServer(
+            bridge: Accessory(id: "bridge", name: "Test Bridge", category: .bridge, services: []), accessories: [camera(audio: "AAC-ELD")],
+            storage: MemoryStorage(), options: .init(port: 0, advertise: false, logger: testLogger))
+        try await server.start()
+        #expect(configurationNumber(server) == "1")
+        // Another brightness: a value, nothing for the number.
+        try server.add(camera(audio: "AAC-ELD", brightness: 50))
+        #expect(configurationNumber(server) == "1")
+        // Opus where it offered AAC-ELD: a bump, as a change of shape.
+        try server.add(camera(audio: "Opus"))
+        #expect(configurationNumber(server) == "2")
+        await server.stop()
+    }
+
     /// HomeKit takes 150 accessories from a bridge, itself included: those added last wait outside, and come in as
     /// others leave.
     @Test func aBridgeServesAtMost149Accessories() async throws {

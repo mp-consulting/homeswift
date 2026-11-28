@@ -339,7 +339,7 @@ let package = Package(
         .target(
             name: "HomeswiftTapo",
             dependencies: [
-                "Homeswift", "HomeswiftPlugin", "HomeswiftNetwork", "HomeswiftAI", "HomeswiftFFmpeg",
+                "Homeswift", "HomeswiftPlugin", "HomeswiftNetwork", "HomeswiftAI", "HomeswiftFFmpeg", "HomeswiftWebRTC",
                 .product(name: "Crypto", package: "swift-crypto"),
                 // AES-CBC and RSA with PKCS#1 v1.5, which the devices' protocols use.
                 .product(name: "_CryptoExtras", package: "swift-crypto"),

@@ -289,6 +289,21 @@ struct TapoAudioTests {
         #expect(result.exitCode == 0, "\(String(decoding: result.stderr, as: UTF8.self))")
     }
 
+    /// To the relay, FFmpeg sends plain RTP (the relay restamps and encrypts it); Opus runs in its speech mode.
+    @Test func plainRTPForTheRelayAndOpusForSpeech() throws {
+        let arguments = TapoCameraStreamer.audioArguments(
+            request: Self.request, target: ("127.0.0.1", false, 50002, Data(repeating: 2, count: 30), 22), encoder: ["-codec:a", "libopus"], plain: true,
+            debug: false)
+        #expect(arguments.contains("rtp://127.0.0.1:50002?rtcpport=50002&pkt_size=1316"))
+        #expect(!arguments.contains("-srtp_out_params"))
+        let ffmpeg = FfmpegOptions(FfmpegOptionsConfig(
+            codecSupport: FfmpegCodecs(ffmpegExec: "ffmpeg", log: testLogger), hardwareDecoding: false, hardwareTranscoding: false, log: testLogger, name: { "Tapo" }))
+        if ffmpeg.hasOpusEncoder {
+            let encoder = try #require(TapoCameraStreamer.audioEncoder(Self.request.audio, ffmpeg: ffmpeg))
+            #expect(encoder.contains("voip") && !encoder.contains("lowdelay"))
+        }
+    }
+
     @Test func theVideosFFmpegHasNoAudio() {
         let arguments = TapoCameraStreamer.arguments(
             videoIndex: 0, request: Self.request, target: ("10.0.0.2", false, 50000, Data(repeating: 1, count: 30), 11),

@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Tapo cameras: the Home app's sound on an iPhone was cut every moment. FFmpeg counts Opus's RTP timestamps at 48 kHz
+  and HomeKit at the sample rate it asked for, so an iPhone took the audio for twice as fast as it was; the plugin now
+  restamps the packets, and sends them one every 20 ms where FFmpeg sent three or four at once. Opus runs in its
+  speech mode, which sounds less compressed at HomeKit's 24 kbit/s, and the jitter buffer splices less often.
+- A camera that offers another codec than before (a plugin update: Opus where it offered AAC-ELD) raises the bridge's
+  configuration number, for controllers to read its stream configurations again. An iPhone that still asks for the
+  old codec needs the camera's bridge removed from the Home app and added again.
+
 ## [0.38.2] - 2026-11-28
 
 ### Fixed

@@ -603,8 +603,17 @@ public final class HAPServer: @unchecked Sendable {
         state.hashBehind = false
     }
 
+    /// Values that count as structure: a controller reads a camera's stream configurations once, with the database,
+    /// and no event tells it they changed (they are read-only and send none). A camera that offers another codec (a
+    /// plugin update: Opus where it offered AAC-ELD) must raise the configuration number, or iOS keeps asking for the
+    /// codec it remembers.
+    static let structuralValues: Set<HAPUUID> = [
+        CharacteristicType.supportedVideoStreamConfiguration.uuid, CharacteristicType.supportedAudioStreamConfiguration.uuid,
+        CharacteristicType.supportedRTPConfiguration.uuid,
+    ]
+
     private func databaseHash(_ state: State) -> String {
-        let structure = database(accessories: state.accessories, hidden: state.outOfHomeKit, includeValues: false)
+        let structure = database(accessories: state.accessories, hidden: state.outOfHomeKit, includeValues: false, structuralValues: true)
         var json = JSONWriter(capacity: 64 * 1024)
         structure.write(to: &json)
         return Secrets.hex(SHA256.hash(data: json.bytes))
@@ -642,7 +651,7 @@ public final class HAPServer: @unchecked Sendable {
     /// One accessory's part of the hashed database: its aid, services, characteristics and their metadata.
     private func structure(of accessory: Accessory) -> [UInt8] {
         var json = JSONWriter(capacity: 2048)
-        database(accessories: [accessory.aid: accessory], hidden: [], includeValues: false).write(to: &json)
+        database(accessories: [accessory.aid: accessory], hidden: [], includeValues: false, structuralValues: true).write(to: &json)
         return json.bytes
     }
 
@@ -687,14 +696,15 @@ public final class HAPServer: @unchecked Sendable {
     }
 
     /// Mirrored accessories (`Accessory.mirroredFrom`) stay out, HomeKit has them already, and those `hidden` from it.
-    private func database(accessories: [Int: Accessory], hidden: Set<String>, includeValues: Bool) -> AccessoryDatabase {
+    /// `structuralValues` adds the values of `structuralValues`'s characteristics without the others' (the hash's).
+    private func database(accessories: [Int: Accessory], hidden: Set<String>, includeValues: Bool, structuralValues: Bool = false) -> AccessoryDatabase {
         var holes: [Characteristic]?
-        return database(accessories: accessories, hidden: hidden, includeValues: includeValues, holes: &holes)
+        return database(accessories: accessories, hidden: hidden, includeValues: includeValues, structuralValues: structuralValues, holes: &holes)
     }
 
     /// With `holes`, each readable characteristic gets a hole for its value (`DatabaseTemplate`), and is appended.
     private func database(
-        accessories: [Int: Accessory], hidden: Set<String>, includeValues: Bool, holes: inout [Characteristic]?
+        accessories: [Int: Accessory], hidden: Set<String>, includeValues: Bool, structuralValues: Bool = false, holes: inout [Characteristic]?
     ) -> AccessoryDatabase {
         AccessoryDatabase(accessories: accessories.filter { $0.value.mirroredFrom == nil && !hidden.contains($0.value.id) }.sorted { $0.key < $1.key }.map { aid, accessory in
             // A link names a service of the same accessory: one moved to another (Separate Functions) is left out.
@@ -705,7 +715,8 @@ public final class HAPServer: @unchecked Sendable {
                     iid: service.iid,
                     type: service.type.uuid.shortForm,
                     characteristics: service.characteristics.map {
-                        var entry = CharacteristicJSON(describing: $0, includeValue: includeValues, includeMeta: true)
+                        let value = includeValues || (structuralValues && Self.structuralValues.contains($0.type.uuid))
+                        var entry = CharacteristicJSON(describing: $0, includeValue: value, includeMeta: true)
                         if holes != nil, $0.type.permissions.contains(.pairedRead) {
                             entry.valueHole = true
                             holes?.append($0)
