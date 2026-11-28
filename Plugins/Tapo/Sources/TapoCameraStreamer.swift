@@ -247,7 +247,9 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
                 request: request, target: (entry.address, entry.isIPv6, entry.audioPort, entry.audioKey, entry.audioSSRC), encoder: encoder,
                 debug: log.logLevel <= .debug))
         }
-        log.info("\(name): streaming \(request.video.width) x \(request.video.height) at \(request.video.fps) fps.")
+        // What the viewer asked for, and where it goes: a home hub relays for a viewer away (or on another network).
+        let audioLine = audioProcess == nil ? "no audio" : "\(request.audio.codec == .opus ? "Opus" : "AAC-ELD") at \(request.audio.sampleRate) kHz in \(request.audio.packetTime) ms packets"
+        log.info("\(name): streaming \(request.video.width) x \(request.video.height) at \(request.video.fps) fps to \(entry.address), \(audioLine).")
         nextToken += 1
         let token = nextToken
         let sessionID = request.sessionID
