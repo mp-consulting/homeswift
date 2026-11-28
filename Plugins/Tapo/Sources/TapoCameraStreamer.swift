@@ -195,6 +195,11 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
         return arguments
     }
 
+    /// The largest RTP packet of audio. An Opus packet is one frame of the packet time HomeKit asks for, up to 60 ms
+    /// (a home hub asks for 60 ms at 24 kHz: about 180 bytes at 24 kbit/s, more on a busy moment), and FFmpeg's RTP
+    /// muxer ends the stream on a packet larger than its payload size, as 188 bytes (162 of payload) did.
+    static let audioPacketSize = 1316
+
     /// The audio's FFmpeg: the camera's audio as 16 kHz PCM on standard input, released in real time
     /// (`TapoAudioJitterBuffer`), encoded with `encoder` (`audioEncoder`) to HomeKit's audio port as SRTP.
     static func audioArguments(request: StartStreamRequest, target: (address: String, isIPv6: Bool, port: Int, key: Data, ssrc: UInt32),
@@ -206,7 +211,7 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
                 "-flags", "+global_header", "-ar", "\(info.sampleRate)k", "-b:a", "\(max(info.maxBitRate, 16))k", "-ac", "\(max(info.channel, 1))",
                 "-payload_type", "\(info.pt)", "-ssrc", "\(target.ssrc)", "-f", "rtp", "-flush_packets", "1",
                 "-srtp_out_suite", "AES_CM_128_HMAC_SHA1_80", "-srtp_out_params", target.key.base64EncodedString(),
-                "srtp://\(host):\(target.port)?rtcpport=\(target.port)&pkt_size=188",
+                "srtp://\(host):\(target.port)?rtcpport=\(target.port)&pkt_size=\(audioPacketSize)",
                 "-loglevel", debug ? "level+verbose" : "level+error"]
     }
 
@@ -242,7 +247,9 @@ actor TapoCameraStreamer: CameraStreamingDelegate {
                 request: request, target: (entry.address, entry.isIPv6, entry.audioPort, entry.audioKey, entry.audioSSRC), encoder: encoder,
                 debug: log.logLevel <= .debug))
         }
-        log.info("\(name): streaming \(request.video.width) x \(request.video.height) at \(request.video.fps) fps.")
+        // What the viewer asked for, and where it goes: a home hub relays for a viewer away (or on another network).
+        let audioLine = audioProcess == nil ? "no audio" : "\(request.audio.codec == .opus ? "Opus" : "AAC-ELD") at \(request.audio.sampleRate) kHz in \(request.audio.packetTime) ms packets"
+        log.info("\(name): streaming \(request.video.width) x \(request.video.height) at \(request.video.fps) fps to \(entry.address), \(audioLine).")
         nextToken += 1
         let token = nextToken
         let sessionID = request.sessionID

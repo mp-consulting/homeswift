@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Tapo cameras: no sound in the Home app when a home hub asked for 60 ms Opus packets at 24 kHz. Those
+  packets did not fit in the 188-byte RTP packets the audio's FFmpeg made, and it ended at once; audio packets now
+  go up to 1316 bytes.
+
 ## [0.38.1] - 2026-11-28
 
 ### Fixed

@@ -265,7 +265,28 @@ struct TapoAudioTests {
         let line = arguments.joined(separator: " ")
         #expect(line.hasPrefix("-hide_banner -nostats -f s16le -ar 16000 -ac 1 -i pipe:0 -map 0:a:0 -vn -sn -dn -codec:a libopus"))
         #expect(line.contains("-flags +global_header -ar 16k -b:a 24k -ac 1 -payload_type 110 -ssrc 22"))
-        #expect(line.contains("-srtp_out_params \(Data(repeating: 2, count: 30).base64EncodedString()) srtp://10.0.0.2:50002?rtcpport=50002&pkt_size=188"))
+        #expect(line.contains("-srtp_out_params \(Data(repeating: 2, count: 30).base64EncodedString()) srtp://10.0.0.2:50002?rtcpport=50002&pkt_size=1316"))
+    }
+
+    /// What a home hub asks for, 60 ms of Opus at 24 kHz, run through FFmpeg: a packet over the RTP payload size
+    /// used to end the audio's FFmpeg at its first loud frame (exit 234). Needs an FFmpeg with libopus.
+    @Test func sixtyMillisecondsOfOpusFitInAPacket() async throws {
+        let codecs = FfmpegCodecs(ffmpegExec: "ffmpeg", log: testLogger)
+        guard await codecs.probe(), codecs.hasEncoder("opus", "libopus") else { return }
+        var request = Self.request
+        request.audio.sampleRate = 24
+        request.audio.packetTime = 60
+        let ffmpeg = FfmpegOptions(FfmpegOptionsConfig(codecSupport: codecs, hardwareDecoding: false, hardwareTranscoding: false, log: testLogger, name: { "Tapo" }))
+        let encoder = try #require(TapoCameraStreamer.audioEncoder(request.audio, ffmpeg: ffmpeg))
+        let arguments = TapoCameraStreamer.audioArguments(
+            request: request, target: ("127.0.0.1", false, 9, Data(repeating: 3, count: 30), 5), encoder: encoder, debug: false)
+        // Two seconds of a loud 440 Hz tone.
+        let tone = (0..<32000).flatMap { index -> [UInt8] in
+            let sample = Int16(20000 * sin(Double(index) * 2 * .pi * 440 / 16000))
+            return [UInt8(truncatingIfNeeded: sample), UInt8(truncatingIfNeeded: sample >> 8)]
+        }
+        let result = try #require(await FfmpegExec(ffmpeg, commandLineArgs: arguments).exec(Data(tone), timeout: 20_000))
+        #expect(result.exitCode == 0, "\(String(decoding: result.stderr, as: UTF8.self))")
     }
 
     @Test func theVideosFFmpegHasNoAudio() {
