@@ -203,7 +203,9 @@ struct TahomaPluginTests {
                 states: [("ovp:MainOperationState", 3, "on"), ("ovp:ModeChangeState", 3, "heating"), ("core:TargetTemperatureState", 2, 21),
                          ("ovp:RoomTemperatureState", 2, 19)]),
         ])
-        let environment = TestEnvironment(server: server)
+        // At full scale: 500 ms of gathering, room enough on a loaded machine for a mode and a target written 1 ms apart
+        // to stay one globalControl (at 0.01, a 5 ms stall between them made two).
+        let environment = TestEnvironment(server: server, timeScale: 1)
         let host = try await environment.start()
         #expect(await eventually { host.accessory(heatPumpURL) != nil })
 
