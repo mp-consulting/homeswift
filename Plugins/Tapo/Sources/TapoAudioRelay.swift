@@ -25,9 +25,11 @@ final class TapoAudioRelay: Sendable {
     /// The port FFmpeg sends its SRTP and SRTCP to.
     let inputPort: Int
 
-    /// `clockRate` is the RTP clock of the codec (48000 for Opus, the sample rate for AAC-ELD).
+    /// `clockRate` is the RTP clock of the codec (48000 for Opus, the sample rate for AAC-ELD). A packet that waited more
+    /// than `delay + slack` in the relay is dropped (tests give a stalled runner room).
     static func start(target: (address: String, isIPv6: Bool, port: Int), sourcePort: Int, clockRate: Int, key: Data? = nil, restampTo: Int? = nil,
-                      delay: Duration = TapoAudioRelay.delay, name: String = "Audio", log: Logger) async throws -> TapoAudioRelay {
+                      delay: Duration = TapoAudioRelay.delay, slack: Duration = TapoRTPSchedule.defaultSlack, name: String = "Audio",
+                      log: Logger) async throws -> TapoAudioRelay {
         // Restamped packets are encrypted here: without a key for that, no relay (FFmpeg then sends its own SRTP),
         // never plain audio on the network.
         var restamp: TapoRTPRestamp?
@@ -49,7 +51,7 @@ final class TapoAudioRelay: Sendable {
             throw RelayError(description: "the audio relay has no local port")
         }
         return TapoAudioRelay(input: input, output: output, inputPort: inputPort, target: target, clockRate: clockRate, key: key, restamp: restamp,
-                              reportClock: restampTo ?? clockRate, delay: delay, name: name, log: log)
+                              reportClock: restampTo ?? clockRate, delay: delay, slack: slack, name: name, log: log)
     }
 
     struct RelayError: Error, CustomStringConvertible {
@@ -57,13 +59,14 @@ final class TapoAudioRelay: Sendable {
     }
 
     private init(input: UDPSocket, output: UDPSocket, inputPort: Int, target: (address: String, isIPv6: Bool, port: Int), clockRate: Int, key: Data?,
-                 restamp initialRestamp: TapoRTPRestamp?, reportClock: Int, delay: Duration, name: String, log: Logger) {
+                 restamp initialRestamp: TapoRTPRestamp?, reportClock: Int, delay: Duration, slack: Duration, name: String, log: Logger) {
         self.input = input
         self.output = output
         self.inputPort = inputPort
         let host = target.address, port = target.port
         task = Task {
             var schedule = TapoRTPSchedule(clockRate: clockRate, delay: delay)
+            schedule.slack = slack
             // With a restamp, FFmpeg sends plain RTP: its timestamps are brought to HomeKit's clock and the packets
             // encrypted here (SRTP's tag covers the header, so FFmpeg's own SRTP could not be restamped).
             var restamp = initialRestamp
@@ -132,7 +135,8 @@ struct TapoRTPSchedule {
     /// How far before its arrival a packet's time may be before the schedule starts again.
     var behind: Duration = .milliseconds(300)
     /// How much later than `delay` after its arrival a packet may be sent.
-    var slack: Duration = .milliseconds(200)
+    var slack: Duration = defaultSlack
+    static let defaultSlack: Duration = .milliseconds(200)
 
     private var anchor: (time: ContinuousClock.Instant, timestamp: UInt32)?
 

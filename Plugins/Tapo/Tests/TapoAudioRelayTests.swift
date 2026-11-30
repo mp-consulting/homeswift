@@ -123,25 +123,31 @@ struct TapoAudioRelayTests {
         }
     }
 
-    /// A burst of packets through a real relay arrives whole, in order and spread over their time, not at once.
+    /// A burst of packets through a real relay arrives whole, in order and spread over their time, not at once. The
+    /// slack is long: a runner stalled after the burst came would otherwise have the relay drop it as stale.
     @Test func theRelaySpacesABurst() async throws {
         let receiver = try await UDPSocket.bind(host: "127.0.0.1", port: 0, bufferSize: 64)
         let sender = try await UDPSocket.bind(host: "127.0.0.1", port: 0)
         let relay = try await TapoAudioRelay.start(
-            target: ("127.0.0.1", false, try #require(receiver.localPort)), sourcePort: 0, clockRate: 48_000, delay: .milliseconds(10), log: testLogger)
+            target: ("127.0.0.1", false, try #require(receiver.localPort)), sourcePort: 0, clockRate: 48_000, delay: .milliseconds(10),
+            slack: .seconds(30), log: testLogger)
         let received = NIOLockedValueBox<[(sequence: UInt8, at: ContinuousClock.Instant)]>([])
         let collector = Task {
             for await (data, _) in receiver.datagrams { received.withLockedValue { $0.append((data[3], .now)) } }
         }
         // Six packets at once, 10 ms of timestamps apart.
+        let start = ContinuousClock.now
         for number in 0..<6 {
             try await sender.send(Data(Self.rtp(timestamp: UInt32(number * 480), sequence: UInt16(number))), to: "127.0.0.1", port: relay.inputPort)
         }
         #expect(await eventually { received.withLockedValue { $0.count } == 6 })
         let packets = received.withLockedValue { $0 }
         #expect(packets.map(\.sequence) == [0, 1, 2, 3, 4, 5])
-        // 50 ms of timestamps from the first to the last: at least most of it on the clock (a busy machine only adds).
-        if let first = packets.first, let last = packets.last { #expect(last.at - first.at >= .milliseconds(35)) }
+        // Each is held until its time, the 10 ms delay plus its timestamp's 10 ms steps: none comes sooner. Bounds from the
+        // burst's start, not gaps between arrivals: a stalled runner reads the socket late, all at once, so only adds.
+        for (index, packet) in packets.enumerated() {
+            #expect(packet.at - start >= .milliseconds(10 + 10 * index), "packet \(index)")
+        }
         collector.cancel()
         await relay.stop()
         await receiver.close()
