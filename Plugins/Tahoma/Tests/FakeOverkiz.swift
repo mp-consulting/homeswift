@@ -276,26 +276,30 @@ final class TestEnvironment: Sendable {
     let server: FakeOverkiz
     let gateways: FakeGateways
     let timeScale: Double
+    /// An execution's timeout: 30 s, so a stalled runner reads its COMPLETED event first; nil scales the plugin's 120 s.
+    let executionTimeout: Duration?
     private let plugins = NIOLockedValueBox<[TahomaPlugin]>([])
     let localPins = NIOLockedValueBox<[String?]>([])
 
-    init(server: FakeOverkiz = FakeOverkiz(), gateways: [GatewayAnnouncement] = [], timeScale: Double = 0.01) {
+    init(server: FakeOverkiz = FakeOverkiz(), gateways: [GatewayAnnouncement] = [], timeScale: Double = 0.01,
+         executionTimeout: Duration? = .seconds(30)) {
         self.server = server
         self.gateways = FakeGateways(gateways)
         self.timeScale = timeScale
+        self.executionTimeout = executionTimeout
     }
 
     var plugin: TahomaPlugin? { plugins.withLockedValue { $0.last } }
 
     var dependencies: TahomaPlugin.Dependencies {
-        let server = server, gateways = gateways, pins = localPins
+        let server = server, gateways = gateways, pins = localPins, executionTimeout = executionTimeout
         return TahomaPlugin.Dependencies(
             cloudHTTP: server,
             localHTTP: { pin in
                 pins.withLockedValue { $0.append(pin) }
                 return server
             },
-            browseGateways: { _, _ in gateways.browse() }, timeScale: timeScale, now: { Date() })
+            browseGateways: { _, _ in gateways.browse() }, timeScale: timeScale, executionTimeout: executionTimeout, now: { Date() })
     }
 
     nonisolated(unsafe) static let account: [String: Any] = ["user": "user@example.com", "password": "secret", "preferLocalAPI": false, "pollingPeriod": 10]

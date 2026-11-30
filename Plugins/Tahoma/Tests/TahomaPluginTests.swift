@@ -396,7 +396,8 @@ struct TahomaPluginTests {
     }
 
     @Test func anExecutionWithoutEventsTimesOut() async throws {
-        let environment = TestEnvironment()
+        // The plugin's 120 s at the time scale: 1.2 s.
+        let environment = TestEnvironment(executionTimeout: nil)
         let host = try await environment.start()
         #expect(await eventually { host.accessory(shutter) != nil })
         let covering = try #require(host.accessory(shutter)?.service(.windowCovering))
