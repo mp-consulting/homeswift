@@ -73,6 +73,24 @@ public final class TaskBag: Sendable {
     }
 }
 
+/// The time a timer runs on: how long since an origin, and a sleep. The bridge's is `.continuous`; a test moves a
+/// manual clock (`HomeswiftNetworkTestSupport`'s `ManualClock`), so what a debounce or a gathering lets through depends
+/// on the order of what happens, never on how busy the machine is.
+public struct TimerClock: Sendable {
+    public var now: @Sendable () -> Duration
+    public var sleep: @Sendable (Duration) async throws -> Void
+
+    public init(now: @escaping @Sendable () -> Duration, sleep: @escaping @Sendable (Duration) async throws -> Void) {
+        self.now = now
+        self.sleep = sleep
+    }
+
+    public static var continuous: TimerClock {
+        let origin = ContinuousClock.now
+        return TimerClock(now: { ContinuousClock.now - origin }, sleep: { try await Task.sleep(for: $0) })
+    }
+}
+
 /// Lets only the last of quick successive calls through, as the Homebridge plugins' debounced guards do for
 /// sliders: each call waits `delay` and says whether no later call for the same key came in meanwhile.
 public final class LatestCallGuard: Sendable {

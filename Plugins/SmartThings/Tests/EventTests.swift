@@ -1,5 +1,6 @@
 import Foundation
 import HomeswiftNetwork
+import HomeswiftNetworkTestSupport
 import HomeswiftPlugin
 import NIOConcurrencyHelpers
 import Testing
@@ -203,38 +204,9 @@ struct EventTests {
     }
 }
 
-/// A clock that moves only when the test says: sleepers wake when it reaches their time.
-final class ManualClock: Sendable {
-    private struct State {
-        var now: Duration = .zero
-        var sleepers: [(until: Duration, wake: CheckedContinuation<Void, Never>)] = []
-    }
-    private let state = NIOLockedValueBox(State())
-
-    var sleepers: Int { state.withLockedValue { $0.sleepers.count } }
-
+extension ManualClock {
+    /// The rate limiter's time on this clock.
     var limiterClock: LimiterClock {
-        LimiterClock(now: { [self] in state.withLockedValue { $0.now } }, sleep: { [self] duration in await sleep(duration) })
-    }
-
-    func sleep(_ duration: Duration) async {
-        await withCheckedContinuation { (wake: CheckedContinuation<Void, Never>) in
-            let now = state.withLockedValue { state -> Bool in
-                guard duration > .zero else { return true }
-                state.sleepers.append((state.now + duration, wake))
-                return false
-            }
-            if now { wake.resume() }
-        }
-    }
-
-    func advance(by duration: Duration) {
-        let woken = state.withLockedValue { state -> [CheckedContinuation<Void, Never>] in
-            state.now += duration
-            let due = state.sleepers.filter { $0.until <= state.now }
-            state.sleepers.removeAll { $0.until <= state.now }
-            return due.map(\.wake)
-        }
-        for wake in woken { wake.resume() }
+        LimiterClock(now: { [self] in now }, sleep: { [self] duration in try await sleep(duration) })
     }
 }

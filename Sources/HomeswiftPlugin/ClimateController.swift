@@ -165,6 +165,8 @@ public final class ClimateController: Sendable {
     public static let defaultWindow = Duration.milliseconds(30)
 
     private let window: Duration
+    /// The gathering's time: `.continuous` but in tests.
+    private let clock: TimerClock
     private let apply: @Sendable (ClimateCommand) async throws -> Void
     private let state = NIOLockedValueBox(State())
     /// One command at a time, each built from the device's state after the one before it.
@@ -190,9 +192,9 @@ public final class ClimateController: Sendable {
         var held = ClimateCommand()
         var pending = Pending()
         var batch: Task<Void, any Error>?
-        /// When the last write and the gathering's first came.
-        var lastWrite = ContinuousClock.now
-        var batchStart = ContinuousClock.now
+        /// When the last write and the gathering's first came, on `clock`.
+        var lastWrite = Duration.zero
+        var batchStart = Duration.zero
     }
 
     /// Builds the service. `optional` and `extra` add the plugin's own characteristics (Rotation Speed, Swing Mode, Name,
@@ -207,11 +209,13 @@ public final class ClimateController: Sendable {
         extra: [Characteristic] = [],
         linked: [Service] = [],
         window: Duration = defaultWindow,
+        clock: TimerClock = .continuous,
         apply: @escaping @Sendable (ClimateCommand) async throws -> Void
     ) {
         self.kind = kind
         self.capabilities = capabilities
         self.window = window
+        self.clock = clock
         self.apply = apply
         let types = Self.characteristicTypes(kind, capabilities)
         service = Service(kind == .heaterCooler ? .heaterCooler : .thermostat, name: name, subtype: subtype,
@@ -427,13 +431,13 @@ public final class ClimateController: Sendable {
     private func write(_ change: (inout Pending) -> Void) async throws {
         let task: Task<Void, any Error> = state.withLockedValue { state in
             change(&state.pending)
-            state.lastWrite = .now
+            state.lastWrite = clock.now()
             if let batch = state.batch { return batch }
-            state.batchStart = .now
-            let batch = Task { [weak self, window] in
-                try await Task.sleep(for: window)
+            state.batchStart = state.lastWrite
+            let batch = Task { [weak self, window, clock] in
+                try await clock.sleep(window)
                 // Trailing: wait until the writes stop, as a slider's do when it is let go.
-                while let self, let wait = quietIn(window) { try await Task.sleep(for: wait) }
+                while let self, let wait = quietIn(window) { try await clock.sleep(wait) }
                 try await self?.flush()
             }
             state.batch = batch
@@ -445,7 +449,7 @@ public final class ClimateController: Sendable {
     /// How long until `window` passes with no write, nil when it has (or the gathering has gone on long enough).
     private func quietIn(_ window: Duration) -> Duration? {
         state.withLockedValue { state in
-            let now = ContinuousClock.now
+            let now = clock.now()
             guard now - state.batchStart < max(window * 20, .seconds(2)) else { return nil }
             let quiet = now - state.lastWrite
             return quiet >= window ? nil : window - quiet
