@@ -36,7 +36,11 @@ struct AccessoryTests {
     }
 
     @Test func theThermostatHeatsInFahrenheit() async throws {
-        let host = try await started(TestEnvironment.block.merging(["thermostatModeOverrides": [["deviceName": "Floor Heating", "heatMode": "radiatingfloor"]]]) { $1 })
+        // A day between polls (86 s scaled): the list, which says radiatingfloor, is not read back between Off and Heat (a
+        // stalled runner met the default's 300 ms poll there, and Heat sent nothing).
+        let host = try await started(TestEnvironment.block.merging([
+            "thermostatModeOverrides": [["deviceName": "Floor Heating", "heatMode": "radiatingfloor"]], "PollSensorsSeconds": 86400,
+        ]) { $1 })
         defer { Task { await host.stop() } }
         let thermostat = try #require(host.accessory(Fixture.thermostat)?.service(subtype: "main/thermostat"))
         let current = try #require(thermostat[.currentTemperature]?.value.doubleValue)
