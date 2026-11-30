@@ -92,6 +92,20 @@ struct CloudTests {
         await #expect(throws: DolphinError.myDolphinFailed("Authentication failed: Account locked")) { try await cloud().login() }
     }
 
+    /// While Maytronics' service is down, AWS's load balancer answers every request with a 403 page.
+    @Test func backendRefusalSaysWhoseSideItIs() async {
+        let page = Data("<html>\r\n<head><title>403 Forbidden</title></head>\r\n<body><center><h1>403 Forbidden</h1></center></body>\r\n</html>".utf8)
+        server.set("/mobapi/user/authenticate-user/", .init(status: 403, body: .null, rawBody: page))
+        await #expect(throws: DolphinError.myDolphinFailed(
+            "MyDolphin's server refused the request (HTTP 403, \"403 Forbidden\") after AWS Cognito accepted the account: the problem is on Maytronics' side"
+        )) { try await cloud().login() }
+    }
+
+    @Test func backendRefusalWithAnEnvelopeSaysItsAlert() async {
+        server.set("/mobapi/user/authenticate-user/", .init(status: 401, body: ["Status": "0", "Alert": "Token is invalid"]))
+        await #expect(throws: DolphinError.myDolphinFailed("Authentication failed: Token is invalid")) { try await cloud().login() }
+    }
+
     @Test func backendHTTPError() async {
         server.set("/mt-sso/aws/getToken/", .init(status: 503, body: [:]))
         await #expect(throws: DolphinError.awsCredentialsFailed("Failed to get AWS IoT credentials")) { try await cloud().login() }

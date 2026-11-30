@@ -89,6 +89,8 @@ final class FakeCloudServer: HTTPSending, @unchecked Sendable {
         var status = 200
         var body: JSONValue
         var headers: [(name: String, value: String)] = []
+        /// Sent instead of `body` when set: an HTML page, say.
+        var rawBody: Data?
     }
 
     private let state = NIOLockedValueBox<(routes: [String: Route], requests: [HTTPRequest], gates: [String: Gate])>(([:], [], [:]))
@@ -140,7 +142,7 @@ final class FakeCloudServer: HTTPSending, @unchecked Sendable {
         await gate?.wait()
         let route = state.withLockedValue { $0.routes[Self.key(of: request)] }
         guard let route else { return HTTPResponse(status: 404, body: Data("not found".utf8)) }
-        return HTTPResponse(status: route.status, headers: route.headers, body: route.body.encoded())
+        return HTTPResponse(status: route.status, headers: route.headers, body: route.rawBody ?? route.body.encoded())
     }
 }
 

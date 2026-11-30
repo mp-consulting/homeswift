@@ -149,9 +149,10 @@ actor AuthenticationManager {
         let envelope: MyDolphinClient.Envelope
         do {
             envelope = try await backend.post("/mobapi/user/authenticate-user/", form: nil, bearer: idToken)
+        } catch let error as MyDolphinHTTPError {
+            throw Self.backendRefusal(error)
         } catch {
-            logger.error("MyDolphin API error: \(error)")
-            throw DolphinError.myDolphinFailed("Failed to authenticate with MyDolphin backend")
+            throw DolphinError.myDolphinFailed("MyDolphin's server could not be reached: \(error)")
         }
         guard envelope.isSuccess, let data = envelope.data, let serial = data["Sernum"]?.stringValue else {
             throw DolphinError.myDolphinFailed("Authentication failed: \(envelope.alert ?? "Unknown error")")
@@ -161,6 +162,18 @@ actor AuthenticationManager {
         deviceType = Self.deviceType(data["connectVia"])
         logger.debug("MyDolphin backend authentication successful")
         logger.debug("Robot serial: \(serial), Name: \(robotName ?? "")")
+    }
+
+    /// What an HTTP error from `authenticate-user` says. Cognito accepted the account by then, so a refusal is the
+    /// backend's: a 4xx with an envelope says why; anything else (AWS's load balancer answers 403 for everyone while
+    /// Maytronics' service is down) is Maytronics' side, not the credentials.
+    static func backendRefusal(_ error: MyDolphinHTTPError) -> DolphinError {
+        if error.status < 500, let json = try? JSONValue(data: error.body), let alert = MyDolphinClient.Envelope(json: json).alert {
+            return .myDolphinFailed("Authentication failed: \(alert)")
+        }
+        let status = "HTTP \(error.status)" + (error.hint.map { ", \"\($0)\"" } ?? "")
+        let what = error.status >= 500 ? "is failing" : "refused the request"
+        return .myDolphinFailed("MyDolphin's server \(what) (\(status)) after AWS Cognito accepted the account: the problem is on Maytronics' side")
     }
 
     /// Step 3: temporary AWS credentials for AWS IoT.
