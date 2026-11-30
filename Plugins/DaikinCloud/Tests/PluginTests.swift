@@ -439,7 +439,8 @@ struct PluginTests {
         let environment = DaikinEnvironment()
         environment.tokens = (.developerPortal, DaikinEnvironment.validToken)
         environment.timing.pollInterval = .seconds(3600)
-        environment.timing.forceUpdateDelay = .milliseconds(150)
+        // 500 ms: the two writes and the check after them stay inside it on a stalled runner (150 ms made two polls).
+        environment.timing.forceUpdateDelay = .milliseconds(500)
         let host = try await environment.start(developerBlock)
         defer { Task { await host.stop() } }
         let dx4 = try #require(host.mainBridge.server.accessories.first { $0.id == dx4ID })
@@ -449,7 +450,8 @@ struct PluginTests {
         try await Task.sleep(for: .milliseconds(60))
         #expect(environment.cloud.gets.withLockedValue { $0 } == before)
         #expect(await eventually { environment.cloud.gets.withLockedValue { $0 } == before + 1 })
-        try await Task.sleep(for: .milliseconds(300))
+        // Longer than the delay: a second poll, had the writes made two, would have come.
+        try await Task.sleep(for: .milliseconds(600))
         #expect(environment.cloud.gets.withLockedValue { $0 } == before + 1)
     }
 
