@@ -439,20 +439,27 @@ struct PluginTests {
         let environment = DaikinEnvironment()
         environment.tokens = (.developerPortal, DaikinEnvironment.validToken)
         environment.timing.pollInterval = .seconds(3600)
-        // 500 ms: the two writes and the check after them stay inside it on a stalled runner (150 ms made two polls).
-        environment.timing.forceUpdateDelay = .milliseconds(500)
+        // The delay on a clock only the test moves: the two writes fall in one delay however busy the machine is (on the
+        // real clock, a stalled runner made two polls).
+        let clock = ManualClock()
+        environment.timing.forceUpdateDelay = .milliseconds(150)
+        environment.timing.clock = clock.timerClock
         let host = try await environment.start(developerBlock)
         defer { Task { await host.stop() } }
         let dx4 = try #require(host.mainBridge.server.accessories.first { $0.id == dx4ID })
         let before = environment.cloud.gets.withLockedValue { $0 }
         try await dx4.service(.heaterCooler)?.characteristic(.active).write(0)
         try await dx4.service(.heaterCooler)?.characteristic(.targetHeaterCoolerState).write(2)
-        try await Task.sleep(for: .milliseconds(60))
+        // Each write's update is set from an event, after the write: the second's cancelled the first's, one waits, and
+        // nothing was read yet.
+        #expect(await eventually { clock.sleepsBegun == 2 && clock.sleepers == 1 })
         #expect(environment.cloud.gets.withLockedValue { $0 } == before)
+        clock.advance(by: .milliseconds(149))
+        #expect(clock.sleepers == 1)
+        clock.advance(by: .milliseconds(1))
         #expect(await eventually { environment.cloud.gets.withLockedValue { $0 } == before + 1 })
-        // Longer than the delay: a second poll, had the writes made two, would have come.
-        try await Task.sleep(for: .milliseconds(600))
-        #expect(environment.cloud.gets.withLockedValue { $0 } == before + 1)
+        // Nothing else waits for the clock: no second poll comes.
+        #expect(clock.sleepers == 0)
     }
 
     @Test func webSocketPushesAndStretchesPolling() async throws {

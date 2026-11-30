@@ -687,7 +687,7 @@ let package = Package(
         .testTarget(
             name: "HomeswiftPluginTests",
             dependencies: [
-                "Homeswift", "HomeswiftPlugin", "HomeswiftNetwork",
+                "Homeswift", "HomeswiftPlugin", "HomeswiftNetwork", "HomeswiftNetworkTestSupport",
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "Logging", package: "swift-log"),
             ]
@@ -701,10 +701,10 @@ let package = Package(
             ],
             path: "Plugins/ElgatoKeyLights/Tests"
         ),
-        // In-memory fakes of the network clients (an MQTT broker, a WebSocket) for plugin tests.
+        // In-memory fakes of the network clients (an MQTT broker, a WebSocket) for plugin tests, and a manual clock.
         .target(
             name: "HomeswiftNetworkTestSupport",
-            dependencies: ["HomeswiftNetwork", .product(name: "NIOConcurrencyHelpers", package: "swift-nio")],
+            dependencies: ["HomeswiftNetwork", "HomeswiftPlugin", .product(name: "NIOConcurrencyHelpers", package: "swift-nio")],
             path: "Tests/HomeswiftNetworkTestSupport"
         ),
         .testTarget(

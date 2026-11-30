@@ -1,5 +1,6 @@
 import Foundation
 import Homeswift
+import HomeswiftNetworkTestSupport
 @testable import HomeswiftPlugin
 import NIOConcurrencyHelpers
 import Testing
@@ -19,8 +20,9 @@ struct ClimateControllerTests {
         let overlapped = NIOLockedValueBox(false)
         var sent: [ClimateCommand] { commands.withLockedValue { $0 } }
 
-        func controller(_ kind: ClimateServiceKind, _ capabilities: ClimateCapabilities, window: Duration = .milliseconds(5)) -> ClimateController {
-            ClimateController(kind, name: "Living room", capabilities: capabilities, window: window) { [self] command in
+        func controller(_ kind: ClimateServiceKind, _ capabilities: ClimateCapabilities, window: Duration = .milliseconds(5),
+                        clock: TimerClock = .continuous) -> ClimateController {
+            ClimateController(kind, name: "Living room", capabilities: capabilities, window: window, clock: clock) { [self] command in
                 inFlight.withLockedValue { count in
                     count += 1
                     if count > 1 { overlapped.withLockedValue { $0 = true } }
@@ -219,19 +221,27 @@ struct ClimateControllerTests {
     /// A slider dragged for longer than the window is one command, when it stops.
     @Test func aDragIsOneCommandWhenItStops() async throws {
         let unit = Unit()
-        // 28 writes 10 ms apart in a 250 ms window: a drag of 280 ms, longer than the window, with 240 ms to spare between
-        // two writes for a loaded runner (20 ms apart in 60 ms split the drag on CI). Each is gathered as it is started,
-        // so none overtakes the one before.
-        let climate = unit.controller(.heaterCooler, Self.airConditioner, window: .milliseconds(250))
+        // On a clock only the test moves: 7 writes 20 ms apart in a 60 ms window, a drag of 120 ms, however busy the
+        // machine is (on the real clock, a stalled runner split it). Each write is gathered as it is started, and the
+        // clock moves on only once the gathering waits for it again (or has sent), so it sees each moment in turn.
+        let clock = ManualClock()
+        let climate = unit.controller(.heaterCooler, Self.airConditioner, window: .milliseconds(60), clock: clock.timerClock)
         climate.update(ClimateReport(power: true, mode: .cool, current: 28, target: 24))
+        let settled: @Sendable () async -> Bool = { await eventually { clock.sleepers == 1 || !unit.sent.isEmpty } }
         var writes: [Task<Void, any Error>] = []
         for value in stride(from: 23.0, through: 20.0, by: -0.5) {
-            for _ in 0..<4 {
-                let write = { @Sendable in try await climate.service.characteristic(.coolingThresholdTemperature).write(.double(value)) }
-                if #available(macOS 26, *) { writes.append(Task.immediate(operation: write)) } else { writes.append(Task(operation: write)) }
-                try await Task.sleep(for: .milliseconds(10))
-            }
+            let write = { @Sendable in try await climate.service.characteristic(.coolingThresholdTemperature).write(.double(value)) }
+            if #available(macOS 26, *) { writes.append(Task.immediate(operation: write)) } else { writes.append(Task(operation: write)) }
+            #expect(await settled())
+            #expect(unit.sent.isEmpty, "sent during the drag, at \(clock.now)")
+            clock.advance(by: .milliseconds(20))
         }
+        // Let go at 120 ms: the command goes once 60 ms passed without a write, at 180 ms.
+        while unit.sent.isEmpty, clock.now < .seconds(3) {
+            #expect(await settled())
+            if unit.sent.isEmpty { clock.advance(by: .milliseconds(10)) }
+        }
+        #expect(clock.now == .milliseconds(180))
         for write in writes { try await write.value }
         #expect(unit.sent == [ClimateCommand(target: 20)])
     }
