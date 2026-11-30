@@ -29,6 +29,9 @@ public actor TahomaPlugin: HomeswiftPlugin {
         }
         /// Multiplies every interval, timeout and delay: 1 for real devices.
         var timeScale: Double = 1
+        /// How long an execution may go unheard of before it is TIMED_OUT: 120 s at the time scale when nil. Tests keep
+        /// it long, so a stalled runner reads the COMPLETED event before the execution times out.
+        var executionTimeout: Duration?
         var now: @Sendable () -> Date = { Date() }
     }
 
@@ -148,7 +151,7 @@ public actor TahomaPlugin: HomeswiftPlugin {
         let wakeup = wakeup
         executions = Executions(
             timings: Executions.Timings(
-                window: scaled(0.1), timeout: scaled(120), busy: Backoff(initial: scaled(5), maximum: scaled(60), jitter: .proportional(0.3))),
+                window: scaled(0.1), timeout: dependencies.executionTimeout ?? scaled(120), busy: Backoff(initial: scaled(5), maximum: scaled(60), jitter: .proportional(0.3))),
             logger: logger,
             client: { [weak self] in await self?.client }, started: { wakeup.signal() })
         tasks.add { [weak self] in await self?.run() }
