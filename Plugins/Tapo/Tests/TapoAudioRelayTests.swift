@@ -134,14 +134,18 @@ struct TapoAudioRelayTests {
             for await (data, _) in receiver.datagrams { received.withLockedValue { $0.append((data[3], .now)) } }
         }
         // Six packets at once, 10 ms of timestamps apart.
+        let start = ContinuousClock.now
         for number in 0..<6 {
             try await sender.send(Data(Self.rtp(timestamp: UInt32(number * 480), sequence: UInt16(number))), to: "127.0.0.1", port: relay.inputPort)
         }
         #expect(await eventually { received.withLockedValue { $0.count } == 6 })
         let packets = received.withLockedValue { $0 }
         #expect(packets.map(\.sequence) == [0, 1, 2, 3, 4, 5])
-        // 50 ms of timestamps from the first to the last: at least most of it on the clock (a busy machine only adds).
-        if let first = packets.first, let last = packets.last { #expect(last.at - first.at >= .milliseconds(35)) }
+        // Each is held until its time, the 10 ms delay plus its timestamp's 10 ms steps: none comes sooner. Bounds from the
+        // burst's start, not gaps between arrivals: a stalled runner reads the socket late, all at once, so only adds.
+        for (index, packet) in packets.enumerated() {
+            #expect(packet.at - start >= .milliseconds(10 + 10 * index), "packet \(index)")
+        }
         collector.cancel()
         await relay.stop()
         await receiver.close()
