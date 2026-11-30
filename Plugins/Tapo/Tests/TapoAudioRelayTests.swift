@@ -123,12 +123,14 @@ struct TapoAudioRelayTests {
         }
     }
 
-    /// A burst of packets through a real relay arrives whole, in order and spread over their time, not at once.
+    /// A burst of packets through a real relay arrives whole, in order and spread over their time, not at once. The
+    /// slack is long: a runner stalled after the burst came would otherwise have the relay drop it as stale.
     @Test func theRelaySpacesABurst() async throws {
         let receiver = try await UDPSocket.bind(host: "127.0.0.1", port: 0, bufferSize: 64)
         let sender = try await UDPSocket.bind(host: "127.0.0.1", port: 0)
         let relay = try await TapoAudioRelay.start(
-            target: ("127.0.0.1", false, try #require(receiver.localPort)), sourcePort: 0, clockRate: 48_000, delay: .milliseconds(10), log: testLogger)
+            target: ("127.0.0.1", false, try #require(receiver.localPort)), sourcePort: 0, clockRate: 48_000, delay: .milliseconds(10),
+            slack: .seconds(30), log: testLogger)
         let received = NIOLockedValueBox<[(sequence: UInt8, at: ContinuousClock.Instant)]>([])
         let collector = Task {
             for await (data, _) in receiver.datagrams { received.withLockedValue { $0.append((data[3], .now)) } }
