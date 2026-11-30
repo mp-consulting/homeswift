@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Dolphin Pool Cleaner: when Maytronics' MyDolphin server refuses every request (a 403 page from its load balancer
+  during an outage), the log and Setup say so, with the status, rather than calling it a failed sign-in.
+
 ## [0.38.3] - 2026-11-28
 
 ### Fixed
