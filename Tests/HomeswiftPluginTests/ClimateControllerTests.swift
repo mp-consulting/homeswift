@@ -219,13 +219,18 @@ struct ClimateControllerTests {
     /// A slider dragged for longer than the window is one command, when it stops.
     @Test func aDragIsOneCommandWhenItStops() async throws {
         let unit = Unit()
-        // Writes 20 ms apart, each started once the one before it is gathered, in a 60 ms window: a drag of 140 ms.
-        let climate = unit.controller(.heaterCooler, Self.airConditioner, window: .milliseconds(60))
+        // 28 writes 10 ms apart in a 250 ms window: a drag of 280 ms, longer than the window, with 240 ms to spare between
+        // two writes for a loaded runner (20 ms apart in 60 ms split the drag on CI). Each is gathered as it is started,
+        // so none overtakes the one before.
+        let climate = unit.controller(.heaterCooler, Self.airConditioner, window: .milliseconds(250))
         climate.update(ClimateReport(power: true, mode: .cool, current: 28, target: 24))
         var writes: [Task<Void, any Error>] = []
         for value in stride(from: 23.0, through: 20.0, by: -0.5) {
-            writes.append(Task { try await climate.service.characteristic(.coolingThresholdTemperature).write(.double(value)) })
-            try await Task.sleep(for: .milliseconds(20))
+            for _ in 0..<4 {
+                let write = { @Sendable in try await climate.service.characteristic(.coolingThresholdTemperature).write(.double(value)) }
+                if #available(macOS 26, *) { writes.append(Task.immediate(operation: write)) } else { writes.append(Task(operation: write)) }
+                try await Task.sleep(for: .milliseconds(10))
+            }
         }
         for write in writes { try await write.value }
         #expect(unit.sent == [ClimateCommand(target: 20)])
