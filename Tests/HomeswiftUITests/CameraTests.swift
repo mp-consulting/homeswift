@@ -380,7 +380,8 @@ struct CameraUITests {
     }
 
     @Test func endsATalkThatFallsSilent() async throws {
-        let environment = try CameraUIEnvironment(talkIdleTimeout: .milliseconds(200))
+        // 1 s of silence ends it: room for a stalled runner between the start and the first chunk (200 ms ended it first).
+        let environment = try CameraUIEnvironment(talkIdleTimeout: .seconds(1))
         let base = try await environment.start()
         defer { Task { await environment.stop() } }
         let browser = try environment.signedIn(base)
