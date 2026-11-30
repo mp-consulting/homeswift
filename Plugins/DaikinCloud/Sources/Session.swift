@@ -27,6 +27,8 @@ actor DaikinSession {
         /// Overrides the configured intervals; for tests, where a minute is long.
         var pollInterval: Duration?
         var forceUpdateDelay: Duration?
+        /// The forced update's wait: `.continuous` but in tests, which move it themselves.
+        var clock: TimerClock = .continuous
         /// The first wait before discovery is tried again after a failure, doubled each time up to the maximum.
         var discoveryRetry: Duration = .seconds(60)
         var discoveryRetryMax: Duration = .seconds(300)
@@ -476,8 +478,9 @@ actor DaikinSession {
             // Periodic polling waits for the change to settle; the forced update restarts it.
             stopPolling()
         }
+        let clock = timing.clock
         forceTask = Task { [weak self] in
-            guard (try? await Task.sleep(for: delay)) != nil, !Task.isCancelled else { return }
+            guard (try? await clock.sleep(delay)) != nil, !Task.isCancelled else { return }
             await self?.forceFired()
         }
     }
