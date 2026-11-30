@@ -152,7 +152,7 @@ actor AuthenticationManager {
         } catch let error as MyDolphinHTTPError {
             throw Self.backendRefusal(error)
         } catch {
-            throw DolphinError.myDolphinFailed("MyDolphin's server could not be reached: \(error)")
+            throw DolphinError.myDolphinFailed("MyDolphin's sign-in failed: \(error)")
         }
         guard envelope.isSuccess, let data = envelope.data, let serial = data["Sernum"]?.stringValue else {
             throw DolphinError.myDolphinFailed("Authentication failed: \(envelope.alert ?? "Unknown error")")
@@ -172,7 +172,11 @@ actor AuthenticationManager {
             return .myDolphinFailed("Authentication failed: \(alert)")
         }
         let status = "HTTP \(error.status)" + (error.hint.map { ", \"\($0)\"" } ?? "")
-        let what = error.status >= 500 ? "is failing" : "refused the request"
+        let what = switch error.status {
+        case 500...: "is failing"
+        case 300..<400: "kept redirecting"
+        default: "refused the request"
+        }
         return .myDolphinFailed("MyDolphin's server \(what) (\(status)) after AWS Cognito accepted the account: the problem is on Maytronics' side")
     }
 

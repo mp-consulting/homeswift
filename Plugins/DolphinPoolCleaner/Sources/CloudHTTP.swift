@@ -158,9 +158,11 @@ struct MyDolphinHTTPError: Error, Sendable, CustomStringConvertible {
 }
 
 extension String {
-    /// Trimmed and cut to 120 characters, or nil when empty.
+    /// On one line (newlines and other control characters become spaces), trimmed and cut to 120 characters, or nil
+    /// when empty: the server's words must not start a line of the log.
     fileprivate var oneLine: String? {
-        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        let flat = String(unicodeScalars.map { CharacterSet.controlCharacters.contains($0) ? " " : Character($0) })
+        let trimmed = flat.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         return trimmed.count > 120 ? String(trimmed.prefix(120)) + "…" : trimmed
     }

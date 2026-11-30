@@ -539,6 +539,9 @@ struct PluginTests {
         environment.server.set("/mobapi/user/authenticate-user/", .init(body: ["Status": "0", "Alert": "No robot on this account"]))
         await #expect(throws: SetupError("No robot on this account")) { _ = try await signIn() }
 
+        environment.server.set("/mobapi/user/authenticate-user/", .init(status: 400, body: ["Status": "0", "Alert": "No robot on this account"]))
+        await #expect(throws: SetupError("No robot on this account")) { _ = try await signIn() }
+
         environment.server.set("/mobapi/user/authenticate-user/", .init(status: 502, body: [:]))
         await #expect(throws: SetupError(
             "MyDolphin's server is failing (HTTP 502) after AWS Cognito accepted the account: the problem is on Maytronics' side"

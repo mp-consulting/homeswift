@@ -106,6 +106,19 @@ struct CloudTests {
         await #expect(throws: DolphinError.myDolphinFailed("Authentication failed: Token is invalid")) { try await cloud().login() }
     }
 
+    /// A redirect without a Location is the answer, and not a refusal.
+    @Test func aRedirectIsNotARefusal() async {
+        server.set("/mobapi/user/authenticate-user/", .init(status: 307, body: .null))
+        await #expect(throws: DolphinError.myDolphinFailed(
+            "MyDolphin's server kept redirecting (HTTP 307) after AWS Cognito accepted the account: the problem is on Maytronics' side"
+        )) { try await cloud().login() }
+    }
+
+    @Test func aHintStaysOnOneLine() {
+        let error = MyDolphinHTTPError(method: "POST", path: "/p", status: 403, body: Data(#"{"Alert":"Denied\n2026-11-30 info forged"}"#.utf8))
+        #expect(error.hint == "Denied 2026-11-30 info forged")
+    }
+
     @Test func backendHTTPError() async {
         server.set("/mt-sso/aws/getToken/", .init(status: 503, body: [:]))
         await #expect(throws: DolphinError.awsCredentialsFailed("Failed to get AWS IoT credentials")) { try await cloud().login() }
