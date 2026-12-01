@@ -140,7 +140,32 @@ struct MyDolphinHTTPError: Error, Sendable, CustomStringConvertible {
     var status: Int
     var body: Data
 
-    var description: String { "\(method) \(path) failed: HTTP \(status)" }
+    var description: String { "\(method) \(path) failed: HTTP \(status)" + (hint.map { " (\($0))" } ?? "") }
+
+    /// A short reason from the body: the envelope's `Alert`, an HTML page's title (AWS's load balancer answers a
+    /// refusal with `403 Forbidden` as a page), else its first line. Never more than a line of the body.
+    var hint: String? {
+        if let json = try? JSONValue(data: body) {
+            return (json["Alert"]?.stringValue ?? json["message"]?.stringValue ?? json["Message"]?.stringValue)?.oneLine
+        }
+        guard let text = String(data: body, encoding: .utf8) else { return nil }
+        if let title = text.range(of: "(?is)<title>(.*?)</title>", options: .regularExpression) {
+            return String(text[title]).replacingOccurrences(of: "(?i)</?title>", with: "", options: .regularExpression).oneLine
+        }
+        guard !text.contains("<") else { return nil }
+        return text.split(whereSeparator: \.isNewline).first.map(String.init)?.oneLine
+    }
+}
+
+extension String {
+    /// On one line (newlines and other control characters become spaces), trimmed and cut to 120 characters, or nil
+    /// when empty: the server's words must not start a line of the log.
+    fileprivate var oneLine: String? {
+        let flat = String(unicodeScalars.map { CharacterSet.controlCharacters.contains($0) ? " " : Character($0) })
+        let trimmed = flat.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return trimmed.count > 120 ? String(trimmed.prefix(120)) + "…" : trimmed
+    }
 }
 
 /// Redirects followed the way the Homebridge plugin's `fetch` follows them (`redirect: "follow"`): MyDolphin

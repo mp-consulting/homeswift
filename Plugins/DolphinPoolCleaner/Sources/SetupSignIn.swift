@@ -48,9 +48,12 @@ actor SetupSignIn {
         let envelope: MyDolphinClient.Envelope
         do {
             envelope = try await backend.post("/mobapi/user/authenticate-user/", form: nil, bearer: tokens.idToken)
-        } catch let error as MyDolphinHTTPError where error.status < 500 {
-            // A 4xx still carries the envelope.
-            envelope = (try? JSONValue(data: error.body)).map(MyDolphinClient.Envelope.init(json:)) ?? .init(status: nil)
+        } catch let error as MyDolphinHTTPError {
+            // A 4xx with an envelope says why; without one, the backend refused everyone.
+            guard error.status < 500, let json = try? JSONValue(data: error.body), MyDolphinClient.Envelope(json: json).status != nil else {
+                return Self.failure(AuthenticationManager.backendRefusal(error).description)
+            }
+            envelope = MyDolphinClient.Envelope(json: json)
         } catch {
             return Self.failure(Self.message(for: error))
         }
@@ -89,8 +92,6 @@ actor SetupSignIn {
         switch error {
         case let error as CognitoError:
             errorMessages.first { error.type.contains($0.type) }?.message ?? (error.message.isEmpty ? "Authentication failed" : error.message)
-        case let error as MyDolphinHTTPError:
-            "Maytronics API error: HTTP \(error.status)"
         case let error as DolphinError:
             error.description
         default:
