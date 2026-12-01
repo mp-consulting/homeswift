@@ -29,6 +29,8 @@ struct PinnedHub: HomeswiftNetwork.HTTPSending {
     }
 }
 
+struct HubTimeout: Error {}
+
 /// A tenth of the plugin's settle time: tests wait it out after each command.
 let dirigeraSettleTime = DirigeraLightCommands.settleTime / 10
 
@@ -47,6 +49,8 @@ final class FakeHub: HTTPSending, @unchecked Sendable {
     var patches: [Sent] { sent.filter { $0.method == "PATCH" } }
     func pressButton() { state.withLockedValue { $0.button = true } }
     func refuse() { state.withLockedValue { $0.refuse = true } }
+    /// Its REST requests fail (a timeout, say) while its events keep coming.
+    let failing = NIOLockedValueBox(false)
     var challenge: String? { state.withLockedValue { $0.challenge } }
 
     func send(_ request: HomeswiftNetwork.HTTPRequest) async throws -> HomeswiftNetwork.HTTPResponse {
@@ -72,6 +76,7 @@ final class FakeHub: HTTPSending, @unchecked Sendable {
             return json(["access_token": .string(Self.token)])
         default:
             guard request.header("Authorization") == "Bearer \(Self.token)", !snapshot.refuse else { return json(["error": "unauthorized"], status: 401) }
+            if failing.withLockedValue({ $0 }) { throw HubTimeout() }
         }
         switch (request.method, path) {
         case ("GET", "/v1/devices"): return json(snapshot.devices)
@@ -366,6 +371,45 @@ struct DirigeraTests {
         let plug = try #require(try await accessory(host, plugID).service(.outlet))
         environment.hub.events.continuation.yield(["type": "deviceStateChanged", "data": ["id": "plug-1", "attributes": ["isOn": true]]])
         #expect(await eventually { plug[.on]?.value == .bool(true) })
+        await host.stop()
+    }
+
+    /// A plug's No Response follows the hub's events both ways, not only the next full read of the hub.
+    @Test func reachabilityEventsReachHomeKit() async throws {
+        let host = try await environment.start()
+        let plug = try await accessory(host, plugID)
+        #expect(!plug.isUnavailable)
+        environment.hub.events.continuation.yield(["type": "deviceStateChanged", "data": ["id": "plug-1", "isReachable": false]])
+        #expect(await eventually { plug.isUnavailable })
+        environment.hub.events.continuation.yield(["type": "deviceStateChanged", "data": ["id": "plug-1", "isReachable": true]])
+        #expect(await eventually { !plug.isUnavailable })
+        // A light too, even while a write of the bridge's own is settling (its values wait; No Response does not).
+        let sofa = try await accessory(host, sofaID)
+        try await #require(sofa.service(.lightbulb))[.on]!.write(.bool(false))
+        environment.hub.events.continuation.yield(["type": "deviceStateChanged", "data": ["id": "bulb-1", "isReachable": false]])
+        #expect(await eventually { sofa.isUnavailable })
+        environment.hub.events.continuation.yield(["type": "deviceStateChanged", "data": ["id": "bulb-1", "isReachable": true]])
+        #expect(await eventually { !sofa.isUnavailable })
+        await host.stop()
+    }
+
+    /// While the hub's requests fail, every device stays No Response: an event saying one answers again does not
+    /// clear it before the hub does; one saying it does not answer still counts.
+    @Test func reachabilityEventsWaitForAFailingHub() async throws {
+        let host = try await environment.start()
+        let plugin = try #require(environment.plugin)
+        let plug = try await accessory(host, plugID)
+        environment.hub.failing.withLockedValue { $0 = true }
+        await plugin.refreshAll()
+        #expect(plug.isUnavailable)
+        environment.hub.events.continuation.yield(["type": "deviceStateChanged", "data": ["id": "plug-1", "isReachable": true]])
+        environment.hub.events.continuation.yield(["type": "deviceStateChanged", "data": ["id": "plug-1", "attributes": ["isOn": true]]])
+        let outlet = try #require(plug.service(.outlet))
+        #expect(await eventually { outlet[.on]?.value == .bool(true) })
+        #expect(plug.isUnavailable)
+        environment.hub.failing.withLockedValue { $0 = false }
+        await plugin.refreshAll()
+        #expect(!plug.isUnavailable)
         await host.stop()
     }
 

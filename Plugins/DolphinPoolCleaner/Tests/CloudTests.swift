@@ -110,13 +110,21 @@ struct CloudTests {
     @Test func aRedirectIsNotARefusal() async {
         server.set("/mobapi/user/authenticate-user/", .init(status: 307, body: .null))
         await #expect(throws: DolphinError.myDolphinFailed(
-            "MyDolphin's server kept redirecting (HTTP 307) after AWS Cognito accepted the account: the problem is on Maytronics' side"
+            "MyDolphin's server answered with a redirect (HTTP 307) after AWS Cognito accepted the account: the problem is on Maytronics' side"
         )) { try await cloud().login() }
     }
 
     @Test func aHintStaysOnOneLine() {
         let error = MyDolphinHTTPError(method: "POST", path: "/p", status: 403, body: Data(#"{"Alert":"Denied\n2026-11-30 info forged"}"#.utf8))
         #expect(error.hint == "Denied 2026-11-30 info forged")
+        let separated = MyDolphinHTTPError(method: "POST", path: "/p", status: 403, body: Data("{\"Alert\":\"Denied\u{2028}info\u{2029}forged\"}".utf8))
+        #expect(separated.hint == "Denied info forged")
+    }
+
+    /// A 4xx whose envelope has a Status and no Alert is the backend's answer, not Maytronics' outage.
+    @Test func backendRefusalWithAStatusOnly() async {
+        server.set("/mobapi/user/authenticate-user/", .init(status: 400, body: ["Status": "0"]))
+        await #expect(throws: DolphinError.myDolphinFailed("Authentication failed: Unknown error")) { try await cloud().login() }
     }
 
     @Test func backendHTTPError() async {
