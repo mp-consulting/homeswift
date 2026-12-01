@@ -150,7 +150,8 @@ actor AuthenticationManager {
         do {
             envelope = try await backend.post("/mobapi/user/authenticate-user/", form: nil, bearer: idToken)
         } catch let error as MyDolphinHTTPError {
-            throw Self.backendRefusal(error)
+            guard let refusal = Self.refusalEnvelope(error) else { throw Self.backendRefusal(error) }
+            envelope = refusal
         } catch {
             throw DolphinError.myDolphinFailed("MyDolphin's sign-in failed: \(error)")
         }
@@ -164,17 +165,23 @@ actor AuthenticationManager {
         logger.debug("Robot serial: \(serial), Name: \(robotName ?? "")")
     }
 
-    /// What an HTTP error from `authenticate-user` says. Cognito accepted the account by then, so a refusal is the
-    /// backend's: a 4xx with an envelope says why; anything else (AWS's load balancer answers 403 for everyone while
-    /// Maytronics' service is down) is Maytronics' side, not the credentials.
+    /// The envelope of an HTTP error from `authenticate-user` when it says why (a 4xx with a failed `Status` or an
+    /// `Alert`), for the sign-in's own message; nil when it is not the backend's answer. Setup reads it the same way.
+    static func refusalEnvelope(_ error: MyDolphinHTTPError) -> MyDolphinClient.Envelope? {
+        guard error.status >= 400, error.status < 500, let json = try? JSONValue(data: error.body) else { return nil }
+        let envelope = MyDolphinClient.Envelope(json: json)
+        guard !envelope.isSuccess, envelope.status != nil || envelope.alert != nil else { return nil }
+        return envelope
+    }
+
+    /// An HTTP error from `authenticate-user` without an envelope (`refusalEnvelope` is nil). Cognito accepted the
+    /// account by then, so it is Maytronics' side, not the credentials: AWS's load balancer answers 403 for everyone
+    /// while Maytronics' service is down.
     static func backendRefusal(_ error: MyDolphinHTTPError) -> DolphinError {
-        if error.status < 500, let json = try? JSONValue(data: error.body), let alert = MyDolphinClient.Envelope(json: json).alert {
-            return .myDolphinFailed("Authentication failed: \(alert)")
-        }
         let status = "HTTP \(error.status)" + (error.hint.map { ", \"\($0)\"" } ?? "")
         let what = switch error.status {
         case 500...: "is failing"
-        case 300..<400: "kept redirecting"
+        case 300..<400: "answered with a redirect"
         default: "refused the request"
         }
         return .myDolphinFailed("MyDolphin's server \(what) (\(status)) after AWS Cognito accepted the account: the problem is on Maytronics' side")

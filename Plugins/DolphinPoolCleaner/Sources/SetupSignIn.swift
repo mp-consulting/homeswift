@@ -49,11 +49,11 @@ actor SetupSignIn {
         do {
             envelope = try await backend.post("/mobapi/user/authenticate-user/", form: nil, bearer: tokens.idToken)
         } catch let error as MyDolphinHTTPError {
-            // A 4xx with an envelope says why; without one, the backend refused everyone.
-            guard error.status < 500, let json = try? JSONValue(data: error.body), MyDolphinClient.Envelope(json: json).status != nil else {
+            // A 4xx with an envelope says why, read as the runtime's sign-in reads it; without one, the backend refused everyone.
+            guard let refusal = AuthenticationManager.refusalEnvelope(error) else {
                 return Self.failure(AuthenticationManager.backendRefusal(error).description)
             }
-            envelope = MyDolphinClient.Envelope(json: json)
+            envelope = refusal
         } catch {
             return Self.failure(Self.message(for: error))
         }
