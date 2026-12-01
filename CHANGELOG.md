@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.38.4] - 2026-12-01
+
 ### Fixed
 
 - Dolphin Pool Cleaner: when Maytronics' MyDolphin server refuses every request (a 403 page from its load balancer
