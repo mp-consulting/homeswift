@@ -10,6 +10,8 @@ All notable changes to this project are documented here. The format follows
 
 - Dolphin Pool Cleaner: when Maytronics' MyDolphin server refuses every request (a 403 page from its load balancer
   during an outage), the log and Setup say so, with the status, rather than calling it a failed sign-in.
+- IKEA DIRIGERA: an outlet, light or door sensor found unreachable when the plugin read the hub stayed No Response in
+  the Home app after it came back, until a restart. Its reachability now follows the hub's events both ways.
 
 ## [0.38.3] - 2026-11-28
 

@@ -276,8 +276,12 @@ public actor DirigeraPlugin: HomeswiftPlugin {
             guard let id = event["data"]?["id"]?.stringValue, var device = hub.devices[id] else { return }
             device.apply(event["data"]?["attributes"], reachable: event["data"]?["isReachable"]?.boolValue)
             hub.devices[id] = device
-            if !device.isStandalone { return showGroupChange(device, reachabilityChanged: event["data"]?["isReachable"] != nil, on: hub) }
+            if !device.isStandalone { return showGroupChange(device, reachabilityChanged: event["data"]?["isReachable"] != nil && (hub.error == nil || !device.reachable), on: hub) }
             if let services = accessories[id] {
+                // No Response follows the event as it comes, both ways: a device the last read of the hub found
+                // unreachable would otherwise stay so until the next read (a reconnect, a device added). While the
+                // hub's requests fail, every device stays No Response until a read succeeds (`markUnavailable`).
+                if event["data"]?["isReachable"] != nil, hub.error == nil || !device.reachable { services.accessory.isUnavailable = !device.reachable }
                 // For Adaptive Lighting, the event as it came: a light coming on (or back from No Response) keeps it and
                 // takes the white for now; a white or a colour set elsewhere (the IKEA app, a remote) stops it. Not the
                 // colour of an event that may still be a fade of the bridge's own. Before the settle check: a light
