@@ -298,6 +298,16 @@ extension HomeswiftCatalog {
         return ToolResult(text: "<untrusted-data source=\"\(platform)\">\n\(answer.text(pretty: true))\n</untrusted-data>", structured: answer)
     }
 
+    /// The block a Setup tool means: `name` when the call gives one; else the platform's only block, whatever it is called
+    /// (a block named "Philips Hue" is not the "PhilipsHue" its platform would make: taking the platform for it drafted a
+    /// second block of the same bridge). Nil when the platform has no block yet; several, and no name, is refused.
+    func setupInstanceName(platform: String, name: String?, blocks: [JSONValue]) throws -> String? {
+        if let name { return name }
+        let names = blocks.filter { $0["platform"]?.stringValue == platform }.map { $0["name"]?.stringValue ?? platform }
+        if names.count > 1 { throw CatalogError("\(platform) has several blocks: pass name, one of \(names.joined(separator: ", "))") }
+        return names.first
+    }
+
     var setupTools: [MCPTool] {
         let catalog = self
         let instance: [String: JSONValue] = [
@@ -320,7 +330,9 @@ extension HomeswiftCatalog {
                 inputSchema: ["type": "object", "required": ["platform"], "properties": .object(instance)],
                 scope: .admin, readOnly: true
             ) { call in
-                Self.untrusted(try await catalog.discoverDevices(platform: try call.string("platform"), name: call.optionalString("name")))
+                let platform = try call.string("platform")
+                let name = try catalog.setupInstanceName(platform: platform, name: call.optionalString("name"), blocks: (try? catalog.readConfig()["platforms"]?.arrayValue) ?? []) ?? platform
+                return Self.untrusted(try await catalog.discoverDevices(platform: platform, name: name))
             },
             MCPTool(
                 name: "start_setup", title: "Set up a device",
@@ -339,9 +351,10 @@ extension HomeswiftCatalog {
                 let platform = try call.string("platform")
                 // A plugin not added yet: its block, saved once its account's Setup is done.
                 let blocks = (try? catalog.readConfig()["platforms"]?.arrayValue) ?? []
-                let name = call.optionalString("name") ?? (blocks.contains { $0["platform"]?.stringValue == platform } ? nil : catalog.host.registry.entry(for: platform)?.name)
-                let exists = blocks.contains { $0["platform"]?.stringValue == platform && ($0["name"]?.stringValue ?? platform) == (name ?? platform) }
-                let draft: JSONValue? = exists ? nil : ["platform": .string(platform), "name": .string(name ?? platform)]
+                let name = try catalog.setupInstanceName(platform: platform, name: call.optionalString("name"), blocks: blocks)
+                    ?? catalog.host.registry.entry(for: platform)?.name ?? platform
+                let exists = blocks.contains { $0["platform"]?.stringValue == platform && ($0["name"]?.stringValue ?? platform) == name }
+                let draft: JSONValue? = exists ? nil : ["platform": .string(platform), "name": .string(name)]
                 // A value that is not a boolean is refused rather than taken for the account's Setup.
                 if let value = call.arguments["addByAddress"], value.boolValue == nil, !value.isNull { throw CatalogError("addByAddress must be true or false") }
                 do {
