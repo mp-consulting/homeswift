@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-02
+
 ### Added
 
 - Notifications: a Security group, on by default and urgent: a lock jammed, an alarm that went off, and a door or gate
