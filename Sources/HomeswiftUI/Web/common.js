@@ -427,9 +427,15 @@
     const liveHeadings = [];   // the headings following a node's text (`live`), let go when the menu closes
     const refreshDisabled = [], refreshChecked = [];
     const searchable = [];
-    const given = items.filter(Boolean);
+    // `items` on an item: a submenu, opened in the menu's place with Back on top (an accessory's Advanced).
+    // It opens more choices, not a dialog: a chevron says so, not an ellipsis.
+    const given = items.filter(Boolean).map((item) => !item.items ? item : { ...item, submenu: true, onSelect: () => setTimeout(() => menu(trigger, [
+      { label: t("Back"), icon: "back", onSelect: () => setTimeout(() => menu(trigger, items, { keyboard })) },
+      { separator: true }, ...item.items.filter(Boolean)], { keyboard })) });
     const nodes = given.map((item) => {
       if (item.separator) return el("hr", { class: "menu-separator", role: "separator" });
+      // A heading over the items after it, up to the next separator (the Filters menu's Bridges, Device types…).
+      if (item.section) return el("div", { class: "menu-group-heading", role: "presentation", text: item.section });
       if (item.choices) {
         const choices = item.choices.map((choice) => {
           const button = el("button", { type: "button", role: "menuitemradio", class: "menu-choice-badge", tabIndex: -1,
@@ -469,9 +475,10 @@
       // `count` may be a function too, asked again with `checked` (a filter's count follows the others chosen).
       const countNow = () => typeof item.count === "function" ? item.count() : item.count;
       const count = item.count === undefined ? null : el("span", { class: "menu-item-count", text: String(countNow()) });
+      const chevron = item.submenu ? el("span", { class: "menu-chevron", "aria-hidden": "true" }, icon("forward")) : null;
       const node = item.href
-        ? el("a", { role, href: item.href, class: item.danger ? "danger" : item.accent ? "accent" : "", tabIndex: -1 }, glyph, el("span", { class: "menu-item-label", text: item.label }), count, tick)
-        : el("button", { type: "button", role, class: item.danger ? "danger" : item.accent ? "accent" : "", tabIndex: -1, "aria-checked": choice ? String(checkedNow()) : null }, glyph, el("span", { class: "menu-item-label", text: item.label }), count, tick);
+        ? el("a", { role, href: item.href, class: item.danger ? "danger" : item.accent ? "accent" : "", tabIndex: -1 }, glyph, el("span", { class: "menu-item-label", text: item.label }), count, tick, chevron)
+        : el("button", { type: "button", role, class: item.danger ? "danger" : item.accent ? "accent" : "", tabIndex: -1, "aria-checked": choice ? String(checkedNow()) : null }, glyph, el("span", { class: "menu-item-label", text: item.label }), count, tick, chevron);
       if (item.clearFilters) node.classList.add("clear-filters-menu");
       // A Group's member, under its row.
       if (item.nested) node.classList.add("menu-nested");
@@ -821,7 +828,11 @@
       const duration = reduce() ? 140 : 220;
       dialog.classList.add("leaving");
       const motion = reduce() ? [{ opacity: 1 }, { opacity: 0 }] : [{ transform: from === "none" ? "none" : from }, { transform: to }];
-      const done = () => dialog.close();
+      // Closed when the motion ends, or soon after it should have: a hidden tab or a stalled animation never
+      // resolves `finished`, and the sheet would stay open and stuck.
+      let closed = false;
+      const done = () => { if (!closed) { closed = true; dialog.close(); } };
+      setTimeout(done, duration + 200);
       try {
         dialog.animate(motion, { duration, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" }).finished.then(done, done);
       } catch { done(); }
@@ -1576,7 +1587,8 @@
   const sections = [["/status", t("Status"), "bridge"], ["/energy", t("Energy"), "bolt"], ["/accessories", t("Accessories"), "bulb"], ["/automations", t("Automations"), "workflow"], ["/logbook", t("Logbook"), "history"], ["/plugins", t("Plugins"), "plugin"], ["/logs", t("Logs"), "logs"], ["/settings", t("Settings"), "gear"]];
 
   /// The sections a phone's tab bar shows as tabs; the others are under More.
-  const tabSections = new Set(["/status", "/accessories", "/automations"]);
+  /// Energy is one once the home has energy to show (app.js hides its link otherwise): it is read daily, not set up.
+  const tabSections = new Set(["/status", "/energy", "/accessories", "/automations"]);
 
   /// The sections at the bottom of a phone's screen, within the thumb's reach, as iOS puts them: an icon and
   /// a label each, the current one in the accent. `parent` is what hides it with the app (the sign-in screen has
@@ -1817,7 +1829,8 @@
       for (const [control] of controls) control.dispatchEvent(new Event(control.type === "search" ? "input" : "change"));
       update();
     } });
-    const update = () => { button.disabled = !active() && controls.every(([control, initial]) => value(control) === initial); };
+    // Out of sight while there is nothing to clear: a disabled button at the defaults read as a filter left on.
+    const update = () => { button.hidden = !active() && controls.every(([control, initial]) => value(control) === initial); };
     for (const [control] of controls) for (const event of ["input", "change"]) control.addEventListener(event, update);
     for (const [control, event] of events) control.addEventListener(event, update);
     update();
@@ -1832,7 +1845,15 @@
   /// (that many hours or days back) and `all` (`[null, null]`). `span()` is `[from, to]`, `to` null when it ends now, or
   /// null for `latest`; `address(query)` keeps a choice other than `fallback` under `names` (`since`, `from`, `to`);
   /// `chosen()` says one is; `reset()` goes back to `fallback` without `changed`. The control sends `change` when its choice changes, for Clear filters.
-  function rangeControl(params, { presets, fallback, names = { since: "since", from: "from", to: "to" }, earliestDays = 8, changed }) {
+  /// The time ranges every page offers, in one order and the same words (Status's Activity and Energy, the Logs, the
+  /// Logbook, the Audit log): 1 hour, 6 hours, 24 hours, Today, Yesterday, 7 days, and Custom… after them
+  /// (`rangeControl`'s own). `before` and `after` add a page's own, where it needs one: the Logs' Latest lines first,
+  /// the Logbook's Everything kept last.
+  const rangePresets = ({ before = [], after = [] } = {}) => [...before,
+    ["1h", t("1 hour")], ["6h", t("6 hours")], ["24h", t("24 hours")], ["today", t("Today")], ["yesterday", t("Yesterday")], ["7d", t("7 days")],
+    ...after];
+
+  function rangeControl(params, { presets = rangePresets(), fallback, names = { since: "since", from: "from", to: "to" }, earliestDays = 8, changed }) {
     // The address keeps the wall clock where the pages show times (YYYY-MM-DDTHH:mm, `isoMinute`).
     const parse = (text) => parseDay(text);
     const asked = params.get(names.since);
@@ -2433,8 +2454,11 @@
   let dialogQueue = Promise.resolve();
   let dialogSequence = 0;
   /// `toggle`, for a confirmation: a switch under the message, off to begin with (`{ label, help }`); the answer is then
-  /// false, or `{ checked }`.
-  function messageDialog(message, { kind = "alert", value = "", toggle = null } = {}) {
+  /// false, or `{ checked }`. A confirmation names its question (`title`) and its two answers (`confirmLabel`, the verb
+  /// that happens, and `cancelLabel`); `danger` paints the answer red for what cannot be taken back, and `typed`, when
+  /// given, must be typed before it works.
+  function messageDialog(message, { kind = "alert", value = "", toggle = null, title = null, confirmLabel = null, cancelLabel = null,
+    confirmIcon = "check", danger = false, typed = null } = {}) {
     const show = () => new Promise((resolve) => {
       const previousFocus = document.activeElement;
       const id = `message-dialog-${++dialogSequence}`;
@@ -2442,14 +2466,20 @@
       const box = toggle ? el("input", { type: "checkbox" }) : null;
       const choice = box ? el("label", { class: "toggle" }, el("span", { class: "switch" }, box, el("span")),
         el("span", {}, el("span", { class: "field-title", text: toggle.label }), toggle.help ? el("span", { class: "muted help", text: toggle.help }) : null)) : null;
-      const cancel = kind !== "alert" ? el("button", { type: "button", actionIcon: "close", text: t("Cancel"), onclick: () => dialog.close("cancel") }) : null;
-      const ok = el("button", { type: "submit", class: "primary", actionIcon: "check", text: kind === "confirm" ? t("Continue") : t("OK") });
+      const cancel = kind !== "alert" ? el("button", { type: "button", actionIcon: "close", text: cancelLabel ?? t("Cancel"), onclick: () => dialog.close("cancel") }) : null;
+      const ok = el("button", { type: "submit", class: danger ? "danger" : "primary", actionIcon: confirmIcon, disabled: Boolean(typed),
+        text: confirmLabel ?? (kind === "confirm" ? t("Continue") : t("OK")) });
+      // The sentence around the word to type, in the page's language: the word goes where {text} stands.
+      const [typeBefore, typeAfter = ""] = t("Type {text} to confirm").split("{text}");
+      const word = typed ? el("input", { type: "text", autocomplete: "off", spellcheck: false, "aria-label": t("Type {text} to confirm", { text: typed }),
+        oninput: () => { ok.disabled = word.value.trim() !== typed; } }) : null;
       const form = el("form", { method: "dialog" },
-        el("h2", { id: `${id}-title`, text: kind === "alert" ? t("Message") : kind === "prompt" ? t("Enter a value") : t("Confirm") }),
+        el("h2", { id: `${id}-title`, text: title ?? (kind === "alert" ? t("Message") : kind === "prompt" ? t("Enter a value") : t("Confirm")) }),
         el("p", { id: `${id}-body`, class: "dialog-message", text: String(message) }), input, choice,
+        word ? el("label", { class: "field" }, el("span", { class: "field-title" }, typeBefore, el("strong", { class: "mono", text: typed }), typeAfter), word) : null,
         el("div", { class: "actions" }, cancel, ok));
       const dialog = el("dialog", { class: "admin-dialog card message-dialog", "aria-labelledby": `${id}-title`, "aria-describedby": `${id}-body` }, form);
-      form.addEventListener("submit", (event) => { event.preventDefault(); dialog.close("ok"); });
+      form.addEventListener("submit", (event) => { event.preventDefault(); if (!ok.disabled) dialog.close("ok"); });
       dialog.addEventListener("close", () => {
         const result = dialog.returnValue === "ok";
         const answer = input ? (result ? input.value : null) : box ? (result && { checked: box.checked }) : result;
@@ -2459,7 +2489,7 @@
       }, { once: true });
       document.body.append(dialog);
       dialog.showModal();
-      (input || cancel || ok).focus();
+      (input || word || cancel || ok).focus();
       input?.select();
     });
     const result = dialogQueue.then(show);
@@ -2640,7 +2670,7 @@
     foldOnLeave, showAlert, gatewayError, plainMessage, confirmDialog, promptDialog, busyButton, fold, scaledCanvas, pictureDataURL, choosePictureFile, byteSize, kWh, cubicMetres, money, statusLine, say, field, isoDay, parseDay, homeTimeTitle, homeTimeNote, homeTimeNoteText, lastChange: () => lastChange,
     openSheet, confirmAction, waveform, base64, openMicrophone, talkWorklet, listenTo, levelOf, microphoneRefusal,
     phone, viewSignal, nextView, filtersToggle, followControls, assistantButton, menuOpen: () => Boolean(openMenu),
-    $, el, icon, decorateAction, subnav, tile, clearFilters, rangeControl, timeHistogram, fact, markdown, sparkle, api, menu, menuButton, dragToDismiss, copyText, jsonHighlight, jsonView, jsonEditor, jsonCheck, sections, tabBar, setPaused, slug, withSlugs, jsonDiff,
+    $, el, icon, decorateAction, subnav, tile, clearFilters, rangePresets, rangeControl, timeHistogram, fact, markdown, sparkle, api, menu, menuButton, dragToDismiss, copyText, jsonHighlight, jsonView, jsonEditor, jsonCheck, sections, tabBar, setPaused, slug, withSlugs, jsonDiff,
     assistantRequest, applyPreferences, loadPreferences, preferences: () => preferences, temperature, formatTemperature, ago,
   };
 })();

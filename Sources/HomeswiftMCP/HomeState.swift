@@ -157,6 +157,8 @@ struct DispatchState: Sendable {
     var tests: [Date] = []
     /// Accessories seen unavailable, since when, and whether that was notified.
     var offline: [String: (since: Date, notified: Bool)] = [:]
+    /// Security states seen (`SecurityAlerts`), by event and service, since when, and whether that was notified.
+    var security: [String: (since: Date, notified: Bool)] = [:]
     /// The local day the digest was last sent.
     var digestDay: String?
     /// The last minute the automations ran for, so a late wake-up never runs one twice.

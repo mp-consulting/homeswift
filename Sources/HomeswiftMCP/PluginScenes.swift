@@ -59,6 +59,7 @@ extension HomeswiftCatalog {
             "colours": .array(found.scene.colours.prefix(5).map(JSONValue.string)),
             "picture": pictures[found.id].map(JSONValue.string) ?? .null,
             "accessoryIds": .array(found.scene.accessoryIDs.map(JSONValue.string)),
+            "security": .bool(isSecurity(found)),
             "stoppable": .bool(!lightRuns(of: found.id).isEmpty),
             "capabilities": .array(PluginScene.Capability.allCases.filter(found.scene.capabilities.contains).map { .string($0.rawValue) }),
             "source": [
@@ -98,10 +99,19 @@ extension HomeswiftCatalog {
         return .object(answer)
     }
 
+    /// Whether a plugin scene unlocks, opens or disarms: its hub says so, or one of the accessories it names has a lock,
+    /// a door or an alarm among its controls.
+    func isSecurity(_ found: FoundPluginScene) -> Bool {
+        found.scene.security || found.scene.accessoryIDs.contains { id in
+            find(id: id)?.accessory.services.contains { $0.characteristics.contains(where: \.isSecurityControl) } ?? false
+        }
+    }
+
     /// Recalls a plugin scene; the lights it changed are held under `holdAs` (a scene that recalls it), else under its
-    /// own id, so `stopScene` puts them back.
-    func runPluginScene(_ found: FoundPluginScene, by: String, holdAs: String? = nil) async throws -> JSONValue {
+    /// own id, so `stopScene` puts them back. One that unlocks, opens or disarms runs only with `allowSecurity`.
+    func runPluginScene(_ found: FoundPluginScene, by: String, holdAs: String? = nil, allowSecurity: Bool = false) async throws -> JSONValue {
         guard found.scene.capabilities.contains(.recall) else { throw CatalogError("\(found.scene.name) cannot be recalled from Homeswift") }
+        guard allowSecurity || !isSecurity(found) else { throw CatalogError("\(found.scene.name) changes a lock, a door or an alarm: confirm it") }
         let held = try await holdLightChanges(found.scene.name, id: Self.showID(of: holdAs ?? found.id), platform: found.instance, by: by) {
             try await host.recallScene(platform: found.instance.platform, name: found.instance.name, id: found.scene.id)
             return true

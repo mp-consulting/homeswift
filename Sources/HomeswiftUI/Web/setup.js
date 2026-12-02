@@ -50,15 +50,17 @@
     // From a plugin's page (/setup?start#<slug>): its account's Setup opens once the plugin has said where it stands.
     const start = new URLSearchParams(location.search).has("start");
     if (start) history.replaceState(history.state, "", `/setup${location.hash}`);
+    // A paused plugin does not run: there is nothing to look for until it is resumed.
+    const paused = new Set((plugins.platforms ?? []).filter((instance) => instance.paused).map((instance) => instance.name));
     const cards = blocks.map((block) => instanceCard(block, byPlatform.get(block.platform),
-      { open: blocks.length === 1 || block.slug === wanted, start: start && block.slug === wanted }));
+      { open: blocks.length === 1 || block.slug === wanted, start: start && block.slug === wanted, paused: paused.has(block.name) }));
     // The plugins in use, one row each, and a way to add another; before any, the brands to start from.
     const add = el("button", { type: "button", class: "primary", actionIcon: "plus", text: t("Add a plugin"), onclick: (event) => pickPlugin(plugins, event.currentTarget) });
     // Or the Assistant does it: it finds the plugin, starts the Setup and hands the steps with a secret back to the sheet.
     // Always shown: without an Assistant yet, it leads to setting one up (a provider and its key).
     const assistant = el("button", { type: "button", actionIcon: "sparkle", class: "setup-assistant", text: t("Ask the Assistant"), onclick: async () => {
       if (window.HomeswiftChat?.available()) { HomeswiftChat.ask(t("Help me add my accessories: ")); return; }
-      if (await HomeswiftCommon.confirmDialog(t("The Assistant is not set up yet: it needs an AI provider and its key. Set it up now?"))) app().navigate("/plugins/add/HomeswiftAiKit");
+      if (await HomeswiftCommon.confirmDialog(t("The Assistant is not set up yet: it needs an AI provider and its key. Set it up now?"), { title: t("Set up the Assistant?"), confirmLabel: t("Set it up"), confirmIcon: "sparkle" })) app().navigate("/plugins/add/HomeswiftAiKit");
     } });
     app().show(main,
       cards.length
@@ -139,7 +141,9 @@
   }
 
   /// Adding a plugin once some are in use: a sheet listing the brands, with a search; the one picked starts its Setup.
-  function pickPlugin(plugins, trigger) {
+  /// The one plugin picker, here and on the Plugins page: a searchable list of what can be added. `onPick` is what the
+  /// page does with the plugin chosen (here, its Setup).
+  function pickPlugin(plugins, trigger, { onPick = (plugin) => addPlugin(plugins, plugin, trigger) } = {}) {
     const addable = addablePlugins(plugins);
     app().openSheet((dismiss) => {
       const rows = addable.map(({ plugin, used }) => el("button", { type: "button", class: "setup-plugin-row", onclick: () => dismiss(plugin) },
@@ -150,12 +154,14 @@
       const { search, none } = searchOver(rows, addable.map(({ plugin }) => searchText(plugin)));
       queueMicrotask(() => search.focus());
       return el("div", { class: "account-form setup-picker" },
-        el("h2", { id: "setup-picker-title", text: t("Add a plugin") }),
+        // Its header as the plugin inspector's: the title, and a Close button.
+        el("div", { class: "plugins-panel-head setup-picker-head" }, el("h2", { id: "setup-picker-title", text: t("Add a plugin") }),
+          el("button", { type: "button", class: "plugins-close", actionIcon: "close", "aria-label": t("Close"), title: t("Close"), onclick: () => dismiss() })),
         search, el("div", { class: "setup-plugin-rows" }, ...rows), none);
     }, "setup-picker-title", {
       returnFocus: trigger,
       // The picked plugin's Setup opens once this sheet has gone.
-      onClose: (plugin) => { if (plugin) addPlugin(plugins, plugin, trigger); else trigger?.focus(); },
+      onClose: (plugin) => { if (plugin) onPick(plugin); else trigger?.focus(); },
     });
   }
 
@@ -164,7 +170,7 @@
 
   /// One plugin instance, one row: its name and where its devices stand. Opened, its account when it has one and the
   /// devices it finds, each with what can be done. One that needs someone opens and moves to the top of the list.
-  function instanceCard(block, plugin, { open: openAtFirst = false, start = false } = {}) {
+  function instanceCard(block, plugin, { open: openAtFirst = false, start = false, paused = false } = {}) {
     const list = el("div", { class: "setup-devices", "aria-live": "polite" }, loading(t("Looking for devices…")));
     // Under the name, where its devices stand.
     const summary = el("span", { class: "muted", text: t("Looking for devices…") });
@@ -177,10 +183,11 @@
     // The account's Setup: its sign-in the first time, again once it is set up.
     const openAccount = (trigger = null) => open({ block, plugin, firstTime: accountState === "notSetUp", trigger, after: load });
     // Looking again, adding by address and the account's sign-in once it is set up are in the menu: the row stays one line.
-    const menu = menuButton(t("Actions for {name}", { name: block.name }), () => [
+    // While the account's own row asks for it, its sign-in is not offered twice. Paused, there is nothing to do but resume.
+    const menu = paused ? el("span", { class: "setup-spacer" }) : menuButton(t("Actions for {name}", { name: block.name }), () => [
       { label: t("Find again"), icon: "search", onSelect: () => { setOpen(true); load(); } },
       plugin.addByAddress ? { label: addLabel(plugin), icon: "plus", onSelect: () => addByAddress() } : null,
-      action ? { label: action[accountState === "notSetUp" ? 0 : 1](), icon: action[2], onSelect: () => openAccount() } : null,
+      action && !needsAccount ? { label: action[accountState === "notSetUp" ? 0 : 1](), icon: action[2], onSelect: () => openAccount() } : null,
     ].filter(Boolean));
     const bodyID = `setup-${block.slug}-devices`;
     // The row opens and closes it; its menu sits beside the chevron.
@@ -203,7 +210,8 @@
       el("div", { class: "who" }, el("strong", { text: methods[plugin.accountAuthorization][0]() }),
         el("div", { class: "muted", text: accountState === "refused" ? t("The account refused what {plugin} had: set it up again to reach its devices.", { plugin: plugin.name })
           : t("{plugin} needs this before it can reach its devices.", { plugin: plugin.name }) })),
-      el("span", { class: "pill status away", text: accountState === "refused" ? t("Refused") : statuses.needsAuthorization[0]() }),
+      // One status: the row's sentence and its button say what is needed; a refusal is the one worth a pill.
+      accountState === "refused" ? el("span", { class: "pill status away", text: t("Refused") }) : el("span", { class: "setup-spacer" }),
       el("button", { class: "primary", actionIcon: action[2], text: action[accountState === "notSetUp" ? 0 : 1](), onclick: (event) => openAccount(event.currentTarget) }));
 
     // A search in progress, whatever started it (the page, Find again, a Setup just done): the button turns and the
@@ -218,6 +226,21 @@
     };
 
     async function load() {
+      if (paused) {
+        // Paused, the plugin runs nothing: looking for its devices would only say none were found.
+        summary.textContent = t("Paused");
+        summary.dataset.tone = "away";
+        list.replaceChildren(el("div", { class: "setup-device setup-paused" }, tile("pause", "grey"),
+          el("div", { class: "who" }, el("strong", { text: t("Paused: resume to look for devices") }),
+            el("div", { class: "muted", text: t("Its accessories stay in the Home app, showing No Response, until it runs again.") })),
+          el("span", { class: "setup-spacer" }),
+          el("button", { type: "button", class: "primary", actionIcon: "play", text: t("Resume"), onclick: async (event) => {
+            event.currentTarget.disabled = true;
+            try { await HomeswiftCommon.setPaused(block.platform, block.name, false); app().route(); }
+            catch (e) { event.currentTarget.disabled = false; HomeswiftCommon.showAlert(e.message); }
+          } })));
+        return;
+      }
       searching(true);
       try {
         const found = await post("discover", { platform: block.platform, name: block.name });
@@ -656,5 +679,5 @@
   /// Method ("Needs sign-in"); nil for a plugin without an account.
   const accountState = (method) => accountActions[method]?.[3]() ?? null;
 
-  window.HomeswiftSetup = { view, resume, setUp, accountState, addLabel, noneAdded };
+  window.HomeswiftSetup = { view, resume, setUp, accountState, addLabel, noneAdded, pickPlugin };
 })();

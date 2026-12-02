@@ -516,8 +516,10 @@
     panel.log.querySelector(".chat-welcome")?.remove();
     const node = itemNode(item);
     const old = nodes[index];
-    if (old) old.replaceWith(node); else panel.log.append(node);
+    if (old) old.replaceWith(node); else appendNode(node);
     nodes[index] = node;
+    const group = node.parentElement?.closest(".chat-steps");
+    if (group) paintSteps(group);
     renderControls();
     if (scroll) scrollToEnd();
   }
@@ -534,6 +536,28 @@
       scrollToEnd();
     });
     pendingText.add(index);
+  }
+
+  /// The tool steps between two messages, folded into one line ("11 steps · 1 failed") that opens to the list: the
+  /// answer, not the steps, is what a person reads first. While one runs, the line says which.
+  function appendNode(node) {
+    if (!node.classList.contains("chat-step")) { panel.log.append(node); return; }
+    let group = panel.log.lastElementChild?.classList.contains("chat-steps") ? panel.log.lastElementChild : null;
+    if (!group) {
+      group = el("details", { class: "chat-steps" }, el("summary", {}, el("span", { class: "chat-steps-text" })));
+      panel.log.append(group);
+    }
+    group.append(node);
+  }
+  function paintSteps(group) {
+    const steps = [...group.querySelectorAll(":scope > .chat-step")];
+    const failed = steps.filter((step) => step.classList.contains("failed") || step.classList.contains("declined")).length;
+    const running = steps.findLast((step) => step.classList.contains("running"));
+    const text = running ? t("Working: {step}", { step: running.querySelector(".chat-step-title")?.textContent ?? "" })
+      : [tn("{n} step", "{n} steps", steps.length), failed ? tn("{n} step failed", "{n} steps failed", failed) : null].filter(Boolean).join(" · ");
+    group.querySelector(".chat-steps-text").textContent = text;
+    group.classList.toggle("has-failed", failed > 0);
+    group.classList.toggle("running", Boolean(running));
   }
 
   function itemNode(item) {

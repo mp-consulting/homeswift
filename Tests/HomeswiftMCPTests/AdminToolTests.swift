@@ -296,6 +296,12 @@ struct AdminToolTests {
         #expect(environment.catalog.auditEntriesJSON(.init(outcome: "failed"))["total"] == 0)
         #expect(environment.catalog.auditEntriesJSON(.init(tool: "config"))["total"] == 2)
         #expect(environment.catalog.auditEntriesJSON(.init(since: Date().addingTimeInterval(60)))["total"] == 0)
+        // A range that ends (Yesterday, a Custom one): entries before its end only.
+        var ended = HomeswiftCatalog.AuditQuery(since: Date().addingTimeInterval(-3600))
+        ended.until = Date().addingTimeInterval(-60)
+        #expect(environment.catalog.auditEntriesJSON(ended)["total"] == 0)
+        ended.until = Date().addingTimeInterval(60)
+        #expect(environment.catalog.auditEntriesJSON(ended)["total"] == 3)
 
         // With spans, each outcome and each range is counted against the other filters, in the same answer.
         var query = HomeswiftCatalog.AuditQuery(client: "c", outcome: "ok")

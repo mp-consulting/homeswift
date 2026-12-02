@@ -138,7 +138,7 @@
     const form = auth.mode === "form";
     const item = (glyph, text, onclick) => el("button", { type: "button", class: "side-action", onclick }, glyph, el("span", { text }));
     $("header nav.side-you").replaceChildren(...[
-      el("a", { href: "/account" }, HomeswiftCommon.icon("user"), el("span", { text: form ? t("Your account") : t("Account") })),
+      el("a", { href: "/account" }, HomeswiftCommon.icon("user"), el("span", { text: t("Account") })),
       el("a", { href: "/appearance" }, HomeswiftCommon.icon("sun"), el("span", { text: t("Appearance") })),
       form && isAdmin() ? el("a", { href: "/users" }, HomeswiftCommon.icon("users"), el("span", { text: t("Users and tokens") })) : null,
       item(HomeswiftCommon.icon("globe"), t("Language"), (event) => languageMenu(event.currentTarget)),
@@ -161,7 +161,7 @@
   function healthOf(status) {
     const waiting = status.bridges.filter((bridge) => !bridge.paired).length;
     return status.restartNeeded ? [t("Running; some changes need a restart"), "away"]
-      : waiting ? [tn("Running; one server waits to be added in the Home app", "Running; {n} servers wait to be added in the Home app", waiting), "away"]
+      : waiting ? [tn("Running; one bridge waits to be added in the Home app", "Running; {n} bridges wait to be added in the Home app", waiting), "away"]
       : [t("Running, and everything is in the Home app"), "on"];
   }
 
@@ -270,7 +270,7 @@
     const noSideMenu = !phone && matchMedia("(max-width: 1179.98px)").matches;
     HomeswiftCommon.menu(trigger, [
       form ? { heading: shownName(), detail: isAdmin() ? t("{username} · Administrator", { username: auth.username }) : auth.username } : { heading: t("No sign-in"), detail: t("Anyone who opens this web UI uses it") },
-      { label: form ? t("Your account") : t("Account"), icon: "user", href: "/account" },
+      { label: t("Account"), icon: "user", href: "/account" },
       { label: t("Appearance"), icon: "sliders", href: "/appearance" },
       form && isAdmin() ? { label: t("Users and tokens"), icon: "users", href: "/users" } : null,
       // A phone's tab bar has no room for Settings: it is here, as the header holds it on a wider window.
@@ -325,7 +325,8 @@
 
   // ---- Restart -------------------------------------------------------------
 
-  function confirmRestart({ title = t("Restart Homeswift?"), text = t("Your accessories will disconnect briefly. This page will reconnect automatically when Homeswift is ready."), confirm = t("Restart"), icon = "power" } = {}) {
+  // The program restarts, so its name as the program's: homeswift, as the menus' Restart homeswift… say it.
+  function confirmRestart({ title = t("Restart homeswift?"), text = t("Your accessories will disconnect briefly. This page will reconnect automatically when homeswift is ready."), confirm = t("Restart"), icon = "power" } = {}) {
     return new Promise((resolve) => {
       const dialog = el("dialog", { class: "restart-overlay restart-confirm", "aria-labelledby": "restart-confirm-title", "aria-describedby": "restart-confirm-description" });
       const finish = (accepted) => { dialog.close(); dialog.remove(); resolve(accepted); };
@@ -580,7 +581,7 @@
     }
     // A phone's More stands for the sections under it, as iOS's does: lit while one of them is shown.
     $(".tabbar-more")?.classList.toggle("active", !$(".tabbar-tabs > a.active"));
-    const view = name === "plugins" && args.length ? views.settings : name === "settings" ? HomeswiftAdmin.view : views[name] || views.status;
+    const view = name === "plugins" && args.length ? views.settings : name === "settings" ? HomeswiftAdmin.view : views[name] || notFound;
     // A new element per view: a slower view still loading draws into the old one, out of the page, rather than
     // over the view asked for after it.
     const main = el("main", { id: "view" }, el("div", { class: "view-loading" }, spinner()));
@@ -589,7 +590,16 @@
     returnHook = null;
     historyHook = null;
     shownPath = location.pathname + location.search;
-    return view(main, args).catch((e) => { if (e.status !== 401) main.replaceChildren(el("p", { class: "error", text: e.message })); });
+    // A view drawn at once (Import) answers nothing: awaited all the same, so its title is set too.
+    return Promise.resolve().then(() => view(main, args)).then(() => {
+      // The tab and the history name the view, not the app alone: "Energy · Homeswift".
+      if (main.isConnected) {
+        // A page under a section with no heading of its own (a new scene) is named by its breadcrumb's last step.
+        const heading = main.querySelector("h1")?.textContent.trim() || main.querySelector('.breadcrumb [aria-current="page"]')?.textContent.trim()
+          || $("nav a.active")?.textContent.trim();
+        document.title = heading && heading !== "Homeswift" ? `${heading} · Homeswift` : "Homeswift";
+      }
+    }).catch((e) => { if (e.status !== 401) main.replaceChildren(el("p", { class: "error", text: e.message })); });
   }
   /// Something loading: a turning ring, read as "Loading"; it shows after a moment, so a quick load does not flash it.
   function spinner() {
@@ -835,22 +845,15 @@
     const plugins = new Set(status.bridges.filter((bridge) => !bridge.external).flatMap((bridge) => bridge.platforms));
     const main0 = status.bridges.find((bridge) => !bridge.childBridge && !bridge.external);
 
-    // A bridge's plugins as a cloud: each tag as large as its share of the accessories there (by its square root, so a
-    // plugin of many does not crowd out the rest), in one of the charts' colours chosen by its name, the largest in the
-    // middle.
+    // A bridge's plugins as a list, the most accessories first, each with its count in a column: sizes and colours
+    // said nothing a number does not say better.
     const pluginCloud = (bridge) => {
       const counts = bridge.platformAccessories ?? {};
-      const most = Math.max(1, ...bridge.platforms.map((name) => counts[name] ?? 0));
-      const tone = (name) => [...name].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 997, 7) % 7 + 1;
-      const arranged = [];
-      bridge.platforms.slice().sort((a, b) => (counts[b] ?? 0) - (counts[a] ?? 0) || a.localeCompare(b))
-        .forEach((name, index) => { if (index % 2) arranged.push(name); else arranged.unshift(name); });
-      return el("div", { class: "chips plugin-cloud" }, arranged.map((name) => {
+      const sorted = bridge.platforms.slice().sort((a, b) => (counts[b] ?? 0) - (counts[a] ?? 0) || a.localeCompare(b));
+      return el("ul", { class: "plugin-counts", "aria-label": t("Plugins") }, sorted.map((name) => {
         const count = counts[name] ?? 0;
-        const tag = el("a", { class: `chip cloud-tag tone-${tone(name)}`, href: pluginPage({ slug: slug(name) }), "aria-label": `${name}, ${tn("{n} accessory", "{n} accessories", count)}` },
-          el("span", { text: name }), el("span", { class: "cloud-count", "aria-hidden": "true", text: String(count) }));
-        tag.style.setProperty("--weight", Math.sqrt(count / most).toFixed(3));
-        return tag;
+        return el("li", {}, el("a", { href: pluginPage({ slug: slug(name) }), "aria-label": `${name}, ${tn("{n} accessory", "{n} accessories", count)}` },
+          el("span", { class: "plugin-counts-name", text: name }), el("span", { class: "plugin-counts-n", "aria-hidden": "true", text: String(count) })));
       }));
     };
 
@@ -925,7 +928,7 @@
       // A device of its own goes back to being only on the bridge, as its accessory's menu does it.
       const takeOff = own && admin ? el("div", { class: "actions" },
         el("button", { type: "button", class: "link danger", actionIcon: "close", text: t("Take off Matter"), onclick: async (event) => {
-          if (!await HomeswiftCommon.confirmDialog(t("{name} leaves Matter: the ecosystems that added it lose it.", { name: node.name }))) return;
+          if (!await HomeswiftCommon.confirmDialog(t("{name} leaves Matter: the ecosystems that added it lose it.", { name: node.name }), { title: t("Take {name} off Matter?", { name: node.name }), confirmLabel: t("Take off Matter"), confirmIcon: "close", danger: true })) return;
           await HomeswiftCommon.busyButton(event.currentTarget, async () => {
             await api(base, { method: "PUT", body: { own: false } });
             matterOwn.delete(node.id);
@@ -948,7 +951,7 @@
               const message = system ? t("{vendor}'s hubs and other devices lose their link to this device: it stops responding there until it is added again.", { vendor })
                 : own ? t("{name} loses this device, with its room and automations.", { name })
                 : t("{name} loses the bridge and every device on it, with their rooms and automations.", { name });
-              if (!await HomeswiftCommon.confirmDialog(message)) return;
+              if (!await HomeswiftCommon.confirmDialog(message, { title: t("Remove {name}?", { name }), confirmLabel: t("Remove"), confirmIcon: "trash", danger: true })) return;
               await HomeswiftCommon.busyButton(event.currentTarget, async () => {
                 await api(`${base}/fabrics/${fabric.index}/remove`, { method: "POST", body: {} });
                 await refresh();
@@ -1058,14 +1061,15 @@
     // The page is widgets the user can hide and order (Customise, at the bottom; Glass UI's dashboard layout),
     // drawn only when shown: the activity charts load nothing while hidden.
     const widgets = {
-      overview: () => [overviewUpdate = updateCard(status.update, { changed: (next) => updateChanged(next) }),
+      overview: () => [unpairedCard(status.bridges), noResponseCard(accessories), overviewUpdate = updateCard(status.update, { changed: (next) => updateChanged(next) }),
       // Each figure with its glyph; on a phone the four share one row, "Home app controllers" shortened.
       el("div", { class: "stats" },
         el("a", { class: "stat", href: "/accessories" }, tile("bulb", "yellow"), el("b", { text: status.bridges.reduce((sum, bridge) => sum + bridge.accessories, 0) }), el("span", { text: t("Accessories") })),
-        el(isAdmin() ? "a" : "div", { class: "stat", href: isAdmin() ? "/plugins" : null }, tile("plugin", "blue"), el("b", { text: plugins.size }), el("span", { text: plugins.size === 1 ? t("Plugin") : t("Plugins") })),
-        el("div", { class: "stat", title: t("Home app controllers") }, tile("users", "teal"), el("b", { text: main0 ? main0.controllers : 0 }),
+        // The Controllers and Up figures are facts, not places: no link, and they say so by looking like text (.stat.fact).
+        el(isAdmin() ? "a" : "div", { class: isAdmin() ? "stat" : "stat fact", href: isAdmin() ? "/plugins" : null }, tile("plugin", "blue"), el("b", { text: plugins.size }), el("span", { text: plugins.size === 1 ? t("Plugin") : t("Plugins") })),
+        el("div", { class: "stat fact", title: t("Home app controllers") }, tile("users", "teal"), el("b", { text: main0 ? main0.controllers : 0 }),
           el("span", { class: "long", text: t("Home app controllers") }), el("span", { class: "short", "aria-hidden": "true", text: t("Controllers") })),
-        el("div", { class: "stat" }, tile("history", "violet"), el("b", { text: formatDuration(status.uptimeSeconds) }), el("span", { text: t("Up [uptime]") })))],
+        el("div", { class: "stat fact" }, tile("history", "violet"), el("b", { text: formatDuration(status.uptimeSeconds) }), el("span", { text: t("Up [uptime]") })))],
       presence: () => presenceCard(presence),
       quick: () => window.HomeswiftHome?.quickSection(accessories),
       digest: () => status.assistant ? digestWidget() : null,
@@ -1102,9 +1106,11 @@
         el("div", { class: "fact wide" }, el("span", { text: t("Configuration") }), el("b", { class: "mono", text: status.configPath, title: status.configPath })),
         // Changes apply without one; this is for a plugin that misbehaves.
         isAdmin() ? el("div", { class: "actions dashboard-quick-actions" },
-          el("button", { class: "link", onclick: restartBridge }, HomeswiftCommon.icon("power"), el("span", { text: t("Restart homeswift…") })),
           el("a", { class: "link", href: "/settings" }, HomeswiftCommon.icon("sliders"), el("span", { text: t("Settings, pairings and backups") })),
-          el("a", { class: "link", href: "/settings/notifications" }, HomeswiftCommon.icon("bell"), el("span", { text: t("Notifications") }))) : null)],
+          el("a", { class: "link", href: "/settings/notifications" }, HomeswiftCommon.icon("bell"), el("span", { text: t("Notifications") }))) : null,
+        // Restart is an action, not a place: a button of its own, apart from the links.
+        isAdmin() ? el("div", { class: "actions start system-restart" },
+          el("button", { type: "button", class: "small", actionIcon: "power", text: t("Restart homeswift…"), onclick: restartBridge })) : null)],
     };
     const sections = new Map();
     let glanceIds = [];
@@ -1117,7 +1123,7 @@
     // Edit, at the bottom right (or a long press on a section), turns the page into its edit mode, as iOS's Control
     // Center: sections to drag into place or remove, and the ones not shown to add back.
     const footer = el("footer", { class: "page-foot status-footer" },
-      el("button", { type: "button", class: "link", "aria-label": t("Edit the Status page"), onclick: () => editDashboard.enter() },
+      el("button", { type: "button", class: "link", "aria-label": t("Edit the Status page"), "aria-keyshortcuts": "E", onclick: () => editDashboard.enter() },
         HomeswiftCommon.icon("edit"), el("span", { text: t("Edit") })), assistantBesideEdit());
     function renderDashboard(layout) {
       const position = { left: scrollX, top: scrollY };
@@ -1171,14 +1177,16 @@
 
   const dashboardWidgets = [["presence", t("You are home"), t("Whether you are home, from your phone on the network")], ["glance", t("At a glance"), t("The small widgets you add")], ["overview", t("Overview"), t("Health, accessories, plugins, uptime")], ["quick", t("Quick controls"), t("Favourite accessories and scenes")], ["digest", t("Daily digest"), t("The Assistant's summary of the day")],
     ["vault", t("Vault"), t("Passwords, keys and tokens, and what needs attention")],
-    ["activity", t("Activity"), t("The range and the server for the charts under it")],
+    // The home before the process: the bridges (pairing, what each runs) come before homeswift's own charts.
+    ["bridges", t("Bridges"), t("Pairing codes and what each bridge runs")],
+    ["activity", t("Activity"), t("The range and the bridge for the charts under it")],
     ["activity-memory", t("Memory"), t("The homeswift process's memory"), "half"],
     ["activity-cpu", t("CPU"), t("The homeswift process's CPU"), "half"],
     ["activity-requests", t("Home app requests"), t("How long the bridge takes to answer"), "half"],
     ["activity-calls", t("Plugin device calls"), t("How long plugins take to reach their devices"), "half"],
     
     ["energy-flow", t("Energy flow"), t("The house and where the power goes now")],
-    ["energy-flow-details", t("Energy flow with details"), t("The house, today's biggest users and what powered the home"), null, "optional"],
+    ["energy-flow-details", t("Energy flow with details"), t("The house, today's measured devices and what powered the home"), null, "optional"],
     ["energy-summary", t("The big picture"), t("The period's use, self-powered share, cost and export")],
     ["energy-days", t("Energy by day"), t("Each day's energy, a usual day shaded"), "half", "optional"],
     ["energy-where", t("Where it goes"), t("The home's use as blocks by device"), "half", "optional"],
@@ -1187,7 +1195,7 @@
     ["energy-devices", t("Consumption by device"), t("What each meter measured"), null, "optional"],
     ["energy-utilities", t("Gas and water"), t("What the gas and water meters measured"), null, "optional"],
     ["energy-power", t("Power and battery levels"), t("The power and the batteries' charge, minute by minute"), null, "optional"],
-    ["bridges", t("Bridges"), t("Pairing codes and what each bridge runs")], ["system", t("System"), t("The machine, and Restart")]];
+    ["system", t("System"), t("The machine, and Restart")]];
 
   /// The small widgets the edit mode adds to At a glance (`dashboard.widgets`), each answered from the Energy
   /// section's own figures.
@@ -1565,6 +1573,9 @@
         // Measured only while editing: outside the mode a refresh forces no layout.
         const empty = editing && [...node.children].every((child) => !child.getBoundingClientRect().height);
         node.classList.toggle("dash-empty", empty);
+        // Under its shield a section's own controls are out of reach of Tab and a screen reader as of the pointer:
+        // only the edit controls (added below, apart) are.
+        for (const child of node.children) child.inert = editing;
         if (!editing || node.hidden || empty) continue;
         const id = node.dataset.widget, name = nameOf(id);
         const shield = el("div", { class: "dash-edit-shield", "aria-hidden": "true" });
@@ -1693,10 +1704,17 @@
       if (editing) return;
       editing = true;
       layout = config.layout();
+      // The layout as it was: Cancel puts it back, whatever this session moved, removed or reset (each change saves at once).
+      const before = JSON.stringify(layout);
+      const cancel = async () => {
+        if (JSON.stringify(layout) !== before) await save(JSON.parse(before));
+        leave();
+      };
       main.classList.add("dash-editing");
       bar = el("div", { class: "dash-edit-bar card", role: "toolbar", "aria-label": config.label },
         el("button", { type: "button", actionIcon: "plus", text: t("Add a section"), onclick: gallery }),
         el("button", { type: "button", class: "link", actionIcon: "restore", text: t("Back to the usual layout"), onclick: () => save({ order: config.catalog.map(([id]) => id), hidden: [], widgets: layout.widgets }) }),
+        el("button", { type: "button", actionIcon: "close", text: t("Cancel"), onclick: cancel }),
         el("button", { type: "button", class: "primary", actionIcon: "check", text: t("Done"), onclick: leave }), status);
       document.body.append(bar);
       decorate();
@@ -1831,19 +1849,79 @@
       ...problems.slice(0, 3).map((problem) => row(problem.state === "expiring" ? "warn" : "bad", problem.entry, says[problem.state]?.(problem) ?? problem.state,
         { class: "vault-status-row mono-name", title: problem.expires ? HomeswiftI18n.formatDate(new Date(problem.expires), { dateStyle: "full", timeStyle: "short" }) : null })),
       problems.length > 3 ? el("p", { class: "muted vault-status-more", text: tn("And {n} more", "And {n} more", problems.length - 3) }) : null,
-      vault.inConfig ? row("info", tn("{n} secret is still in config.json", "{n} secrets are still in config.json", vault.inConfig), t("Move [to the vault]")) : null,
+      count && vault.inConfig ? row("info", tn("{n} secret is still in config.json", "{n} secrets are still in config.json", vault.inConfig), t("Move [to the vault]")) : null,
     ].filter(Boolean);
+    // Secrets left in plain text are something to do: they make the headline rather than a row under "Nothing to do".
+    const plain = !count && vault.inConfig;
     const headline = count ? tn("One entry needs attention", "{n} entries need attention", count)
+      : plain ? tn("{n} secret is still in config.json", "{n} secrets are still in config.json", vault.inConfig)
       : vault.entries ? t("Nothing to do") : t("No secrets in the vault yet");
     const detail = vault.entries ? tn("{n} entry · {used} used by config.json", "{n} entries · {used} used by config.json", vault.entries, { used: vault.inUse })
       : t("Passwords, keys and tokens, sealed on disk");
     return [el("h2", { text: t("Vault") }),
-      el("div", { class: `card server vault-status${count ? " attention" : ""}`, "data-state": urgent ? "bad" : count ? "warn" : "ok" },
+      el("div", { class: `card server vault-status${count ? " attention" : ""}`, "data-state": urgent ? "bad" : count || plain ? "warn" : "ok" },
         el("div", { class: "server-head" },
-          tile(urgent ? "warning" : "vault", urgent ? "heat" : count ? "yellow" : "green"),
-          el("div", { class: "who" }, el("strong", { text: headline }), el("div", { class: "muted", text: detail })),
-          el("a", { class: `button${urgent ? " primary" : ""}`, href: "/settings/vault", actionIcon: "vault", text: t("Open the vault") })),
+          tile(urgent ? "warning" : plain ? "key" : "vault", urgent ? "heat" : count || plain ? "yellow" : "green"),
+          el("div", { class: "who" }, el("strong", { text: headline }),
+            el("div", { class: "muted", text: plain ? t("Readable by anyone who can read the file: the vault seals them on disk.") : detail })),
+          el("a", { class: `button${urgent || plain ? " primary" : ""}`, href: "/settings/vault", actionIcon: plain ? "upload" : "vault",
+            text: plain ? t("Move them to the vault") : t("Open the vault") })),
         rows.length ? el("div", { class: "vault-status-rows" }, rows) : null)];
+  }
+
+  /// A bridge the Home app has not added yet, first on Status: its setup code is the one thing a new home needs, and it
+  /// used to wait at the foot of the page, under the charts. The main bridge's code and QR; other waiting bridges as rows
+  /// leading to their cards.
+  function unpairedCard(bridges) {
+    const waiting = bridges.map((bridge, index) => ({ bridge, index })).filter(({ bridge }) => !bridge.external && !bridge.paired && bridge.setupCode);
+    if (!waiting.length) return null;
+    const [{ bridge, index }] = waiting;
+    return el("div", { class: "card server vault-status unpaired attention", "data-state": "warn" },
+      el("div", { class: "server-head" },
+        tile("pair", "orange"),
+        el("div", { class: "who" },
+          el("strong", { text: waiting.length > 1 ? tn("{n} bridge is not in the Home app yet", "{n} bridges are not in the Home app yet", waiting.length)
+            : t("{name} is not in the Home app yet", { name: bridge.name }) }),
+          el("div", { class: "muted", text: t("In the Home app: Add Accessory, then scan this code, or choose More options and type it.") }))),
+      el("div", { class: "setup" },
+        el("img", { class: "qr", src: `/api/qr/${index}.svg`, alt: t("Pairing QR code"), width: 148, height: 148 }),
+        el("div", {}, el("p", { class: "muted", text: bridge.name }), el("div", { class: "code", text: bridge.setupCode }))),
+      ...waiting.slice(1).map(({ bridge: other }) => el("a", { class: "vault-status-row", href: "/status", "data-tone": "warn",
+        onclick: (event) => { event.preventDefault(); document.querySelector('[data-widget="bridges"]')?.scrollIntoView({ behavior: "smooth", block: "start" }); } },
+        el("span", { class: "vault-status-dot", "aria-hidden": "true" }),
+        el("span", { class: "vault-status-name", text: other.name }),
+        el("span", { class: "vault-status-says", text: t("Not paired") }),
+        HomeswiftCommon.icon("forward"))));
+  }
+
+  /// What the home cannot reach, first on Status: the accessories showing No Response (not those paused on purpose), by
+  /// the plugin they come from, most first, each row its plugin's page (where the cause is); the card itself leads to
+  /// them on the Accessories wall. Nothing to say, no card.
+  function noResponseCard(accessories) {
+    const silent = accessories.filter((accessory) => accessory.unavailable && !accessory.paused);
+    if (!silent.length) return null;
+    const byPlugin = new Map();
+    for (const accessory of silent) {
+      const name = accessory.platformName || accessory.platform || t("Other");
+      byPlugin.set(name, (byPlugin.get(name) ?? 0) + 1);
+    }
+    const groups = [...byPlugin].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const share = silent.length / Math.max(1, accessories.length);
+    const row = ([name, count]) => el("a", { class: "vault-status-row", href: isAdmin() ? pluginPage({ slug: slug(name) }) : "/accessories?unavailable=1", "data-tone": "bad" },
+      el("span", { class: "vault-status-dot", "aria-hidden": "true" }),
+      el("span", { class: "vault-status-name", text: name }),
+      el("span", { class: "vault-status-says", text: tn("{n} accessory not responding", "{n} accessories not responding", count) }),
+      HomeswiftCommon.icon("forward"));
+    return el("div", { class: "card server vault-status no-response attention", "data-state": "bad" },
+      el("div", { class: "server-head" },
+        tile("warning", "heat"),
+        el("div", { class: "who" },
+          el("strong", { text: tn("{n} accessory is not responding", "{n} accessories are not responding", silent.length) }),
+          el("div", { class: "muted", text: share >= 0.25 ? t("A large part of the home: its controls in the Home app do nothing until they answer.")
+            : t("Their controls in the Home app do nothing until they answer.") })),
+        el("a", { class: "button primary", href: "/accessories?unavailable=1", actionIcon: "forward", text: t("Show them") })),
+      el("div", { class: "vault-status-rows" }, groups.slice(0, 4).map(row),
+        groups.length > 4 ? el("p", { class: "muted vault-status-more", text: tn("And {n} more plugin", "And {n} more plugins", groups.length - 4) }) : null));
   }
 
   /// `changed` hears each new state of the update (installing, installed, failed), for what shows it elsewhere (the
@@ -2000,10 +2078,10 @@
   /// Logs page's). A range that ends now refreshes every minute; while new data loads the charts stay, faded.
   function activity(accessories, bridges) {
     const params = new URLSearchParams(location.search);
-    const range = HomeswiftCommon.rangeControl(params, { presets: [["1h", t("1 hour")], ["6h", t("6 hours")], ["24h", t("24 hours")], ["today", t("Today")], ["yesterday", t("Yesterday")], ["7d", t("7 days")]],
+    const range = HomeswiftCommon.rangeControl(params, { presets: statusRanges(),
       fallback: "1h", changed: () => load() });
     const sources = sourceFilter(accessories, bridges, initialSource(accessories, bridges, params.get("accessory"), params.get("bridge")), {
-      label: t("Whose requests"), everything: t("All servers"), changed: () => load() });
+      label: t("Whose requests"), everything: t("All bridges"), changed: () => load() });
     const byID = new Map(accessories.map((accessory) => [accessory.id, accessory]));
     const durations = (key) => [
       { label: t("Average"), tone: 1, value: (point) => point[key]?.average ?? null },
@@ -2134,9 +2212,11 @@
   /// the home, the grid (importing above zero) and the batteries (charging above zero), added up across devices; each
   /// battery's level; and each day's energy in kWh. Hidden until some plugin records such readings. Its own range
   /// (`energy` in the address, the last 24 hours by default); a range that ends now refreshes every minute.
+  /// The ranges the Status page's sections offer, the same in each (Activity's and Energy's).
+  const statusRanges = () => HomeswiftCommon.rangePresets();
   function energy({ page = false } = {}) {
     const params = new URLSearchParams(location.search);
-    const range = HomeswiftCommon.rangeControl(params, { presets: [["24h", t("24 hours")], ["today", t("Today")], ["yesterday", t("Yesterday")], ["7d", t("7 days")]],
+    const range = HomeswiftCommon.rangeControl(params, { presets: statusRanges(),
       fallback: "24h", names: { since: "energy", from: "energy-from", to: "energy-to" }, changed: () => load() });
     const timeZone = HomeswiftI18n.timeZone;
     // A colour per entity, the same in every chart: solar yellow, the home blue, the batteries aqua, the grid violet
@@ -2193,9 +2273,18 @@
       el("div", { class: "energy-period-nav" }, previous, periodLabel, next));
     days.node.insertBefore(importsNode, days.body);
     days.node.insertBefore(summary, days.body);
+    // Where the history came from (an import done): one disclosure at the foot, not lines before the figures.
+    const sourcesList = el("div", { class: "energy-sources-list" });
+    const sourcesSummary = el("summary");
+    const sourcesNote = el("details", { class: "more energy-sources", hidden: true }, sourcesSummary, sourcesList);
+    days.node.append(sourcesNote);
     // The period's answers first, a tile each: what the home used, how much of it the roof and batteries covered, what
     // it cost and what went back to the grid.
     const tiles = el("div", { class: "energy-tiles" });
+    // Without the home's energy the tiles have nothing to say: the period's controls stay (they move the meters' figures
+    // below), with a line saying where the figures are, rather than a heading over nothing.
+    const bigPictureNote = el("p", { class: "muted energy-big-note", hidden: true,
+      text: t("No plugin records the whole home's energy yet: what each meter measured in this period is under Consumption by device.") });
     // Where the home's energy went: a block per device measured on its own and one for the rest, sized by its share.
     const where = card(t("Where it goes"), t("What the devices measured on their own used, and the rest"), "outlet", "blue");
     const whereSplit = el("div", { class: "where-split" });
@@ -2270,7 +2359,7 @@
       // On Status its title leads to the Energy page; the page has its own.
       "energy-flow": page ? part("energy-flow", flow.node) : part("energy-flow", energyLink(), flow.node),
       "energy-flow-details": page ? part("energy-flow-details", flowDetails.node) : part("energy-flow-details", energyLink(), flowDetails.node),
-      "energy-summary": part("energy-summary", el("div", { class: "energy-big" }, el("h2", { text: t("The big picture") }), historyBar), tiles),
+      "energy-summary": part("energy-summary", el("div", { class: "energy-big" }, el("h2", { text: t("The big picture") }), historyBar), tiles, bigPictureNote),
       "energy-days": part("energy-days", days.node),
       "energy-where": part("energy-where", where.node),
       "energy-insights": part("energy-insights", insights.node),
@@ -2286,11 +2375,14 @@
       classList: { add: (name) => allParts.forEach((one) => one.classList.add(name)), remove: (name) => allParts.forEach((one) => one.classList.remove(name)) },
       remove: () => allParts.forEach((one) => one.remove()) };
     let lastReport = null;   // for the table
+    // The period's grid bill (import less export, at its tariff), said beside the home's use at the grid's price.
+    let lastBill = null;
     let refresh = null;
 
     /// Shown when a plugin records the home's energy or some meter has a history; the home's charts only for the first.
     function showSection() {
       for (const node of [powerDetails, days.node, tiles]) node.hidden = !hasRoles;
+      bigPictureNote.hidden = hasRoles;
       if (!hasRoles) flow.node.hidden = flowDetails.node.hidden = true;   // with roles, the card decides from the report
       if (!hasRoles) { power.node.hidden = true; levels.node.hidden = true; }
       // Without the home's energy there is no first day to stop at: the meters' periods go back as far as asked.
@@ -2410,7 +2502,7 @@
       if (logKind !== "all" && !events.some((one) => one.kind === logKind)) { logKind = "all"; kindControl.set(logKind); }
       const matching = events.filter((one) => logKind === "all" || one.kind === logKind).sort((a, b) => b.at - a.at);
       // Status is an overview: keep the latest five, with the full two days available on request.
-      logList.replaceChildren(...energyLogDays(!page && !logExpanded ? matching.slice(0, 5) : matching, t("Nothing of this kind in the last two days.")));
+      logList.replaceChildren(...energyLogDays(!page && !logExpanded ? matching.slice(0, 5) : matching, t("Nothing of this kind in the last two days."), { group: logKind !== "device" }));
       logActions.hidden = page || matching.length <= 5;
       logToggle.textContent = logExpanded ? t("Show less") : t("Show more");
       logToggle.setAttribute("aria-expanded", String(logExpanded));
@@ -2585,7 +2677,11 @@
       consumers.figure.title = !counted.length ? "" : wholes.length ? t("The whole home") : t("All meters together");
       const costs = counted.filter((one) => one.cost != null);
       consumers.detail.textContent = !withFigures.length ? t("Nothing measured in this period")
-        : found.currency && costs.length ? t("{cost} at the grid's price, hour by hour", { cost: formatMoney(sum(costs, "cost"), found.currency) }) : "";
+        : found.currency && costs.length ? [wholes.length ? t("Home use at the grid's price: {cost}", { cost: formatMoney(sum(costs, "cost"), found.currency) })
+          : t("Measured devices at the grid's price: {cost}", { cost: formatMoney(sum(costs, "cost"), found.currency) }),
+        lastBill ? t("Grid bill: {cost}", { cost: lastBill }) : null].filter(Boolean).join(" · ") : "";
+      consumers.detail.title = found.currency && costs.length
+        ? t("Every hour of use priced at the grid's tariff, whatever powered it. The grid bill counts only what the grid supplied, less what the export earned.") : "";
       fillWhere(devices, unmetered, unmeasured.filter((one) => !one.role));
     }
 
@@ -2602,13 +2698,27 @@
       const open = (one) => () => HomeswiftAdmin.history({ id: one.accessory, name: one.name, consumption: true });
       whereSplit.replaceChildren(...splitBar(inDevices, rest));
       whereCaption.textContent = rest > 0 && measured.length > 1 ? t("Among the devices measured on their own") : "";
+      // Under a tenth of the home measured, blocks would make that sliver look like the whole story: the hint leads,
+      // and the devices are a short list, each with its share of the home.
+      const home = unmetered != null ? inDevices + rest : null;
+      const sparse = home > 0 && measured.length > 1 && inDevices / home < 0.1;
+      where.body.replaceChildren(...(sparse ? [whereSplit, whereNote, whereCaption, whereMap] : [whereSplit, whereCaption, whereMap, whereNote]));
       whereMap.classList.toggle("single", measured.length === 1);
+      whereMap.classList.toggle("list", sparse);
+      // Both shares, each named: of what the devices measured together, and of the whole home.
+      const ofHome = (value) => home > 0 ? t("{share} of the home", { share: formatPercent(value / home * 100) }) : null;
+      const shares = (value) => [t("{share} of what's measured", { share: formatPercent(value / inDevices * 100) }), ofHome(value)].filter(Boolean).join(", ");
       if (measured.length === 1) {
         const [{ one, value }] = measured;
         whereMap.replaceChildren(el("button", { type: "button", class: "where-single", actionIcon: "chart", onclick: open(one) },
           el("span", { class: "where-single-name" }, el("strong", { text: nameOf(one) }),
             el("small", { text: rest > 0 ? t("The only device measured on its own") : t("All of the home's use") })),
           el("b", { text: formatKWh(value) })));
+      } else if (sparse) {
+        whereMap.replaceChildren(el("ol", { class: "where-list" }, measured.map(({ one, value }) => el("li", {},
+          el("button", { type: "button", class: "where-row", actionIcon: "chart", onclick: open(one),
+            "aria-label": t("{name}: {value}", { name: nameOf(one), value: `${formatKWh(value)}, ${shares(value)}` }) },
+            el("span", { class: "where-row-name", text: nameOf(one) }), el("b", { text: formatKWh(value) }), el("small", { text: ofHome(value) }))))));
       } else {
         // Split in two near the half, across the longer side, until one block is left (the frame is twice as wide as high).
         const split = (list, x, y, w, h) => {
@@ -2622,8 +2732,8 @@
         };
         let rank = 0;
         whereMap.replaceChildren(...split(measured, 0, 0, 100, 100).map((block) => {
-          const share = block.value / inDevices * 100, name = nameOf(block.one);
-          const label = t("{name}: {value}", { name, value: `${formatPercent(share)}, ${formatKWh(block.value)}` });
+          const name = nameOf(block.one);
+          const label = t("{name}: {value}", { name, value: `${formatKWh(block.value)}, ${shares(block.value)}` });
           const roomy = block.w * block.h > 450, place = `left: ${block.x}%; top: ${block.y}%; width: ${block.w}%; height: ${block.h}%`;
           return el("button", { type: "button", class: `where-block shade-${Math.min(rank++, 4)}`, actionIcon: "chart", style: place, "aria-label": label, title: label, onclick: open(block.one) },
             roomy ? [el("b", { text: formatKWh(block.value) }), el("span", { text: name })] : []);
@@ -2681,7 +2791,7 @@
       else {
         utility.body.replaceChildren();
         utility.key = key;
-        utility.view = HomeswiftChart.stackedBars(utility.body, { title: utility.title, segments, bars, format: formatCubicMetres, unit: (max) => max < 1 ? 0.01 : 1 });
+        utility.view = HomeswiftChart.stackedBars(utility.body, { title: utility.title, segments, bars, format: formatCubicMetres, unit: (max) => max < 1 ? 0.01 : 1, monthly: view === "year" });
       }
       const total = meters.reduce((sum, one) => sum + (one.consumption ?? 0), 0);
       utility.figure.textContent = formatCubicMetres(total);
@@ -2697,20 +2807,21 @@
       clearTimeout(importPoll);
       const longDay = HomeswiftI18n.dateTimeFormat({ day: "numeric", month: "long", year: "numeric" });
       const day = (text) => longDay.format(parseDay(text));
-      importsNode.replaceChildren(...imports.map((one) => {
+      const done = imports.filter((one) => one.state !== "running" && one.state !== "failed");
+      sourcesNote.hidden = !done.length;
+      sourcesSummary.textContent = tn("{n} imported history", "{n} imported histories", done.length);
+      sourcesList.replaceChildren(...done.map((one) => el("div", { class: "energy-import done muted" }, HomeswiftCommon.icon("history"),
+        el("span", { text: one.from ? t("History from {name} since {date}, updated {ago}", { name: one.name, date: day(one.from), ago: HomeswiftCommon.ago(one.updated) })
+          : t("History from {name}, updated {ago}", { name: one.name, ago: HomeswiftCommon.ago(one.updated) }) }))));
+      importsNode.replaceChildren(...imports.filter((one) => !done.includes(one)).map((one) => {
         if (one.state === "running") {
           return el("div", { class: "energy-import running" },
             el("div", { class: "energy-import-line" }, el("span", { text: t("Importing the {name} history", { name: one.name }) }),
               one.total ? el("b", { text: t("{done} of {total}", { done: one.done, total: one.total }) }) : null),
             el("progress", { max: Math.max(one.total, 1), value: one.total ? one.done : null, "aria-label": t("Importing the {name} history", { name: one.name }) }));
         }
-        if (one.state === "failed") {
-          return el("div", { class: "energy-import failed" }, HomeswiftCommon.icon("warning"),
-            el("span", { text: t("The {name} history could not be imported: {message}", { name: one.name, message: one.message ?? "" }) }));
-        }
-        return el("div", { class: "energy-import done muted" }, HomeswiftCommon.icon("history"),
-          el("span", { text: one.from ? t("History from {name} since {date}, updated {ago}", { name: one.name, date: day(one.from), ago: HomeswiftCommon.ago(one.updated) })
-            : t("History from {name}, updated {ago}", { name: one.name, ago: HomeswiftCommon.ago(one.updated) }) }));
+        return el("div", { class: "energy-import failed" }, HomeswiftCommon.icon("warning"),
+          el("span", { text: t("The {name} history could not be imported: {message}", { name: one.name, message: one.message ?? "" }) }));
       }));
       if (imports.some((one) => one.state === "running")) importPoll = setTimeout(() => { if (section.isConnected && !document.hidden) loadHistory(true); }, 3000);
     }
@@ -2750,7 +2861,7 @@
       else {
         days.body.replaceChildren();
         days.key = key;
-        days.view = HomeswiftChart.stackedBars(days.body, { title: days.titleNode.textContent, legend, bars: chartBars, format: formatKWh, unit: (max) => max < 1 ? 0.001 : 1, band,
+        days.view = HomeswiftChart.stackedBars(days.body, { title: days.titleNode.textContent, legend, bars: chartBars, format: formatKWh, unit: (max) => max < 1 ? 0.001 : 1, band, monthly,
           segments: segments.map((one) => ({ ...one, value: (values) => values?.[one.field] == null ? null : (one.below ? -1 : 1) * values[one.field] })) });
         days.body.append(dayTable);
       }
@@ -2780,11 +2891,13 @@
       // The tiles over the cards: the home's use (the grid's import without a meter of the home's use), the share the
       // roof and batteries covered with a strip of each source's share (identity never by colour alone), the cost, and
       // what went back to the grid.
-      const knownDays = bars.filter(known).length;
+      // Days by the hours known: over a year the bars are months, and a month's total over a bar is no day's average.
+      const knownDays = bars.reduce((total, bar) => total + bar.recordedHours + bar.importedHours, 0) / 24;
       const used = home ?? imported;
       const own = home > 0 ? ((sum("homeFromSolar") ?? 0) + (sum("homeFromBattery") ?? 0)) / home * 100 : null;
       const tile = (label, value, note, extra = null) => el("div", { class: "card energy-tile" },
         el("span", { class: "energy-tile-label", text: label }), el("b", { text: value }), extra, note ? el("small", { text: note }) : null);
+      lastBill = history.currency && sum("cost") != null ? formatMoney(sum("cost"), history.currency) : null;
       tiles.replaceChildren(...[
         used != null ? tile(home != null ? t("Home used") : t("Grid import"), formatKWh(used),
           knownDays > 1 ? t("About {value} a day", { value: formatKWh(used / knownDays) }) : null) : null,
@@ -2794,7 +2907,7 @@
             el("div", { class: "energy-share-keys", "aria-hidden": "true" }, shares.map((one) =>
               el("span", {}, el("i", { class: `key bar tone-${one.tone}` }), one.label, el("b", { text: formatPercent(one.share) }))))) : null) : null,
         // The energy part of the bill: the grid's import at its price, less what the export was paid.
-        history.currency && sum("cost") != null ? tile(t("Energy cost"), formatMoney(sum("cost"), history.currency), t("Import less export, without fixed charges")) : null,
+        lastBill ? tile(t("Grid bill"), lastBill, t("Grid import less export, energy only")) : null,
         exported != null ? tile(t("Sent to the grid"), formatKWh(exported), partly ? t("Recorded days only") : null) : null,
       ].filter(Boolean));
       // Then where the energy flowed: produced, through the batteries, across the grid.
@@ -2925,7 +3038,7 @@
   }
 
   /// The Energy log's events by day, newest first, each day with its events; `empty` when there are none.
-  function energyLogDays(events, empty) {
+  function energyLogDays(events, empty, { group = true } = {}) {
     const time = HomeswiftI18n.dateTimeFormat({ hour: "2-digit", minute: "2-digit", hour12: false });
     const dayName = HomeswiftI18n.dateTimeFormat({ weekday: "long", day: "numeric", month: "long" });
     const days = new Map();
@@ -2935,12 +3048,28 @@
       days.get(key).push(one);
     }
     if (!days.size) return [el("p", { class: "muted", text: empty })];
+    const row = (one) => el("li", { class: `energy-log-row tone-${one.tone}` },
+      el("span", { class: "energy-log-time", text: one.exact === false ? "—" : time.format(new Date(one.at)) }),
+      el("i", { "aria-hidden": "true" }),
+      el("span", { class: "energy-log-text" }, el("span", { text: one.text }), one.meta ? el("small", { text: one.meta }) : null));
+    // More than three device runs in a day would drown the battery, the grid and the sun: one row for them, at the
+    // latest, that unfolds to each.
+    const rows = (list) => {
+      const runs = list.filter((one) => one.code === "deviceRan");
+      if (!group || runs.length <= 3) return list.map(row);
+      const energy = runs.reduce((sum, one) => sum + (one.energy ?? 0), 0);
+      const runsRow = el("li", { class: "energy-log-row energy-log-runs tone-1" },
+        el("span", { class: "energy-log-time", text: time.format(new Date(runs[0].at)) }),
+        el("i", { "aria-hidden": "true" }),
+        el("details", { class: "energy-log-text" },
+          el("summary", {}, el("span", { text: tn("{n} device run", "{n} device runs", runs.length) }), energy > 0 ? el("small", { text: t("{value} in all", { value: formatKWh(energy) }) }) : null),
+          el("ol", {}, runs.map(row))));
+      const at = list.indexOf(runs[0]);
+      return list.flatMap((one, index) => index === at ? [runsRow] : one.code === "deviceRan" ? [] : [row(one)]);
+    };
     return [...days].map(([key, list]) => el("div", { class: "energy-log-day" },
       el("strong", { text: key === isoDay(new Date()) ? t("Today") : dayName.format(parseDay(key)) }),
-      el("ol", {}, list.map((one) => el("li", { class: `energy-log-row tone-${one.tone}` },
-        el("span", { class: "energy-log-time", text: one.exact === false ? "—" : time.format(new Date(one.at)) }),
-        el("i", { "aria-hidden": "true" }),
-        el("span", { class: "energy-log-text" }, el("span", { text: one.text }), one.meta ? el("small", { text: one.meta }) : null))))));
+      el("ol", {}, rows(list))));
   }
 
   // Subtract matching dates only; incomplete input remains a gap rather than zero.
@@ -3028,8 +3157,10 @@
     main.classList.add("energy-page");
     show(main, head, nav, el("div", { class: "devices-bar" }, periodControl.node, sortSelect),
       split, layout);
-    let found = null;
+    let found = null, flows = null;
     const weeks = new Map();
+    // The plugin each accessory comes from, by its name, for a row with no room.
+    let platforms = new Map(), platformsAsked = null;
     function devicesPath() {
       const query = new URLSearchParams();
       if (period !== "week") query.set("period", period);
@@ -3058,16 +3189,27 @@
       const query = period === "day" ? { hours: String(Math.max(1, Math.ceil((now - HomeswiftI18n.startOfDay(now)) / 3600000))) } : { period, date: isoDay(now) };
       list.classList.add("loading");
       const ask = ++asked;
-      let report;
+      let report, history;
+      platformsAsked ??= api("/api/accessories").then((accessories) => { platforms = new Map(accessories.map((one) => [one.id, one.platformName ?? one.platform])); })
+        .catch(() => { platformsAsked = null; });
       try {
-        report = await api(`/api/metrics/consumption?${new URLSearchParams({ ...query, kind: "electricity", timeZone: HomeswiftI18n.timeZone })}`);
+        // The sources (solar, the grid, the batteries) from the home's energy record, as the Overview counts them;
+        // today is the last day of the week's. Without that record, from their own meters, said so.
+        [report, history] = await Promise.all([
+          api(`/api/metrics/consumption?${new URLSearchParams({ ...query, kind: "electricity", timeZone: HomeswiftI18n.timeZone })}`),
+          api(`/api/metrics/energy/history?${new URLSearchParams({ period: period === "day" ? "week" : period, date: isoDay(now), timeZone: HomeswiftI18n.timeZone })}`).catch(() => null),
+          platformsAsked]);
       } catch (e) {
-        if (ask === asked) list.replaceChildren(el("p", { class: "error", text: e.message }));
+        if (ask === asked) list.replaceChildren(loadFailed(t("The devices' consumption could not be loaded."), e, load));
         return;
       } finally { if (ask === asked) list.classList.remove("loading"); }
       // A later choice of period answers instead.
       if (ask !== asked) return;
       found = report;
+      const today = isoDay(now);
+      const bars = (history?.bars ?? []).filter((bar) => bar.recordedHours + bar.importedHours > 0 && (period !== "day" || bar.date === today));
+      const total = (field) => bars.reduce((sum, bar) => bar[field] == null ? sum : (sum ?? 0) + bar[field], null);
+      flows = bars.length ? { solar: total("solar"), imported: total("gridImport"), exported: total("gridExport"), charged: total("batteryCharge"), given: total("batteryDischarge") } : null;
       draw();
     }
     function draw() {
@@ -3085,13 +3227,18 @@
       const row = (one) => {
         const share = base > 0 ? one.consumption / base * 100 : null;
         const id = `${one.accessory}\n${one.meter}`;
-        return el("button", { type: "button", role: "listitem", class: `energy-device-row${id === chosen ? " on" : ""}`, actionIcon: "forward", "aria-label": t("{name}: {value}", { name: nameOf(one), value: formatKWh(one.consumption) }),
+        const cost = one.cost != null && found.currency ? formatMoney(one.cost, found.currency) : null;
+        // Its name says all the row shows: the energy, its share (of the home, or of what is measured without a meter
+        // of the whole home) and its cost.
+        const label = [t("{name}: {value}", { name: nameOf(one), value: formatKWh(one.consumption) }),
+          share == null ? null : whole != null ? t("{share} of the home", { share: formatPercent(share) }) : t("{share} of what's measured", { share: formatPercent(share) }), cost].filter(Boolean).join(", ");
+        return el("div", { role: "listitem", class: "devices-item" }, el("button", { type: "button", class: `energy-device-row${id === chosen ? " on" : ""}`, actionIcon: "forward", "aria-label": label,
           onclick: () => choose(id) },
-          el("span", { class: "device-name" }, el("strong", { text: nameOf(one) }), el("small", { text: one.room ?? (one.accessory.split(":")[0]) })),
+          el("span", { class: "device-name" }, el("strong", { text: nameOf(one) }), el("small", { text: one.room ?? platforms.get(one.accessory) ?? one.accessory.split(":")[0] })),
           consumerSparkline(one, "consumption"),
           el("b", { class: "device-kwh", text: formatKWh(one.consumption) }),
           el("span", { class: "device-share", text: share == null ? "" : formatPercent(share) }),
-          el("span", { class: "device-cost", text: one.cost != null && found.currency ? formatMoney(one.cost, found.currency) : "" }));
+          el("span", { class: "device-cost", text: cost ?? "" })));
       };
       list.replaceChildren(...(devices.length ? [
         el("div", { class: "energy-device-row head", "aria-hidden": "true" }, el("span", { text: t("Accessory") }), el("span", { text: t("History") }), el("span", { text: t("Energy") }),
@@ -3105,10 +3252,13 @@
         : [el("p", { class: "muted", text: t("No device is measured on its own yet. A smart plug or a meter shows what a device uses.") })]));
       // The sources apart: what solar produced, what the grid brought and took, what the batteries cycled.
       const sum = (role, field) => meters.filter((one) => one.role === role).slice(0, 1).reduce((total, one) => total + (one[field] ?? 0), 0);
-      const solar = sum("solar", "returned"), imported = sum("grid", "consumption"), exported = sum("grid", "returned"), charged = sum("battery", "consumption"), given = sum("battery", "returned");
+      const { solar, imported, exported, charged, given } = flows ?? { solar: sum("solar", "returned"), imported: sum("grid", "consumption"), exported: sum("grid", "returned"),
+        charged: sum("battery", "consumption"), given: sum("battery", "returned") };
       const label = (text, value) => value ? t("{name}: {value}", { name: text, value: formatKWh(value) }) : null;
-      sources.textContent = [label(t("Solar produced"), solar), label(t("Grid import"), imported), label(t("Grid export"), exported),
+      const figures = [label(t("Solar produced"), solar), label(t("Grid import"), imported), label(t("Grid export"), exported),
         label(t("Battery charged"), charged), label(t("Battery discharged"), given)].filter(Boolean).join(" · ");
+      // Said where they come from: the same figures as the Overview, or the meters' own count, which can differ.
+      sources.textContent = !figures ? "" : flows ? t("Sources, as the Overview counts them: {figures}", { figures }) : t("Sources, as their own meters count them: {figures}", { figures });
       const picked = devices.find((one) => `${one.accessory}\n${one.meter}` === chosen) ?? null;
       if (!picked) { detail.hidden = true; layout.classList.remove("pushed"); return; }
       fillDetail(picked, base);
@@ -3154,7 +3304,13 @@
       let week;
       try {
         week = await weeks.get(key);
-      } catch { weeks.delete(key); return; }
+      } catch (e) {
+        weeks.delete(key);
+        if (!detail.contains(grid)) return;
+        grid.hidden = true;
+        note.replaceChildren(loadFailed(t("This week's hours could not be loaded."), e, () => fillDetail(one, base)));
+        return;
+      }
       const meter = week.meters.find((m) => m.meter === one.meter) ?? week.meters.find((m) => !m.role);
       const hours = (meter?.bars ?? []).map((bar) => bar.consumption);
       const known = hours.filter((value) => value != null).sort((a, b) => a - b);
@@ -3209,7 +3365,7 @@
       try {
         story = await fetchEnergyStory(from, now);
       } catch (e) {
-        if (ask === asked) list.replaceChildren(el("p", { class: "error", text: e.message }));
+        if (ask === asked) list.replaceChildren(loadFailed(t("The energy log could not be loaded."), e, load));
         return;
       }
       // A later choice of span answers instead.
@@ -3224,7 +3380,7 @@
       for (const [id] of kinds) kindControl.show(id, id === "all" || events.some((one) => one.kind === id));
       if (kind !== "all" && !events.some((one) => one.kind === kind)) { kind = "all"; kindControl.set(kind); }
       const shown = events.filter((one) => (kind === "all" || one.kind === kind) && (!needle || HomeswiftCommon.fold(`${one.text} ${one.meta ?? ""}`).includes(needle)));
-      list.replaceChildren(...energyLogDays(shown, needle ? t("Nothing matches “{text}”.", { text: search.value.trim() }) : t("Nothing of this kind over these days.")));
+      list.replaceChildren(...energyLogDays(shown, needle ? t("Nothing matches “{text}”.", { text: search.value.trim() }) : t("Nothing of this kind over these days."), { group: kind !== "device" && !needle }));
     }
     load();
   }
@@ -3235,6 +3391,13 @@
   async function fetchEnergyStory(from, now) {
     const story = await api(`/api/metrics/energy/story?${new URLSearchParams({ from: from.toISOString(), to: now.toISOString(), timeZone: HomeswiftI18n.timeZone })}`);
     const money = (values) => values.cost != null && values.currency ? formatMoney(values.cost, values.currency) : null;
+    // A year's cost is an estimate: whole units, and tens from 100, rather than cents it cannot know.
+    const yearly = (values) => {
+      if (values.cost == null || !values.currency) return null;
+      const amount = values.cost >= 100 ? Math.round(values.cost / 10) * 10 : Math.round(values.cost);
+      try { return amount.toLocaleString(HomeswiftI18n.numberLocale, { style: "currency", currency: values.currency, minimumFractionDigits: 0, maximumFractionDigits: 0 }); }
+      catch { return formatMoney(amount, values.currency); }
+    };
     // Each entry worded only for its own code: another's values (watts, a name) are not there.
     const event = ({ at, kind, code, values: v = {}, accessory }) => {
       const words = {
@@ -3247,10 +3410,10 @@
         deviceRan: () => [1, tn("{name} ran {n} hour", "{name} ran {n} hours", v.n, { name: v.name }), [formatKWh(v.value), money(v)].filter(Boolean).join(" · ")],
         flapping: () => [2, t("{name} kept switching on and off", { name: v.name }), t("{n} times in {minutes} min", { n: v.n, minutes: v.minutes })],
       }[code]?.();
-      return words ? { at: Date.parse(at), kind, tone: words[0], text: words[1], meta: words[2] ?? null, accessory } : null;
+      return words ? { at: Date.parse(at), kind, code, tone: words[0], text: words[1], meta: words[2] ?? null, accessory, energy: code === "deviceRan" ? v.value ?? null : null } : null;
     };
     const insight = ({ code, values: v = {}, accessory }) => {
-      const cost = money(v);
+      const cost = yearly(v);
       const words = {
         flapping: () => [t("Unusual"), 2, t("{name} switched on and off {n} times in {minutes} min", { name: v.name, n: v.n, minutes: v.minutes })],
         nightFloor: () => [t("Night floor"), 7, cost ? t("The home never drew less than {watts} at night: about {cost} a year", { watts: formatWatts(v.watts), cost })
@@ -3260,7 +3423,7 @@
         silentMeters: () => [t("Not measured"), 7, t("No readings in this period: {names}", { names: (v.names ?? []).join(", ") })],
         countedTwice: () => [t("Counted twice?"), 7, t("{first} and {second} report the same figures", { first: v.first, second: v.second })],
       }[code]?.();
-      return words ? { kind: words[0], tone: words[1], text: words[2], accessory, name: v.name } : null;
+      return words ? { code, kind: words[0], tone: words[1], text: words[2], accessory, name: v.name ?? v.second } : null;
     };
     return { events: (story.events ?? []).map(event).filter(Boolean), worth: (story.worth ?? []).map(insight).filter(Boolean) };
   }
@@ -3270,7 +3433,27 @@
     return worth.map((one) => el("li", { class: `insight tone-${one.tone}` },
       el("span", { class: "insight-bar", "aria-hidden": "true" }),
       el("div", {}, el("small", { text: one.kind }), el("span", { text: one.text })),
-      one.accessory ? el("button", { type: "button", class: "link", actionIcon: "chart", text: t("Open"), onclick: () => HomeswiftAdmin.history({ id: one.accessory, name: one.name, consumption: true }) }) : null));
+      insightAction(one)));
+  }
+  /// What to do about a thing worth knowing: two meters counted twice, set the second one's energy role (an
+  /// administrator's); a device, its history; the home's floor or meters with no readings, the devices by consumption.
+  function insightAction(one) {
+    if (one.code === "countedTwice" && one.accessory && isAdmin()) {
+      return el("button", { type: "button", class: "link", actionIcon: "gear", text: t("Set its energy role…"),
+        onclick: (event) => HomeswiftSettings.openAccessory({ accessoryID: one.accessory, name: one.name, trigger: event.currentTarget }) });
+    }
+    if (one.accessory) return el("button", { type: "button", class: "link", actionIcon: "chart", text: t("Open"), onclick: () => HomeswiftAdmin.history({ id: one.accessory, name: one.name, consumption: true }) });
+    if (one.code === "nightFloor") return el("a", { class: "button link", href: "/energy/devices?period=day", actionIcon: "forward", text: t("See what stays on") });
+    if (one.code === "silentMeters") return el("a", { class: "button link", href: "/energy/devices", actionIcon: "forward", text: t("See them") });
+    return null;
+  }
+
+  /// A load that failed, in words, with the bridge's own message under it and a way to try again.
+  function loadFailed(text, error, retry) {
+    const detail = HomeswiftCommon.plainMessage(error?.message ?? "");
+    return el("div", { class: "load-failed", role: "alert" },
+      el("p", {}, el("strong", { text }), detail ? el("small", { class: "muted", text: detail }) : null),
+      el("button", { type: "button", actionIcon: "restore", text: t("Try again"), onclick: retry }));
   }
 
   function formatPercent(value) { return `${value > 0 && value < 10 ? value.toFixed(1) : Math.round(value)}%`; }
@@ -3340,7 +3523,7 @@
     return [
       { label: t("Matter pairing code"), icon: "link", href: card },
       { label: t("Take off Matter"), icon: "close", onSelect: async () => {
-        if (await HomeswiftCommon.confirmDialog(t("{name} leaves Matter: the ecosystems that added it lose it.", { name: accessory.name }))) await set(false);
+        if (await HomeswiftCommon.confirmDialog(t("{name} leaves Matter: the ecosystems that added it lose it.", { name: accessory.name }), { title: t("Take {name} off Matter?", { name: accessory.name }), confirmLabel: t("Take off Matter"), confirmIcon: "close", danger: true })) await set(false);
       } },
     ];
   }
@@ -3349,7 +3532,9 @@
   /// An accessory's ⋯ menu after All controls, in groups as a context menu orders them: what to look at or do with
   /// it, how it sits on the wall (`arrange`, the wall's size choices, first), then the administrator's way to its
   /// plugin. A separator between groups, none around an empty one.
-  function accessoryActions(accessory, arrange = []) {
+  /// `siblings`, when the caller has them (the wall's whole list), lets Resume say how many accessories come back.
+  function accessoryActions(accessory, arrange = [], { siblings = null } = {}) {
+    const pausedWith = siblings ? siblings.filter((one) => one.platform === accessory.platform && one.platformName === accessory.platformName).length : 0;
     const use = [
       { label: t("History"), icon: "chart", onSelect: () => HomeswiftAdmin.history(accessory) },
       accessory.supportsIdentify ? { label: t("Identify"), icon: "identify", onSelect: () => api(`/api/accessories/${encodeURIComponent(accessory.id)}/identify`, { method: "POST" }).catch((e) => HomeswiftCommon.showAlert(e.message)) } : null,
@@ -3358,18 +3543,25 @@
     const layout = [...arrange, ...(isAdmin() ? window.HomeswiftHome?.layoutActions(accessory) ?? [] : [])];
     const manage = [
       // A paused plugin's accessories do nothing until it runs again.
-      accessory.paused && isAdmin() ? { label: t("Resume {name}", { name: accessory.platformName }), icon: "play", onSelect: async () => {
+      // It resumes the plugin, not the accessory alone: the label says so, and how many come back with it.
+      accessory.paused && isAdmin() ? { label: pausedWith
+        ? tn("Resume the {name} plugin ({n} accessory)", "Resume the {name} plugin ({n} accessories)", pausedWith, { name: accessory.platformName })
+        : t("Resume the {name} plugin", { name: accessory.platformName }), icon: "play", onSelect: async () => {
         try { await setPaused(accessory.platform, accessory.platformName, false); route(); } catch (e) { HomeswiftCommon.showAlert(e.message); }
       } } : null,
-      isAdmin() ? { label: t("Show its log"), icon: "logs", href: `/logs/${accessory.slug ?? encodeURIComponent(accessory.id)}` } : null,
       // Its Accessory Settings in one sheet (settings.js): Name, room, Hidden, Not in Home, Parts, the plugin's own,
       // Exclude and Forget.
-      isAdmin() && accessory.platform ? { label: t("Settings…"), icon: "gear", onSelect: () => HomeswiftSettings.openAccessory({ accessoryID: accessory.id, name: accessory.name,
+      isAdmin() && accessory.platform ? { label: t("Accessory settings…"), icon: "gear", onSelect: () => HomeswiftSettings.openAccessory({ accessoryID: accessory.id, name: accessory.name,
         glyph: HomeswiftWidgets.categoryIcon(accessory.category) ?? "accessory" }) } : null,
-      ...(isAdmin() && !accessory.mirroredFrom ? matterActions(accessory) : []),
-      accessory.platform && isAdmin() ? { label: t("Plugin settings"), icon: "plugin", href: `/plugins/${slug(accessory.platformName || accessory.platform)}/settings` } : null,
-      accessory.platform && isAdmin() ? { label: t("Download diagnostics"), icon: "download", onSelect: () => downloadDiagnostics(`/api/diagnostics/accessories/${encodeURIComponent(accessory.id)}`) } : null,
     ];
+    // What an administrator reaches for when something is wrong, one level down: the everyday items stay few.
+    const advanced = isAdmin() ? [
+      { label: t("Show its log"), icon: "logs", href: `/logs/${accessory.slug ?? encodeURIComponent(accessory.id)}` },
+      ...(!accessory.mirroredFrom ? matterActions(accessory) : []),
+      accessory.platform ? { label: t("{name} plugin settings", { name: accessory.platformName || accessory.platform }), icon: "plugin", href: `/plugins/${slug(accessory.platformName || accessory.platform)}/settings` } : null,
+      accessory.platform ? { label: t("Download diagnostics"), icon: "download", onSelect: () => downloadDiagnostics(`/api/diagnostics/accessories/${encodeURIComponent(accessory.id)}`) } : null,
+    ].filter(Boolean) : [];
+    if (advanced.length) manage.push({ label: t("Advanced"), icon: "sliders", items: advanced });
     return [use, layout, manage].map((group) => group.filter(Boolean)).filter((group) => group.length)
       .flatMap((group, index) => index ? [{ separator: true }, ...group] : group);
   }
@@ -3379,7 +3571,7 @@
   /// The Accessories page's views, as tabs: the wall and the graph.
   /// Their search and filters are the address's, which a tab carries to the other view.
   // `by` is the graph's arrangement (by=bridge), kept across the tabs so the graph comes back as it was left.
-  const accessoryFilterKeys = ["q", "from", "bridge", "type", "zone", "unavailable", "online", "hidden", "by"];
+  const accessoryFilterKeys = ["q", "from", "bridge", "type", "zone", "unavailable", "paused", "online", "hidden", "by"];
   /// The tabs' row holds `extra` after them (the view's Full screen button), in the same place in both views.
   const accessoryTabs = (current, ...extra) => {
     const nav = HomeswiftCommon.subnav(t("Accessories views"), "/accessories", [["", t("Wall"), "wall"], ["graph", t("Graph"), "chart"]], current);
@@ -3425,13 +3617,29 @@
   views.accessories = async (main, args = []) => {
     if (args[0] === "graph") return HomeswiftAdmin.graph(main, accessoryTabs("graph"));
     // Again, unless the wall is being arranged.
-    onReturn(() => { if (!document.querySelector(".wall.editing")) route(); });
+    onReturn(() => { if (!document.querySelector(".wall.editing, .accessory-walls.selecting")) route(); });
+    // A phone scrolling down the wall tucks the tab bar away and lowers the page's bar into its place, as Safari's
+    // does: more of the wall in sight. Scrolling up, or typing in the bar, brings it back.
+    if (HomeswiftCommon.phone.matches) {
+      const root = document.documentElement, signal = HomeswiftCommon.viewSignal();
+      let last = scrollY;
+      addEventListener("scroll", () => {
+        const y = scrollY;
+        if (Math.abs(y - last) < 8) return;
+        const busy = document.activeElement?.closest?.(".phone-bar, .tabbar") || document.querySelector("dialog[open], .mobile-nav-panel:not([hidden])");
+        root.classList.toggle("chrome-tucked", y > last && y > 80 && !busy);
+        last = y;
+      }, { passive: true, signal });
+      signal.addEventListener("abort", () => root.classList.remove("chrome-tucked"), { once: true });
+    }
     const [list, saved, home, zoneList] = await Promise.all([api("/api/accessories"), api("/api/layout").catch(() => null), api("/api/rooms").catch(() => ({ rooms: [] })),
       api("/api/zones").then((answer) => answer.zones).catch(() => []), isAdmin() ? loadMatterOwn() : null]);
     const all = withSlugs(list, "accessory");
     const params = new URLSearchParams(location.search);
     // The filters, read from the address again when one is chosen (`readFilters`): the wall is drawn again in place.
-    let showHidden, noResponse, online, from, chosen, accessories, servers, ordered;
+    let showHidden, noResponse, pausedOnly, online, from, chosen, accessories, servers, ordered;
+    // No Response is a device that does not answer; Paused, a plugin stopped on purpose: two states, two filters.
+    const silent = (accessory) => accessory.unavailable && !accessory.paused;
     const { answers } = HomeswiftWidgets;
     // Full screen (?full=1): the widgets alone, a room or plugin a page when grouped; an address a wall tablet can open.
     const fullScreen = params.get("full") === "1";
@@ -3446,14 +3654,15 @@
     const bridgeNames = [...new Set(all.map((accessory) => accessory.bridge).filter(Boolean))].filter((name) => !ownServer(name));
     const categories = [...new Set(all.map((accessory) => accessory.category).filter(Boolean))]
       .sort((a, b) => HomeswiftAdmin.categoryName(a).localeCompare(HomeswiftAdmin.categoryName(b), HomeswiftI18n.locale));
-    const zoneNames = zoneList.map((zone) => zone.name);
     // In a Zone: its room is one of the Zone's.
     const inZone = (accessory, name) => Boolean(accessory.room) && (zoneList.find((zone) => zone.name === name)?.rooms ?? []).includes(accessory.room);
+    // A Zone no accessory is in filters nothing: left out of Filters (the Zones editor still has it).
+    const zoneNames = zoneList.map((zone) => zone.name).filter((name) => all.some((accessory) => inZone(accessory, name)));
     // A device type keeps its kind; Camera keeps every camera, a doorbell's too.
     const keepsChosen = (accessory, except = null) => (except === "bridge" || !chosen.bridge.size || chosen.bridge.has(accessory.bridge))
       && (except === "type" || !chosen.type.size || [...chosen.type].some((category) => HomeswiftAdmin.hasCategory(accessory, category)))
       && (except === "zone" || !chosen.zone.size || [...chosen.zone].some((name) => inZone(accessory, name)));
-    const keepsShown = (accessory) => (showHidden || !accessory.hidden) && (!from || accessory.mirroredFrom === from) && (!noResponse || !answers(accessory)) && (!online || answers(accessory));
+    const keepsShown = (accessory) => (showHidden || !accessory.hidden) && (!from || accessory.mirroredFrom === from) && (!noResponse || silent(accessory)) && (!pausedOnly || accessory.paused) && (!online || answers(accessory));
     const hiddenCount = all.filter((accessory) => accessory.hidden).length;
     const rooms = home.rooms.map((room) => room.name);
     const layout = { order: [], sizes: {}, defaults: {}, grouping: "none", ...saved };
@@ -3465,8 +3674,9 @@
       // Hidden accessories (an accessory's ⋯ menu) only with ?hidden=1.
       showHidden = params.get("hidden") === "1";
       noResponse = params.get("unavailable") === "1";
-      // Online (?online=1): the accessories that answer, the other side of No Response; the two never at once.
-      online = !noResponse && params.get("online") === "1";
+      pausedOnly = params.get("paused") === "1";
+      // Online (?online=1): the accessories that answer, the other side of No Response and Paused; never with them.
+      online = !noResponse && !pausedOnly && params.get("online") === "1";
       from = sources.includes(params.get("from")) ? params.get("from") : null;
       chosen = { bridge: new Set(params.getAll("bridge").filter((name) => bridgeNames.includes(name))),
         type: new Set(params.getAll("type").filter((category) => categories.includes(category))),
@@ -3483,6 +3693,11 @@
     // What a widget may move beside when the wall is split: its plugin, or its room.
     const section = (accessory) => layout.grouping === "room" ? accessory.room ?? "" : plugin(accessory);
     let editing = false;
+    // The ⋯ menu shown only when it holds more than Create group (a labelled button of its own beside it): set below.
+    let paintMore = () => {};
+    // Select (an administrator's): the wall's tiles become toggles, and a bar sizes, hides or moves the chosen ones at once.
+    let selecting = false;
+    const selected = new Set();
 
     // Each change is kept by the bridge a moment later; a refusal says so in the page's head.
     const note = el("p", { class: "error hidden", role: "status" });
@@ -3542,11 +3757,12 @@
       return accessoryActions(accessory, [
         sizeChoices(accessory),
         { label: kindNames[kind] ? t("{size} for every {kind}", { size: sizeNames[size], kind: kindNames[kind] }) : t("{size} for every accessory like it", { size: sizeNames[size] }), icon: "grid", onSelect: () => resizeKind(kind, size) },
-      ]);
+      ], { siblings: all });
     };
     function widget(accessory) {
       const node = accessory.members ? groupingControls.card(accessory, editing) : HomeswiftWidgets.card(accessory, { size: sizeOf(accessory), actions });
       if (editing) editable(node, accessory);
+      if (selecting && !accessory.members) selectable(node, accessory);
       nodes.set(accessory.id, node);
       return node;
     }
@@ -3745,6 +3961,13 @@
         let row = 1, column = 1;
         while (!fits(column, row, width, height)) { column++; if (column > columns - width + 1) { column = 1; row++; } }
         put(child, column, row);
+      }
+      // The page's order follows the cells' (row by row): a screen reader and Tab read the wall as it is seen. Not while
+      // a widget is dragged or has the focus, which a move would take from it.
+      if (!pin && !wall.contains(document.activeElement)) {
+        const reading = [...result].sort(([, a], [, b]) => a[1] - b[1] || a[0] - b[0]).map(([node]) => node);
+        const current = [...wall.children].filter((child) => result.has(child));
+        if (reading.some((node, index) => node !== current[index])) for (const node of reading) wall.append(node);
       }
       return result;
     }
@@ -4074,6 +4297,7 @@
 
     function render() {
       if (fullScreen) editing = false;
+      paintMore();
       roomOrderButton.classList.toggle("hidden", !editing || !isAdmin() || layout.grouping !== "room" || !rooms.length);
       nodes.clear();
       // By plugin or by room: a section each (by plugin in the order of their names, those of no plugin last; by room
@@ -4091,8 +4315,8 @@
       const memberIDs = new Set(layout.groups.flatMap((g) => g.members));
       content.replaceChildren(...groups.map(([name, group]) => el("section", { class: "accessory-section" },
         name ? el("div", { class: "section-head" }, editing && isAdmin() && layout.grouping === "room" && rooms.includes(name) ? roomNameField(name) : el("h2", { text: name }), el("span", { class: "muted", text: tn("{n} accessory", "{n} accessories", group.length) })) : null,
-        el("div", { class: `wall${editing ? " editing" : ""}`, "data-room": byRoom ? (rooms.includes(name) ? name : "") : null }, group.filter((a) => !memberIDs.has(a.id) || noResponse).map(widget)))));
-      if (!noResponse) {
+        el("div", { class: `wall${editing ? " editing" : ""}`, "data-room": byRoom ? (rooms.includes(name) ? name : "") : null }, group.filter((a) => !memberIDs.has(a.id) || noResponse || pausedOnly).map(widget)))));
+      if (!noResponse && !pausedOnly) {
         const walls = [...content.querySelectorAll(".wall")];
         const cardsBySection = groups.map(() => []);
         for (const group of layout.groups) {
@@ -4114,6 +4338,7 @@
       }
       filter();
       if (fullScreen) fullScreenChrome();
+      content.classList.toggle("selecting", selecting);
     }
 
     const search = el("input", { type: "search", class: "search", placeholder: t("Search accessories"), "aria-label": t("Search accessories") });
@@ -4138,14 +4363,114 @@
     search.value = params.get("q") ?? "";
     search.addEventListener("input", () => { filter(); replaceQuery("q", search.value.trim()); });
     const groupings = [["none", t("One wall"), "wall"], ...(rooms.length ? [["room", t("By room"), "room"]] : []), ["plugin", t("By plugin"), "plugin"]];
-    const setGrouping = (value) => { layout.grouping = value; save(); render(); };
-    const edit = el("button", { actionIcon: "edit", type: "button", class: "accessories-edit", text: t("Edit"), "aria-pressed": "false", title: t("Sizes and order of the widgets"), onclick: () => {
+    const setGrouping = (value) => { layout.grouping = value; save(); render(); paintGrouping(); };
+    // How the wall is grouped, in sight beside Filters (a phone keeps it in the options menu, its bar being full).
+    const grouping = el("div", { class: "group accessories-grouping", role: "radiogroup", "aria-label": t("Group the wall") });
+    const paintGrouping = () => grouping.replaceChildren(...groupings.map(([value, label, icon]) => el("button", {
+      type: "button", role: "radio", class: (layout.grouping ?? "none") === value ? "on" : "", "aria-checked": String((layout.grouping ?? "none") === value),
+      title: label, onclick: () => { if ((layout.grouping ?? "none") !== value) setGrouping(value); } }, HomeswiftCommon.icon(icon), el("span", { text: label }))));
+    paintGrouping();
+    const edit = el("button", { actionIcon: "edit", type: "button", class: "accessories-edit", text: t("Edit"), "aria-pressed": "false", "aria-keyshortcuts": "E", title: t("Sizes and order of the widgets"), onclick: () => {
       editing = !editing;
+      // What Cancel puts back: the layout as it was when Edit was pressed (each change is saved as it is made).
+      editSnapshot = editing ? structuredClone(layout) : null;
+      cancelEdit.hidden = !editing;
       edit.textContent = editing ? t("Done") : t("Edit");
       edit.classList.toggle("primary", editing);
       edit.setAttribute("aria-pressed", String(editing));
+      if (editing && selecting) { setSelecting(false); return; }
       render();
     } });
+    let editSnapshot = null;
+    const cancelEdit = el("button", { type: "button", actionIcon: "close", class: "accessories-edit-cancel", text: t("Cancel"), hidden: true,
+      title: t("Put the sizes and order back as they were"), onclick: async () => {
+        if (!editSnapshot) return;
+        clearTimeout(saveTimer);
+        const before = editSnapshot;
+        editSnapshot = null;
+        for (const key of Object.keys(layout)) delete layout[key];
+        Object.assign(layout, before);
+        try { await saveWallLayout(layout); } catch (e) { if (e.status !== 401) HomeswiftCommon.showAlert(t("The layout was not kept: {error}", { error: e.message })); }
+        route();
+      } });
+
+    // Select: a toggle over each tile (its controls out of reach meanwhile), a check badge on the chosen ones, and a bar
+    // with their count, Size, Hide or Show, Move to room and Done. Each change is the per-accessory one the tile's ⋯ menu
+    // makes: the wall's layout for sizes, the Accessory Settings (one write for all of them) for Hidden and the room.
+    function selectable(node, accessory) {
+      const name = accessory.displayName || accessory.name;
+      const toggle = el("button", { type: "button", class: "wall-select-toggle", "aria-pressed": String(selected.has(accessory.id)), "aria-label": name,
+        onclick: (event) => {
+          // The tile's own click (its detail, a long press) is not the toggle's.
+          event.stopPropagation();
+          if (!selected.delete(accessory.id)) selected.add(accessory.id);
+          toggle.setAttribute("aria-pressed", String(selected.has(accessory.id)));
+          node.classList.toggle("selected", selected.has(accessory.id));
+          paintSelectBar();
+        } }, el("span", { class: "wall-select-badge", "aria-hidden": "true" }, HomeswiftCommon.icon("check")));
+      for (const child of node.children) child.inert = true;
+      node.classList.toggle("selected", selected.has(accessory.id));
+      node.append(toggle);
+    }
+    const chosenAccessories = () => all.filter((accessory) => selected.has(accessory.id));
+    // A plugin's accessories have Accessory Settings; another kind's would refuse the whole write.
+    const settable = () => chosenAccessories().filter((accessory) => accessory.platform);
+    const selectCount = el("span", { class: "wall-select-count", "aria-live": "polite" });
+    const selectSize = el("button", { type: "button", actionIcon: "grid", "aria-haspopup": "menu", text: t("Size") });
+    selectSize.addEventListener("click", (event) => HomeswiftCommon.menu(selectSize, HomeswiftWidgets.sizes.map((one) => ({
+      label: sizeNames[one], checked: chosenAccessories().length > 0 && chosenAccessories().every((accessory) => sizeOf(accessory) === one),
+      onSelect: () => { for (const accessory of chosenAccessories()) resize(accessory, one, false); save(); },
+    })), { keyboard: event.detail === 0 }));
+    const selectHide = el("button", { type: "button", actionIcon: "eye" });
+    selectHide.addEventListener("click", async () => {
+      const show = settable().every((accessory) => accessory.hidden);
+      try {
+        await api("/api/settings/accessories", { method: "PATCH", body: Object.fromEntries(settable().map((accessory) => [accessory.id, { hidden: show ? null : true }])) });
+        setSelecting(false);
+        route();
+      } catch (e) { HomeswiftCommon.showAlert(e.message); }
+    });
+    const selectRoom = el("button", { type: "button", actionIcon: "room", "aria-haspopup": "menu", text: t("Move to room…") });
+    selectRoom.addEventListener("click", async (event) => {
+      const keyboard = event.detail === 0;
+      let names = rooms;
+      try { names = (await api("/api/rooms")).rooms.map((room) => room.name); } catch {}
+      const shared = settable().every((accessory) => (accessory.room ?? "") === (settable()[0]?.room ?? "")) ? settable()[0]?.room ?? "" : null;
+      HomeswiftSettings.roomMenu(selectRoom, { current: shared ?? "", rooms: names, keyboard, onChoose: async (room) => {
+        try {
+          // None is "" for a mirrored accessory (not the room its controller suggests), else cleared: as one tile's menu.
+          await api("/api/settings/accessories", { method: "PATCH", body: Object.fromEntries(settable().map((accessory) => [accessory.id, { room: room || (accessory.mirroredFrom ? "" : null) }])) });
+          setSelecting(false);
+          route();
+        } catch (e) { HomeswiftCommon.showAlert(e.message); }
+      } });
+    });
+    const selectDone = el("button", { type: "button", class: "primary", actionIcon: "check", text: t("Done"), onclick: () => setSelecting(false) });
+    const selectBar = el("div", { class: "wall-select-bar", role: "toolbar", "aria-label": t("Selected accessories"), hidden: true },
+      selectCount, selectSize, selectHide, selectRoom, selectDone);
+    function paintSelectBar() {
+      const count = selected.size, canSet = settable().length > 0;
+      selectCount.textContent = count ? tn("{n} accessory selected", "{n} accessories selected", count) : t("Choose the accessories to change");
+      selectSize.disabled = !count;
+      const show = canSet && settable().every((accessory) => accessory.hidden);
+      selectHide.textContent = show ? t("Show") : t("Hide");
+      selectHide.disabled = !canSet;
+      selectRoom.disabled = !canSet;
+    }
+    function setSelecting(on) {
+      selecting = on;
+      selected.clear();
+      if (on && editing) { editing = false; editSnapshot = null; cancelEdit.hidden = true; edit.textContent = t("Edit"); edit.classList.remove("primary"); edit.setAttribute("aria-pressed", "false"); }
+      selectButton?.setAttribute("aria-pressed", String(on));
+      selectButton?.classList.toggle("primary", on);
+      selectBar.hidden = !on;
+      paintSelectBar();
+      render();
+    }
+    const selectButton = isAdmin() ? el("button", { type: "button", actionIcon: "check", class: "accessories-select in-menu-on-phone", text: t("Select"), "aria-pressed": "false",
+      title: t("Choose several accessories to size, hide or move at once"), onclick: () => setSelecting(!selecting) }) : null;
+    // Escape leaves Select, as Done does (an open menu or dialog takes it first).
+    addEventListener("keydown", (event) => { if (event.key === "Escape" && selecting && !document.querySelector('dialog[open], [role="menu"]')) setSelecting(false); }, { signal: HomeswiftCommon.viewSignal() });
 
     const canSuggest = isAdmin() && window.HomeswiftChat?.available() && all.length;
 
@@ -4172,7 +4497,7 @@
     const searchCount = (predicate) => all.filter((accessory) => predicate(accessory) && HomeswiftWidgets.searchText(accessory).includes(search.value.trim().toLowerCase())).length;
     /// Whether a search or a filter leaves out some of the wall: `arrange` packs what is left.
     const narrowed = () => Boolean(search.value.trim()) || activeFilters() > 0;
-    const activeFilters = () => Number(Boolean(from)) + Number(showHidden) + Number(noResponse) + Number(online) + chosen.bridge.size + chosen.type.size + chosen.zone.size;
+    const activeFilters = () => Number(Boolean(from)) + Number(showHidden) + Number(noResponse) + Number(pausedOnly) + Number(online) + chosen.bridge.size + chosen.type.size + chosen.zone.size;
     // A bridge, device type or Zone: a toggle in the address, counting what it would add with the other filters as they are.
     const matchesChoice = (accessory, key, value) => key === "zone" ? inZone(accessory, value) : key === "bridge" ? accessory.bridge === value : HomeswiftAdmin.hasCategory(accessory, value);
     // A toggle keeps the menu open: its ticks and counts follow the filters chosen.
@@ -4194,16 +4519,19 @@
     }
     paintFilters();
     filters.addEventListener("click", () => HomeswiftCommon.menu(filters, [
+      { section: t("State") },
       ...sources.map((source) => ({ label: t("Only from {source}", { source: t(source) }), count: () => searchCount((accessory) => accessory.mirroredFrom === source), checked: () => from === source,
         checkbox: true, toggle: true, keepOpen: true,
         icon: source === "Apple Home" ? el("img", { src: "/apple-home.png", width: 20, height: 20, alt: "" }) : null,
         onSelect: () => changeFilter("from", source, from !== source) })),
-      { label: t("Online"), icon: "check", tone: "ok", count: () => searchCount(answers), checked: () => online, checkbox: true, toggle: true, keepOpen: true, onSelect: () => changeFilter("online", "1", !online, ["unavailable"]) },
-      { label: t("No Response"), icon: "warning", tone: "error", count: () => searchCount((accessory) => !answers(accessory)), checked: () => noResponse, checkbox: true, toggle: true, keepOpen: true, onSelect: () => changeFilter("unavailable", "1", !noResponse, ["online"]) },
+      { label: t("Online"), icon: "check", tone: "ok", count: () => searchCount(answers), checked: () => online, checkbox: true, toggle: true, keepOpen: true, onSelect: () => changeFilter("online", "1", !online, ["unavailable", "paused"]) },
+      { label: t("No Response"), icon: "warning", tone: "error", count: () => searchCount(silent), checked: () => noResponse, checkbox: true, toggle: true, keepOpen: true, onSelect: () => changeFilter("unavailable", "1", !noResponse, ["online"]) },
+      { label: t("Paused"), icon: "pause", tone: "warn", count: () => searchCount((accessory) => accessory.paused), checked: () => pausedOnly, checkbox: true, toggle: true, keepOpen: true, onSelect: () => changeFilter("paused", "1", !pausedOnly, ["online"]) },
       ...(hiddenCount ? [{ label: t("Show hidden"), count: () => searchCount((accessory) => accessory.hidden), icon: "eye", tone: "warn", checked: () => showHidden, checkbox: true, toggle: true, keepOpen: true, onSelect: () => changeFilter("hidden", "1", !showHidden) }] : []),
-      ...(bridgeNames.length > 1 ? [{ separator: true }, ...bridgeNames.map((name) => choice("bridge", name, name, "bridge"))] : []),
-      ...(categories.length ? [{ separator: true }, ...categories.map((category) => choice("type", category, HomeswiftAdmin.categoryName(category), HomeswiftAdmin.deviceIcon(category)))] : []),
-      ...(zoneNames.length ? [{ separator: true }, ...zoneNames.map((name) => choice("zone", name, name, "grid"))] : []),
+      // Each kind of filter under a heading: a long menu read as one list otherwise.
+      ...(bridgeNames.length > 1 ? [{ separator: true }, { section: t("Bridges") }, ...bridgeNames.map((name) => choice("bridge", name, name, "bridge"))] : []),
+      ...(categories.length ? [{ separator: true }, { section: t("Device types") }, ...categories.map((category) => choice("type", category, HomeswiftAdmin.categoryName(category), HomeswiftAdmin.deviceIcon(category)))] : []),
+      ...(zoneNames.length ? [{ separator: true }, { section: t("Zones") }, ...zoneNames.map((name) => choice("zone", name, name, "grid"))] : []),
       { separator: true },
       { label: t("Clear filters"), clearFilters: true, icon: "restore", disabled: () => !search.value && activeFilters() === 0, onSelect: () => {
         search.value = "";
@@ -4216,12 +4544,21 @@
         } else filter();
       } },
     ]));
-    const more = menuButton(t("Accessory options"), () => [
-      { label: t("Create group"), icon: "group", onSelect: () => groupingControls.edit() },
-      { separator: true },
-      ...groupings.map(([value, label, icon]) => ({ label, icon, checked: layout.grouping === value, onSelect: () => setGrouping(value) })),
+    // Create group is a button of its own on wider windows, as Select is; a phone's bar keeps it in this menu.
+    const createGroupButton = el("button", { type: "button", actionIcon: "group", class: "accessories-create-group in-menu-on-phone", text: t("Create group"),
+      title: t("Put several accessories in one tile"), onclick: () => groupingControls.edit() });
+    // A separator never leads: on a wide window the menu may start with what follows one.
+    const leadingTrimmed = (items) => { while (items[0]?.separator) items.shift(); return items; };
+    const more = menuButton(t("Accessory options"), () => leadingTrimmed([
+      ...(HomeswiftCommon.phone.matches ? [{ label: t("Create group"), icon: "group", onSelect: () => groupingControls.edit() }] : []),
+      // Select is a toolbar button on wider windows; a phone's bar has no room for it.
+      ...(HomeswiftCommon.phone.matches && selectButton && accessories.length ? [{ label: selecting ? t("Done selecting") : t("Select"), icon: "check", onSelect: () => setSelecting(!selecting) }] : []),
+      ...(HomeswiftCommon.phone.matches ? [{ separator: true }, ...groupings.map(([value, label, icon]) => ({ label, icon, checked: layout.grouping === value, onSelect: () => setGrouping(value) }))] : []),
       // Widgets dropped on cells of their own: back to packing in the order.
-      ...(isAdmin() && Object.keys(placesOf()).length ? [{ separator: true }, { label: t("Pack the widgets together"), icon: "grid", onSelect: () => {
+      ...(isAdmin() && Object.keys(placesOf()).length ? [{ separator: true }, { label: t("Pack the widgets together"), icon: "grid", onSelect: async () => {
+        // The layout is everyone's (ui-layout.json): asked first, as nothing brings the places back.
+        if (!await HomeswiftCommon.confirmDialog(t("Every widget placed by hand on this wall goes back into order, for everyone who uses it."),
+          { title: t("Pack the widgets together?"), confirmLabel: t("Pack them"), confirmIcon: "grid", danger: true })) return;
         delete layout.positions[layout.grouping];
         save();
         render();
@@ -4241,8 +4578,11 @@
       ...(isAdmin() && rooms.length ? [{ separator: true }, { label: t("Zones…"), icon: "grid", onSelect: () => HomeswiftHomeLink.zones([...rooms], () => route()) },
         ...(homeLink.waiting ? [{ label: t("Link with Apple Home…"), icon: "link", onSelect: () => HomeswiftHomeLink.review(() => route()) }] : []),
         HomeswiftHomeLink.menuItem(homeLink)] : []),
-    ]);
+    ]));
     more.replaceChildren(HomeswiftCommon.icon("sliders"));
+    paintMore = () => { more.hidden = !HomeswiftCommon.phone.matches && !canSuggest && !(isAdmin() && (rooms.length || Object.keys(placesOf()).length)); };
+    paintMore();
+    HomeswiftCommon.phone.addEventListener("change", () => paintMore(), { signal: HomeswiftCommon.viewSignal() });
     more.classList.add("accessory-options-button");
 
     // Full screen: the address says it, so a reload or a tablet's bookmark keeps it; the browser's own full screen too
@@ -4272,12 +4612,16 @@
         page = Math.max(0, Math.min(pages.length - 1, index));
         content.scrollTo({ left: page * content.clientWidth });
       };
-      const dots = pages.map((section, index) => el("button", { type: "button", "aria-label": section.querySelector("h2")?.textContent || t("Page {n}", { n: index + 1 }),
-        onclick: () => go(index) }));
+      const pageName = (index) => pages[index]?.querySelector("h2")?.textContent || t("Page {n}", { n: index + 1 });
+      const dots = pages.map((section, index) => el("button", { type: "button", "aria-label": t("{name}, {n} of {total}", { name: pageName(index), n: index + 1, total: pages.length }),
+        title: pageName(index), onclick: () => go(index) }));
+      // Which page this is, in words over the dots: twenty dots alone do not say where the Kitchen is.
+      const shownName = el("span", { class: "wall-page-name", "aria-live": "polite" });
       const previous = el("button", { type: "button", class: "wall-step previous", "aria-label": t("Previous"), onclick: () => go(page - 1) }, HomeswiftCommon.icon("back"));
       const next = el("button", { type: "button", class: "wall-step next", "aria-label": t("Next"), onclick: () => go(page + 1) }, HomeswiftCommon.icon("forward"));
       const mark = () => {
         dots.forEach((dot, index) => dot.setAttribute("aria-current", String(index === page)));
+        shownName.textContent = t("{name} · {n} of {total}", { name: pageName(page), n: page + 1, total: pages.length });
         previous.disabled = page === 0;
         next.disabled = page === pages.length - 1;
       };
@@ -4286,7 +4630,7 @@
         if (now !== page) { page = now; mark(); }
       } : null;
       chrome.replaceChildren(exitButton, optionsButton,
-        ...(paged ? [previous, next, el("div", { class: "wall-dots", role: "group", "aria-label": t("Pages"), style: `--pages: ${dots.length}` }, dots)] : []));
+        ...(paged ? [previous, next, shownName, el("div", { class: "wall-dots", role: "group", "aria-label": t("Pages"), style: `--pages: ${dots.length}` }, dots)] : []));
       mark();
       if (paged) requestAnimationFrame(() => content.scrollTo({ left: page * content.clientWidth, behavior: "instant" }));
       wake();
@@ -4347,13 +4691,13 @@
     }
     render();
     const headline = () => !accessories.length ? "" : from ? t("{count} from {source}, which HomeKit has already. Changes here reach your devices.", { count: accessories.length, source: t(from) })
-      : servers === 1 ? t("{count} on one server, as the Home app sees them. Changes here reach your devices.", { count: accessories.length })
-      : t("{count} on {servers} servers, as the Home app sees them. Changes here reach your devices.", { count: accessories.length, servers });
+      : servers === 1 ? t("{count} on one bridge, as the Home app sees them. Changes here reach your devices.", { count: accessories.length })
+      : t("{count} on {servers} bridges, as the Home app sees them. Changes here reach your devices.", { count: accessories.length, servers });
     const head = pageHead(t("Accessories"), headline());
     const subtitle = head.querySelector(".who p") ?? el("p");
     show(main,
       head,
-      accessoriesBar(el("div", { class: "accessories-toolbar" }, search, filters, accessories.length ? edit : null, roomOrderButton, more),
+      accessoriesBar(el("div", { class: "accessories-toolbar" }, search, filters, accessories.length ? grouping : null, accessories.length ? cancelEdit : null, accessories.length ? edit : null, accessories.length && !fullScreen ? selectButton : null, !fullScreen ? createGroupButton : null, roomOrderButton, more),
         accessoryTabs("", accessories.length ? fullScreenButton : null, addButton)),
       note,
       // A first link to Apple Home waits for an administrator to review what it changes.
@@ -4361,7 +4705,7 @@
         el("span", { text: HomeswiftHomeLink.status(homeLink).text }),
         el("button", { type: "button", class: "primary", actionIcon: "link", text: t("Review"), onclick: () => HomeswiftHomeLink.review(() => route()) })) : null,
       homeLinkNotice,
-      accessories.length ? [content, none, fullScreen ? chrome : null] : el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("bulb")), el("p", { class: "muted", text: all.length ? t("Every accessory is hidden.") : t("No accessories yet. Plugins add them once they reach their devices.") }),
+      accessories.length ? [content, none, fullScreen ? chrome : selectBar] : el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("bulb")), el("p", { class: "muted", text: all.length ? t("Every accessory is hidden.") : t("No accessories yet. Plugins add them once they reach their devices.") }),
         !all.length && isAdmin() ? el("a", { class: "button primary", href: "/setup", actionIcon: "plus", text: t("Add accessories") }) : null));
   };
 
@@ -4392,6 +4736,23 @@
       : instance?.noneResponding ? t("None of its accessories responds: the log may say why.")
       : instance ? t("This connection is ready.") : block.system ? t("A block of the runtime itself.")
       : plugin ? t("It did not start: the log says why.") : t("No plugin compiled into this homeswift provides this platform.");
+    // Why it is failing, when its log says: the latest error in plain sight, how often since when, and the way to the
+    // lines around it. A refusal the bridge knows the remedy for (a device's new certificate) says it too.
+    const problemNote = (block, instance) => {
+      const problem = instance?.problem;
+      if (!problem) return null;
+      const when = (iso) => HomeswiftI18n.formatDate(new Date(iso), { hour: "2-digit", minute: "2-digit" });
+      const remedy = /certificate/i.test(problem.text) && /pinned/i.test(problem.text)
+        ? t("The device presented a new certificate, as it does after a reset or a replacement. If you did either, set it up again to trust it.") : null;
+      return el("div", { class: "card server vault-status attention plugin-problem", "data-state": "bad" },
+        el("div", { class: "server-head" }, tile("warning", "heat"),
+          el("div", { class: "who" },
+            el("strong", { text: t("Latest error, {time}", { time: when(problem.time) }) }),
+            el("div", { class: "muted", text: problem.count > 1 ? tn("{n} error since {since}", "{n} errors since {since}", problem.count, { since: when(problem.since) }) : t("Once so far") }))),
+        el("p", { class: "plugin-problem-text mono", text: problem.text }),
+        remedy ? el("p", { text: remedy }) : null,
+        el("div", { class: "actions" }, el("a", { class: "button", href: `/logs?plugin=${encodeURIComponent(block.slug)}&level=error`, actionIcon: "logs", text: t("Show its errors") })));
+    };
     const blockCard = (block) => {
       const plugin = byPlatform.get(block.platform), instance = running(block);
       const [state, kind] = blockState(block, plugin, instance);
@@ -4406,11 +4767,20 @@
           block.childBridge ? el("span", { class: "pill child-bridge", text: t("Child bridge") }) : null),
         el("div", { class: "plugins-meta" }, el("span", { class: `plugins-state ${kind}`, text: state }),
           instance ? el("span", { class: "muted", text: tn("{n} accessory", "{n} accessories", instance.accessories) }) : null),
-        el("button", { class: "plugins-open", actionIcon: "open", text: t("Open"), onclick: open }));
+        // It opens the inspector beside the list, not a page: a chevron, and a name that says which.
+        el("button", { class: "plugins-open", actionIcon: "forward", text: t("Open"), "aria-label": t("Open {name}", { name: blockTitle(block) }), onclick: open }));
       return row;
     };
 
-    function inspect(block, trigger) {
+    // The inspector's plugin and tab in the address (?open=philips-hue&tab=events): a link or a reload opens it again.
+    const tabKeys = ["overview", "accessories", "settings", "events"];
+    const remember = (slugValue, index) => {
+      const next = new URLSearchParams(location.search);
+      if (slugValue) { next.set("open", slugValue); if (index) next.set("tab", tabKeys[index]); else next.delete("tab"); } else { next.delete("open"); next.delete("tab"); }
+      history.replaceState(history.state, "", `${location.pathname}${next.size ? `?${next}` : ""}`);
+      shownPath = location.pathname + location.search;
+    };
+    function inspect(block, trigger, firstTab = 0) {
       const plugin = byPlatform.get(block.platform), instance = running(block);
       const [state, kind] = blockState(block, plugin, instance);
       const content = el("section", { class: "plugins-panel-content", role: "tabpanel", id: "plugins-tab-content" });
@@ -4424,12 +4794,13 @@
         })));
       async function select(index) {
         const turn = ++generation;
+        remember(block.slug, index);
         [...nav.children].forEach((button, i) => { button.setAttribute("aria-selected", String(i === index)); button.tabIndex = i === index ? 0 : -1; });
         content.setAttribute("aria-labelledby", `plugins-tab-${index}`);
         content.replaceChildren(spinner());
         try {
           let children;
-          if (index === 0) children = [el("p", { text: noteFor(block, plugin, instance) }),
+          if (index === 0) children = [el("p", { text: noteFor(block, plugin, instance) }), problemNote(block, instance),
             el("div", { class: "plugins-facts" },
               el("div", {}, el("small", { text: t("Status") }), el("strong", { class: kind, text: state })),
               el("div", {}, el("small", { text: t("Accessories") }), el("strong", { text: String(instance?.accessories ?? 0) }))),
@@ -4440,7 +4811,18 @@
             children = [el("p", { class: "muted", text: tn("{n} accessory", "{n} accessories", accessories.length) }),
               ...accessories.map((item) => el("button", { class: "plugins-accessory", onclick: (event) => HomeswiftSettings.openAccessory({ accessoryID: item.id, name: item.name, trigger: event.currentTarget }) },
                 tile(item.icon ?? "bulb", "grey"), el("strong", { text: item.name }), HomeswiftCommon.icon("forward")))];
-          } else if (index === 2) children = [actions()];
+          } else if (index === 2) {
+            // Its full Settings first, the rest after; Remove apart, in a danger group of its own, never beside
+            // Download diagnostics.
+            const all = actions();
+            const removeButton = [...all.children].find((node) => node.classList.contains("danger"));
+            removeButton?.remove();
+            const full = [...all.children].find((node) => node.getAttribute("href") === pluginSettings(block));
+            if (full) { full.textContent = t("Open full settings"); all.prepend(full); }
+            children = [all, removeButton ? el("div", { class: "plugins-danger", role: "group", "aria-labelledby": "plugins-danger-title" },
+              el("h3", { id: "plugins-danger-title", text: t("Danger zone") }),
+              el("p", { class: "muted", text: t("Removing it takes it out of config.json; its accessories leave the Home app.") }), removeButton) : null];
+          }
           else {
             const lines = await api(`/api/logs?plugin=${encodeURIComponent(block.name)}`);
             children = [el("div", { class: "plugins-events-head" }, el("h3", { text: t("Recent events") }),
@@ -4467,11 +4849,11 @@
       const dialog = openSheet((dismiss) => el("div", { class: "plugins-panel" },
         el("div", { class: "plugins-panel-head" }, el("h2", { id: "plugins-panel-title", text: blockTitle(block) }),
           el("button", { class: "plugins-close", actionIcon: "close", "aria-label": t("Close"), onclick: () => dismiss() })), nav, content), "plugins-panel-title",
-        { returnFocus: trigger, onClose: () => { generation++; row?.classList.remove("selected"); if (trigger.isConnected) trigger.focus(); } });
+        { returnFocus: trigger, onClose: () => { generation++; row?.classList.remove("selected"); if (location.pathname === "/plugins") remember(null); if (trigger.isConnected) trigger.focus(); } });
       dialog.classList.add("plugins-inspector");
       // Navigation links leave the overlay before the router renders the next view.
       dialog.addEventListener("click", (event) => { if (event.target.closest("a[href]")) dialog.close(); });
-      select(0);
+      select(firstTab);
     }
 
     /// What a card whose account Needs Authorization offers first: its Setup, in a sheet over the list.
@@ -4493,26 +4875,9 @@
         instance && !instance.paused ? { label: t("Pause"), icon: "pause", onSelect: () => toggle(true) } : null,
         instance?.paused ? { label: t("Resume"), icon: "play", onSelect: () => toggle(false) } : null,
         plugin ? { label: t("Download diagnostics"), icon: "download", onSelect: () => downloadDiagnostics(`/api/diagnostics/plugins/${encodeURIComponent(block.platform)}/${encodeURIComponent(block.name ?? block.platform)}`) } : null,
-        { label: t("Remove"), icon: "trash", danger: true, onSelect: () => removeBlock(block) },
+        { label: t("Remove"), icon: "trash", danger: true, onSelect: () => removeBlock(block, undefined, instance?.accessories ?? 0) },
       ];
     }
-
-    // The plugins compiled in, each a card with what the search and the orders read.
-    const catalogEntries = plugins.plugins.map((plugin) => {
-      const used = plugins.blocks.some((block) => block.platform === plugin.platform);
-      const card = el("div", { class: "card server catalog" },
-        el("div", { class: "server-head" }, tile(plugin.icon ?? "plugin", "orange"),
-          // Under its name, what it brings (`HomeswiftPlugin.summary`, in the catalogs).
-          el("div", { class: "who" }, el("strong", { text: plugin.name }), plugin.summary ? el("div", { class: "muted", text: t(plugin.summary) }) : null),
-          used ? el("span", { class: "pill status standby", text: t("In use [used]") }) : null),
-        el("div", { class: "actions" }, plugin.hasPages
-          // A plugin with its own page sets itself up there (pairing a TV, finding lights), as Homebridge's
-          // custom UIs do: Add writes an empty block and opens the page. Plain buttons: a list of them, all orange,
-          // would leave the page no primary action.
-          ? el("button", { actionIcon: "plus", text: used ? t("Add another") : t("Add"), onclick: (event) => addWithPage(plugin, event.currentTarget) })
-          : el("a", { class: "button", actionIcon: "plus", href: `/plugins/add/${encodeURIComponent(plugin.platform)}`, text: used ? t("Add another") : t("Add") })));
-      return { card, name: plugin.name, text: [plugin.name, plugin.platform, plugin.summary, plugin.summary && t(plugin.summary)].filter(Boolean).join(" "), used };
-    });
 
     async function addWithPage(plugin, button) {
       button.disabled = true;
@@ -4526,10 +4891,6 @@
       }
     }
 
-    const available = finder({ grid: el("div", { class: "grid plugin-catalog" }), param: "sort", entries: catalogEntries,
-      orders: [["name", t("Name A–Z"), () => 0], ["used", t("In use first"), (a, b) => Number(b.used) - Number(a.used)]],
-      placeholder: t("Search plugins"), sortLabel: t("Sort plugins"), empty: t("No plugin matches the search."),
-      counted: (shown, total) => t("{shown} of {total} plugins", { shown, total }) });
     const list = el("div", { class: "plugins-list" });
     const custom = plugins.blocks.filter((block) => !block.system).sort((a, b) => {
       const order = (block) => ({ away: 0, paused: 1, on: 2, standby: 3 })[blockState(block, byPlatform.get(block.platform), running(block))[1]];
@@ -4554,13 +4915,10 @@
       });
       sheet?.count(filter === "all" ? 0 : 1);
     }
-    const add = el("button", { class: "primary", actionIcon: "plus", text: t("Add a plugin"), onclick: () => {
-      const dialog = openSheet((dismiss) => el("div", { class: "plugins-panel" },
-        el("div", { class: "plugins-panel-head" }, el("h2", { id: "plugins-catalog-title", text: t("Add a plugin") }),
-          el("button", { class: "plugins-close", actionIcon: "close", "aria-label": t("Close"), onclick: () => dismiss() })), ...available), "plugins-catalog-title");
-      dialog.classList.add("plugins-inspector");
-      dialog.addEventListener("click", (event) => { if (event.target.closest("a[href]")) dialog.close(); });
-    } });
+    // The same picker as Setup's: a plugin with pages of its own sets itself up there (pairing a TV, finding lights),
+    // as Homebridge's custom UIs do, the others on their Add page.
+    const add = el("button", { class: "primary", actionIcon: "plus", text: t("Add a plugin"), onclick: (event) => HomeswiftSetup.pickPlugin(plugins, event.currentTarget, {
+      onPick: (plugin) => plugin.hasPages ? addWithPage(plugin, add) : navigate(`/plugins/add/${encodeURIComponent(plugin.platform)}`) }) });
     // A phone (as the Logs page): one glass bar above the tab bar, the search, Filters (the states in a sheet over the
     // bar, a badge while one is chosen) and a round Add; the toolbar leaves the card for the page to be fixed there.
     const phone = HomeswiftCommon.phone;
@@ -4588,26 +4946,45 @@
         el("div", { class: "card plugins-list" }, ...builtIn.map(blockCard))) : null);
     placeToolbar();
     render();
+    const asked = new URLSearchParams(location.search);
+    const opened = asked.get("open") && plugins.blocks.find((block) => block.slug === asked.get("open"));
+    const opener = opened && main.querySelector(`.plugins-row[data-plugin="${CSS.escape(opened.slug)}"] .plugins-open`);
+    if (opener) inspect(opened, opener, Math.max(0, tabKeys.indexOf(asked.get("tab"))));
   };
 
   /// A block's state pill: its label and tone.
   /// A block as the pages name it: a built-in block still under its platform's name reads as words ("HomeswiftMatter" is
   /// Homeswift Matter); any other, its own name.
   const builtInTitles = { HomeswiftUI: "Homeswift UI", HomeswiftMatter: "Homeswift Matter", HomeswiftAiKit: "Homeswift AI Kit" };
+  /// Whether a plugin's latest error (the Plugins list's `problem`) is a problem now: three or more in the window, or
+  /// the latest within the last half hour.
+  const failingNow = (problem) => Boolean(problem) && (problem.count >= 3 || Date.now() - Date.parse(problem.time) < 30 * 60_000);
   const blockTitle = (block) => (block.name === block.platform && builtInTitles[block.platform]) || block.name;
   /// Running is green only when its devices can work: an account that Needs Authorization says what it needs ("Needs
   /// sign-in"), and a plugin none of whose accessories responds says so.
   const blockState = (block, plugin, instance) => block.system ? [t("Built in"), "standby"] : instance?.paused ? [t("Paused"), "paused"]
     : instance?.needsAuthorization ? [HomeswiftSetup.accountState(plugin?.accountAuthorization) ?? t("Needs setup"), "away"]
     : instance?.noneResponding ? [t("Not responding"), "away"]
+    // Running, but its log says something keeps failing (a sign-in refused, a device it cannot reach): errors again
+    // and again, or one in the last half hour. One or two long ago stay in its inspector, not on its state.
+    : failingNow(instance?.problem) ? [t("Errors in its log"), "away"]
     : instance ? [t("Running"), "on"] : plugin ? [t("Not running"), "away"] : [t("No plugin"), "away"];
 
-  /// Takes a block out of config.json, after asking: its accessories leave the Home app.
-  async function removeBlock(block, after = () => route()) {
+  /// Takes a block out of config.json, after asking: its accessories leave the Home app. `accessories`, how many it
+  /// has: the question says it, and past a handful the plugin's name must be typed, as Reset pairings asks for the bridge's.
+  async function removeBlock(block, after = () => route(), accessories = null) {
     // The vault's entries the plugin wrote (its sign-ins, its tokens) stay unless asked: added again, it finds them.
     const entries = block.vaultEntries ?? 0;
-    const answer = await HomeswiftCommon.confirmDialog(t("Remove \"{name}\" from config.json? Its accessories leave the Home app.", { name: block.name }),
-      entries ? { toggle: { label: tn("Also delete its vault entry", "Also delete its {n} vault entries", entries), help: t("The sign-ins and tokens it kept. Left there, adding it again finds them.") } } : {});
+    // From its Settings page, which has not loaded the accessories: counted now.
+    accessories ??= await api("/api/accessories").then((list) => list.filter((one) => one.platform === block.platform && one.platformName === block.name).length).catch(() => 0);
+    const message = accessories
+      ? tn("Its accessory leaves the Home app, with its room, scenes and automations there. config.json is backed up first.",
+        "Its {n} accessories leave the Home app, with their rooms, scenes and automations there. config.json is backed up first.", accessories)
+      : t("It leaves config.json, which is backed up first.");
+    const answer = await HomeswiftCommon.confirmDialog(message, {
+      title: t("Remove {name}?", { name: block.name }), confirmLabel: t("Remove"), confirmIcon: "trash", danger: true,
+      typed: accessories > 5 ? block.name : null,
+      ...(entries ? { toggle: { label: tn("Also delete its vault entry", "Also delete its {n} vault entries", entries), help: t("The sign-ins and tokens it kept. Left there, adding it again finds them.") } } : {}) });
     if (!answer) return;
     const vault = answer.checked ? "?vault=true" : "";
     try { await api(`/api/config/platforms/${block.index}${vault}`, { method: "DELETE" }); leaveGuard = null; after(); } catch (e) { HomeswiftCommon.showAlert(e.message); }
@@ -4834,7 +5211,7 @@
     revert.addEventListener("click", () => { if (isNew) { navigate("/plugins"); return; } leaveGuard = null; route(); });
 
     const [state, kind] = isNew ? [t("New"), "standby"] : blockState(block, plugin, instance);
-    leaveGuard = async () => !dirty() || isNew || await HomeswiftCommon.confirmDialog(t("Leave without saving your changes?"));
+    leaveGuard = async () => !dirty() || isNew || await HomeswiftCommon.confirmDialog(t("Leave without saving your changes?"), { title: t("Unsaved changes"), confirmLabel: t("Discard changes"), cancelLabel: t("Keep editing"), confirmIcon: "trash", danger: true });
     leaveGuard.quiet = () => isNew || !dirty();
     show(main,
       ...(frame ?? [breadcrumb([t("Plugins"), "/plugins"], [blockTitle(block), isNew ? "/plugins" : settingsLink(block)], [isNew ? t("Add") : t("Settings")]),
@@ -4940,8 +5317,8 @@
     const editor = el("details", { class: "more budget-editor" },
       el("summary", { text: t("Edit the budgets") }),
       el("div", { class: "fields" }, limits.map(([key, label]) => el("label", { class: "field" }, el("span", { class: "field-title", text: label }), inputs[key]))),
-      el("div", { class: "actions" }, budgetMessage, el("button", { actionIcon: "check", class: "primary", text: t("Save the budgets"), onclick: async () => {
-        if (dirty() && !await HomeswiftCommon.confirmDialog(t("The form below has other unsaved changes: save them with the budgets?"))) return;
+      el("div", { class: "actions" }, budgetMessage, el("button", { actionIcon: "check", text: t("Save the budgets"), onclick: async () => {
+        if (dirty() && !await HomeswiftCommon.confirmDialog(t("The form below has other unsaved changes: save them with the budgets?"), { title: t("Save the other changes too?"), confirmLabel: t("Save both") })) return;
         const budget = {};
         for (const [key] of limits) if (inputs[key].value !== "" && Number(inputs[key].value) > 0) budget[key] = Number(inputs[key].value);
         const value = formValue();
@@ -4979,7 +5356,7 @@
   async function assistantPage(main, subnav) {
     const plugins = await api("/api/plugins");
     const entry = plugins.blocks.find((one) => one.platform === "HomeswiftAiKit");
-    const head = pageHead(t("Settings"), t("The Assistant: its provider, model and key, whether the provider answers, what it costs, and its budgets."));
+    const head = pageHead(t("Assistant"), t("The Assistant: its provider, model and key, whether the provider answers, what it costs, and its budgets."));
     if (!entry) {
       show(main, head, subnav, el("section", { class: "card assistant-welcome" },
         el("span", { class: "tile tone-ai", "aria-hidden": "true" }, sparkle()),
@@ -5007,7 +5384,8 @@
     const card = el("details", { class: "card describe-setup hidden" });
     api("/api/assistant").then((state) => { if (state && state.enabled) card.classList.remove("hidden"); }).catch(() => {});
     const request = el("textarea", { class: "short", rows: 3, placeholder: t("What should {plugin} do? For example: \"add my second light at 192.168.1.40, and poll every 5 seconds\".", { plugin: pluginName }), "aria-label": t("Your setup, in your words") });
-    const ask = el("button", { actionIcon: "sparkle", class: "primary", text: t("Suggest") });
+    // One primary per view: the form's Save. The Assistant's buttons here are plain ones.
+    const ask = el("button", { actionIcon: "sparkle", text: t("Suggest") });
     const result = el("div", { class: "describe-result" });
     ask.addEventListener("click", async () => {
       if (!request.value.trim()) { request.focus(); return; }
@@ -5025,7 +5403,7 @@
           changed ? el("pre", { class: "diff" }, lines.map((line) => el("span", { class: `diff-${line.kind}`, text: `${line.kind === "add" ? "+ " : line.kind === "remove" ? "- " : "  "}${line.text}\n` })))
             : el("p", { class: "muted", text: t("No change to the block.") }),
           changed ? el("div", { class: "actions" },
-            el("button", { actionIcon: "check", class: "primary", text: t("Use it"), onclick: () => { use(after); result.replaceChildren(el("p", { class: "ok", text: t("In the form: review it, then Save.") })); } }),
+            el("button", { actionIcon: "check", text: t("Use it"), onclick: () => { use(after); result.replaceChildren(el("p", { class: "ok", text: t("In the form: review it, then Save.") })); } }),
             el("button", { actionIcon: "close", text: t("Discard"), onclick: () => result.replaceChildren() })) : null,
           el("p", { class: "muted", text: t("Written by {model}. Passwords and tokens never reach it; check addresses and names before saving.", { model: reply.model }) })].filter(Boolean));
       } catch (e) {
@@ -5190,14 +5568,29 @@
     if (!apps || (!apps.mcp && !apps.apps.length)) return null;
     const when = (iso) => iso ? HomeswiftI18n.formatDate(new Date(iso), { dateStyle: "medium", timeStyle: "short" }) : t("Never");
     const scopes = { read: t("Read"), control: t("Control"), admin: t("Admin") };
+    // An app that signed in again leaves its earlier grant behind (three identical Admin rows for one claude.ai): the
+    // older ones, and any grant unused for two months, say so, so they can go.
+    const lastUsed = (app) => app.lastUsed ? Date.parse(app.lastUsed) : 0;
+    const newest = new Map();
+    for (const app of apps.apps) {
+      const key = `${app.client}\u0000${app.redirect ?? ""}`;
+      if (!newest.has(key) || lastUsed(app) > lastUsed(newest.get(key))) newest.set(key, app);
+    }
+    const staleNote = (app) => {
+      const latest = newest.get(`${app.client}\u0000${app.redirect ?? ""}`);
+      if (latest && latest !== app) return t("An older grant: {client} connected again since. Disconnect this one.", { client: app.client });
+      if (Date.now() - lastUsed(app) > 60 * 86_400_000) return app.lastUsed ? t("Not used for over two months.") : t("Never used.");
+      return null;
+    };
     const rows = apps.apps.map((app) => el("div", { class: "server-head connected-app" },
       tile("key", app.scope === "admin" ? "orange" : "teal"),
       el("div", { class: "who" }, el("strong", { text: app.client }),
-        el("div", { class: "muted", text: app.redirect ? t("{address} · last used {when}", { address: app.redirect, when: when(app.lastUsed) }) : t("Last used {when}", { when: when(app.lastUsed) }) })),
+        el("div", { class: "muted", text: app.redirect ? t("{address} · last used {when}", { address: app.redirect, when: when(app.lastUsed) }) : t("Last used {when}", { when: when(app.lastUsed) }) }),
+        staleNote(app) ? el("div", { class: "warning connected-app-stale", text: staleNote(app) }) : null),
       el("span", { class: app.scope === "admin" ? "pill status admin" : "pill status standby", text: scopes[app.scope] || app.scope }),
       menuButton(t("Actions for {name}", { name: app.client }), () => [
         { label: t("Disconnect"), icon: "trash", danger: true, onSelect: async () => {
-          if (!await HomeswiftCommon.confirmDialog(t("Disconnect {name}? It is refused at once and must sign in again.", { name: app.client }))) return;
+          if (!await HomeswiftCommon.confirmDialog(t("Disconnect {name}? It is refused at once and must sign in again.", { name: app.client }), { title: t("Disconnect {name}?", { name: app.client }), confirmLabel: t("Disconnect"), confirmIcon: "close", danger: true })) return;
           try { await api(`/api/account/apps/${encodeURIComponent(app.id)}`, { method: "DELETE" }); route(); } catch (e) { HomeswiftCommon.showAlert(e.message); }
         } },
       ])));
@@ -5377,11 +5770,11 @@
       const lastAdmin = user.admin && admins < 2;
       const actions = menuButton(t("Actions for {name}", { name: user.name }), () => [
         { label: t("Edit"), icon: "edit", onSelect: () => openForm(user, actions) },
-        user.you ? { label: t("Your account"), icon: "user", href: "/account" } : null,
+        user.you ? { label: t("Account"), icon: "user", href: "/account" } : null,
         lastAdmin ? null : { label: user.you ? t("Remove your account") : t("Remove"), icon: "trash", danger: true, onSelect: async () => {
           const names = { name: user.name, username: user.username };
           if (!await HomeswiftCommon.confirmDialog(user.you ? t("Remove {name} ({username})? They are signed out at once. That is you: this browser is signed out too.", names)
-            : t("Remove {name} ({username})? They are signed out at once.", names))) return;
+            : t("Remove {name} ({username})? They are signed out at once.", names), { title: t("Remove {name}?", { name: user.name }), confirmLabel: t("Remove"), confirmIcon: "trash", danger: true })) return;
           try { await api(`/api/users/${encodeURIComponent(user.username)}`, { method: "DELETE" }); if (user.you) await loadAuth(); else route(); } catch (e) { HomeswiftCommon.showAlert(e.message); }
         } },
       ]);
@@ -5471,7 +5864,7 @@
           el("span", { class: expired ? "pill status bad" : "muted", text: expired ? t("Expired") : "" }),
           menuButton(t("Actions for the token {name}", { name: token.name }), () => [
             { label: t("Revoke"), icon: "trash", danger: true, onSelect: async () => {
-              if (!await HomeswiftCommon.confirmDialog(t("Revoke the token “{name}”? Scripts using it are refused at once.", { name: token.name }))) return;
+              if (!await HomeswiftCommon.confirmDialog(t("Revoke the token “{name}”? Scripts using it are refused at once.", { name: token.name }), { title: t("Revoke the token?"), confirmLabel: t("Revoke"), confirmIcon: "trash", danger: true })) return;
               try { await api(`/api/tokens/${encodeURIComponent(token.id)}`, { method: "DELETE" }); route(); } catch (e) { HomeswiftCommon.showAlert(e.message); }
             } },
           ])));
@@ -5635,7 +6028,7 @@
             t("How the log, the History and other moments show. Tariffs, Automations and schedules are always set in Home Time."))));
     }
     draw();
-    show(main, pageHead(t("Appearance"), t("How the web UI looks for you, on every browser you sign in to.")), body, message);
+    show(main, pageHead(t("Appearance"), t("How the web UI looks for you, on every browser you sign in to. Each choice applies and is saved as you make it; Your house waits for its Save.")), body, message);
   };
 
   /// An image as base64 JPEG, at most 2560 pixels on its long side: a photo from a phone is several MB.
@@ -5776,7 +6169,7 @@
     // The card's glass would hold a fixed bar inside it: on a phone the bar goes after the card.
     const placeBar = () => { if (phone.matches) card.after(bar); else card.prepend(bar); };
     show(main,
-      pageHead(t("Settings"), t("The whole config.json. Saving validates it, keeps a backup of the previous file (the last 20 under backups/), and applies it at once.")),
+      pageHead(t("Config"), t("The whole config.json. Saving validates it, keeps a backup of the previous file (the last 20 under backups/), and applies it at once.")),
       subnav, card);
     placeBar();
     phone.addEventListener("change", placeBar, { signal: HomeswiftCommon.viewSignal() });
@@ -5799,16 +6192,23 @@
   /// What the data is about, one menu: everything (`everything` names it); the bridges, every bridge's own lines
   /// (`allBridges`) or one's; or one accessory, grouped by plugin. Values: "", "bridge:all", "bridge:<device ID>",
   /// "accessory:<id>". `changed` runs on a choice; `source()` reads it as a kind and a value.
+  /// An accessory's name in a list, with its room (else its model) when another accessory has the same name: two
+  /// "Motion sensor" rows tell apart.
+  function distinctName(accessory, accessories) {
+    const twin = accessories.some((other) => other !== accessory && other.name === accessory.name);
+    const extra = twin ? accessory.room || accessory.model : null;
+    return extra ? `${accessory.name} · ${extra}` : accessory.name;
+  }
   function sourceFilter(accessories, bridges, initial, { label, everything, allBridges = false, plugins = [], changed }) {
     const option = (value, text) => el("option", { value, text, selected: value === initial });
     const picker = el("select", { class: `popup ${initial ? "chosen" : ""}`, "aria-label": label },
       option("", everything),
       bridges.length ? el("optgroup", { label: t("Bridges") }, allBridges ? option("bridge:all", t("Bridges only")) : null,
-        bridges.map((bridge) => option(`bridge:${bridge.deviceId}`, bridge.external ? t("{name} · its own server", { name: bridge.name }) : bridge.childBridge ? t("{name} · child bridge", { name: bridge.name }) : bridge.name))) : null,
+        bridges.map((bridge) => option(`bridge:${bridge.deviceId}`, bridge.external ? t("{name} · paired on its own", { name: bridge.name }) : bridge.childBridge ? t("{name} · child bridge", { name: bridge.name }) : bridge.name))) : null,
       // A plugin's own lines: its pairing, its devices and clouds, its errors (the lines it writes, labelled with its name).
       plugins.length ? el("optgroup", { label: t("Plugins") }, plugins.map((plugin) => option(`plugin:${plugin.name}`, plugin.name))) : null,
       groupByPlugin(accessories).map(([name, list]) => el("optgroup", { label: name },
-        list.map((accessory) => option(`accessory:${accessory.id}`, accessory.name)))));
+        list.map((accessory) => option(`accessory:${accessory.id}`, distinctName(accessory, accessories))))));
     picker.addEventListener("change", () => { picker.classList.toggle("chosen", Boolean(picker.value)); changed(); });
     return {
       picker,
@@ -5922,6 +6322,10 @@
         button.disabled = count === 0 && level !== "trace" && level !== logState.level;
         button.title = button.disabled ? t("No log lines match the current search.") : "";
       }
+      // All differs from Info only by the debug and trace lines: while there are none it is the same list, and goes.
+      const all = levels.children[levelChoices.findIndex(([level]) => level === "trace")];
+      const info = levels.children[levelChoices.findIndex(([level]) => level === "info")];
+      if (all && info) all.hidden = logState.level !== "trace" && all.querySelector(".log-level-count")?.textContent === info.querySelector(".log-level-count")?.textContent;
     };
     logState.updateCounts = updateLevelCounts;
     logState.reload = load;
@@ -5938,7 +6342,7 @@
       if (!keep) logState.window = windowSize();
       const from = Math.max(0, shown.length - logState.window);
       earlierLines.textContent = tn("Show {n} earlier line", "Show {n} earlier lines", Math.min(from, windowSize()));
-      output.replaceChildren(...(shown.length ? [from ? earlierLines : null, ...shown.slice(from).map(lineNode)].filter(Boolean)
+      output.replaceChildren(...(shown.length ? [from ? earlierLines : null, ...foldedNodes(shown.slice(from))].filter(Boolean)
         : [el("p", { class: "muted empty-log", text: t("No line matches.") })]));
       count.textContent = logState.capped ? tn("{shown} of {n} line (the latest of the range)", "{shown} of {n} lines (the latest of the range)", logState.lines.length, { shown: shown.length })
         : tn("{shown} of {n} line", "{shown} of {n} lines", logState.lines.length, { shown: shown.length });
@@ -5979,8 +6383,7 @@
 
     // A time range (HomeswiftCommon.rangeControl): the latest lines from memory, or a span from the log the bridge keeps on disk
     // (rotated, a week at most). A span that ends now keeps following; one in the past stays as it is.
-    const range = HomeswiftCommon.rangeControl(params, { presets: [["latest", t("Latest lines")], ["1h", t("1 hour")], ["6h", t("6 hours")], ["24h", t("24 hours")],
-      ["today", t("Today")], ["yesterday", t("Yesterday")], ["7d", t("7 days")]], fallback: "latest", earliestDays: 7, changed: () => { histogram.pick(null); load(); } });
+    const range = HomeswiftCommon.rangeControl(params, { presets: HomeswiftCommon.rangePresets({ before: [["latest", t("Latest lines")]] }), fallback: "latest", earliestDays: 7, changed: () => { histogram.pick(null); load(); } });
     // The range at a glance (HomeswiftCommon.timeHistogram): each hour's lines at the levels shown, errors at their foot.
     // A span picked on it is what is read from the log on disk and shown; Whole range goes back.
     let counted = { levels: [], hours: [], from: null, to: null };
@@ -6081,8 +6484,11 @@
     // read them, after the latest lines moved on. Off, only the lines in memory have them. Shown when the bridge
     // keeps a log on disk.
     const saveDetails = el("input", { type: "checkbox" });
-    const saveToggle = el("label", { class: "toggle compact hidden save-payloads", title: t("Keep each line's JSON payload in the log on disk, secrets masked, so you and the Assistant can read it later. Off: only the latest lines, in memory, have it.") },
-      el("span", { class: "switch" }, saveDetails, el("span")), el("span", { text: t("Save payloads") }));
+    // A setting of the bridge, not a way of looking at the log: under the log, marked so, with what it does in view.
+    const saveToggle = el("div", { class: "card log-setting hidden", role: "group", "aria-label": t("Log setting") },
+      el("label", { class: "toggle" }, el("span", { class: "switch" }, saveDetails, el("span")),
+        el("span", {}, el("span", { class: "field-title" }, t("Save payloads"), " ", el("span", { class: "pill", text: t("Setting") })),
+          el("span", { class: "help", text: t("Keep each line's JSON payload in the log on disk, secrets masked, so you and the Assistant can read it later. Off: only the latest lines, in memory, have it.") }))));
     api("/api/logs/settings").then((settings) => {
       if (!settings.available) return;
       saveDetails.checked = settings.saveDetails;
@@ -6132,16 +6538,14 @@
       const chosen = range.span();
       const query = new URLSearchParams();
       if (chosen) { query.set("from", chosen[0].toISOString()); if (chosen[1]) query.set("to", chosen[1].toISOString()); }
-      // A phone keeps its bar short: the count, Copy and Save payloads are here rather than in it.
-      const saving = phone.matches && !saveToggle.classList.contains("hidden");
+      // A phone keeps its bar short: the count and Copy are here rather than in it.
       return [
         phone.matches ? { heading: count.textContent, live: count } : null,
         phone.matches ? { label: t("Copy the lines shown"), icon: "copy", onSelect: () => copyLines().catch((e) => HomeswiftCommon.showAlert(e.message)) } : null,
-        saving ? { label: t("Save payloads"), icon: "archive", toggle: true, checkbox: true, checked: saveDetails.checked, onSelect: () => { saveDetails.checked = !saveDetails.checked; saveDetails.dispatchEvent(new Event("change")); } } : null,
         phone.matches ? { separator: true } : null,
         { label: chosen ? t("Download this range") : t("Download the whole log"), icon: "download", href: `/api/logs/download${query.size ? `?${query}` : ""}` },
         { label: t("Empty the log…"), icon: "trash", danger: true, onSelect: async () => {
-          if (!await HomeswiftCommon.confirmDialog(t("Empty the log? Every line goes, in memory and the files kept on disk (up to a week). This cannot be undone."))) return;
+          if (!await HomeswiftCommon.confirmDialog(t("Empty the log? Every line goes, in memory and the files kept on disk (up to a week). This cannot be undone."), { title: t("Empty the log?"), confirmLabel: t("Empty the log"), confirmIcon: "trash", danger: true })) return;
           try { await api("/api/logs/truncate", { method: "POST", body: {} }); await load(); } catch (e) { HomeswiftCommon.showAlert(e.message); }
         } },
       ];
@@ -6177,12 +6581,27 @@
       setFollowing: (on) => { follow.checked = on; follow.dispatchEvent(new Event("change")); } });
     followUI.button.classList.add("log-follow-button");
     follow.addEventListener("change", followUI.paint);
+    // A phone reading back through the log (scrolling up, away from the newest) tucks the tab bar away and lowers the
+    // page's bar into its place, as the Accessories wall does going down: more lines in sight. Back at the newest, or
+    // scrolling down, they return.
+    if (phone.matches) {
+      const root = document.documentElement, signal = HomeswiftCommon.viewSignal();
+      let last = scrollY;
+      addEventListener("scroll", () => {
+        const y = scrollY;
+        if (Math.abs(y - last) < 8) return;
+        const busy = document.activeElement?.closest?.(".phone-bar, .tabbar") || document.querySelector("dialog[open], .mobile-nav-panel:not([hidden])");
+        root.classList.toggle("chrome-tucked", y < last && !followUI.atEnd() && !busy);
+        last = y;
+      }, { passive: true, signal });
+      signal.addEventListener("abort", () => root.classList.remove("chrome-tucked"), { once: true });
+    }
     logState.showLatest = followUI.showLatest;
     actions.classList.add("bar-button");
     doctor.button.classList.add("bar-button");
     const bar = el("div", { class: "editor-bar log-action-bar phone-bar" }, count, el("span", { class: "spacer" }), filters.button, followUI.button, doctor.button, copy,
       el("label", { class: "toggle compact log-follow" }, el("span", { class: "switch" }, follow, el("span")), el("span", { text: t("Follow") })),
-      saveToggle, actions);
+      actions);
     const card = el("div", { class: "card log-card" }, panel, bar, histogramHead, followUI.latest, output);
     for (const [control, kind] of [[levels, "click"], [range.control, "change"], [histogram.element, "change"], [sources.picker, "change"], [clear, "click"]]) control.addEventListener(kind, () => setTimeout(showFilterCount));
     // The text filter stays in reach: in the phone's bar, beside the levels elsewhere.
@@ -6195,7 +6614,8 @@
     show(main,
       pageHead(t("Logs"), t("This homeswift's log, live, and up to a week back.")),
       card,
-      doctor.card);
+      doctor.card,
+      saveToggle);
     await load();
   };
 
@@ -6246,13 +6666,30 @@
   }
   /// A line; one whose JSON payload was taken out (its text shows `{…} 1.4 KB`) has a JSON button that shows the
   /// payload under it, formatted. It stays open while the filters draw the lines again.
-  function lineNode(line) {
+  /// Whether two lines say the same thing (the same source, level and words, no payload): a run of them is one line
+  /// that counts them, so a message repeated every few seconds does not push the others out of the window.
+  const sameLine = (a, b) => a && b && !a.details && !b.details && a.label === b.label && a.level === b.level && a.text === b.text;
+  /// The lines' nodes, each run of the same line folded into its last.
+  function foldedNodes(lines) {
+    const runs = [];
+    for (const line of lines) if (sameLine(runs.at(-1)?.at(-1), line)) runs.at(-1).push(line); else runs.push([line]);
+    return runs.map((run) => lineNode(run.at(-1), run));
+  }
+  /// A run's count beside its words, its first and last time in the title.
+  function repeatBadge(run) {
+    const first = run[0], last = run.at(-1);
+    const when = (line) => isNaN(line.date) ? line.time : timeFormat.format(line.date);
+    return el("span", { class: "log-repeats", text: t("×{n}", { n: run.length }), title: t("{n} times, from {from} to {to}", { n: run.length, from: when(first), to: when(last) }) });
+  }
+  function lineNode(line, run = [line]) {
     const time = isNaN(line.date) ? line.time : timeFormat.format(line.date);
     const text = el("span", { class: "text", text: line.text });
     const node = el("div", { class: `log-line ${line.level}` },
       el("time", { text: time, title: line.time, dateTime: line.time }),
       el("span", { class: "label", text: line.label, title: line.label }),
       text);
+    node.logRun = run;
+    if (run.length > 1) text.prepend(repeatBadge(run), " ");
     if (!line.details) return node;
     const toggle = el("button", { type: "button", class: "log-details-toggle", actionIcon: "code", text: "JSON", title: t("Show the payload") });
     const show = () => {
@@ -6285,7 +6722,10 @@
     // Follow only when the reader is at the bottom: scrolling up to read stops it without a click.
     const atBottom = logState.atEnd();
     $(".empty-log", output)?.remove();
-    output.append(lineNode(line));
+    // The same line again: the last one drawn counts it, rather than a copy under it.
+    const lastNode = output.lastElementChild;
+    if (lastNode?.logRun && sameLine(lastNode.logRun.at(-1), line)) lastNode.replaceWith(lineNode(line, [...lastNode.logRun, line]));
+    else output.append(lineNode(line));
     // The page stays the size of its window: the oldest drawn go once newer ones come (Show earlier draws them again).
     const drawn = output.querySelectorAll(":scope > .log-line");
     for (let extra = drawn.length - Math.min(logState.window ?? logState.cap, logState.cap), index = 0; index < extra; index++) drawn[index].remove();
@@ -6326,7 +6766,7 @@
     main.classList.add("dash-grid", "energy-page");
     // Edit, as on Status: the units moved, removed and added back, saved for this user (`energyPage`).
     const footer = el("footer", { class: "page-foot status-footer" },
-      el("button", { type: "button", class: "link", "aria-label": t("Edit the Energy page"), onclick: () => editor.enter() },
+      el("button", { type: "button", class: "link", "aria-label": t("Edit the Energy page"), "aria-keyshortcuts": "E", onclick: () => editor.enter() },
         HomeswiftCommon.icon("edit"), el("span", { text: t("Edit") })), assistantBesideEdit());
     show(main, head, nav, footer);
     const sections = new Map();
@@ -6367,12 +6807,61 @@
   views.import = (main) => window.HomeswiftImport.view(main);
   views.setup = (main) => window.HomeswiftSetup.view(main);
   views.welcome = (main) => window.HomeswiftImport.welcome(main);
+  /// An address no view answers (a mistyped link, an old bookmark): said so, with the way back, rather than Status shown
+  /// under it as if it were the page asked for.
+  const notFound = async (main) => show(main, pageHead(t("Page not found")),
+    el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("search")),
+      el("p", { class: "muted", text: t("Nothing here answers {path}. The link may be old or mistyped.", { path: location.pathname }) }),
+      el("a", { class: "button primary", href: "/status", actionIcon: "house", text: t("Go to Status") })));
   window.HomeswiftHome?.install({
     views, api, show, pageHead, breadcrumb, accessoryCard, navigate, route: () => route(), isAdmin, onReturn, openSheet,
     enumLabels: HomeswiftWidgets.enumLabels, labelFor: HomeswiftWidgets.labelFor, withSlugs,
   });
   // The Settings pages (admin.js) draw with the same helpers.
-  window.HomeswiftApp = { accessoryFilterKeys, accessoriesBar, api, navigate, route, isAdmin, finder, uniqueName, pageHead, breadcrumb, show, openSheet, savedText, waitForRestart, updateCard, updatePhase, restartBridge, formatDuration, setLeaveGuard: (guard) => { leaveGuard = guard; }, onReturn, assistantPage, configPage };
+  window.HomeswiftApp = { accessoryFilterKeys, failingNow, accessoriesBar, api, navigate, route, isAdmin, finder, uniqueName, pageHead, breadcrumb, show, openSheet, savedText, waitForRestart, updateCard, updatePhase, restartBridge, formatDuration, setLeaveGuard: (guard) => { leaveGuard = guard; }, onReturn, assistantPage, configPage };
+
+  // ---- Keyboard shortcuts ----------------------------------------------------
+  // Besides Cmd+K (the Assistant, chat.js): "/" to the page's search, E to its Edit (Done again, on the wall), "?" for
+  // the list. Single keys only outside a field, a dialog or a menu, and never with a modifier.
+  const shortcuts = () => [
+    [navigator.platform.startsWith("Mac") ? "⌘ K" : "Ctrl K", t("Open or close the Assistant")],
+    ["/", t("Search this page")],
+    ["E", t("Edit this page, or finish editing")],
+    ["Esc", t("Close a sheet, a menu or the edit mode")],
+    ["?", t("Show these shortcuts")],
+  ];
+  function showShortcuts() {
+    if (document.querySelector(".shortcuts-dialog")) return;
+    const dialog = el("dialog", { class: "admin-dialog card message-dialog shortcuts-dialog", "aria-labelledby": "shortcuts-title" },
+      el("form", { method: "dialog" },
+        el("h2", { id: "shortcuts-title", text: t("Keyboard shortcuts") }),
+        el("dl", { class: "shortcut-list" }, shortcuts().flatMap(([key, what]) => [el("dt", {}, el("kbd", { text: key })), el("dd", { text: what })])),
+        el("div", { class: "actions" }, el("button", { type: "submit", class: "primary", actionIcon: "check", text: t("OK") }))));
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+  const shortcutTarget = (node) => node && !node.disabled && node.checkVisibility?.() !== false && node.getClientRects().length > 0;
+  document.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || !(auth && auth.authenticated)) return;
+    const target = event.target;
+    if (target.closest?.("input, textarea, select, [contenteditable], dialog[open], [role='menu']") || document.querySelector("dialog[open]")) return;
+    if (event.key === "/" && !event.shiftKey) {
+      const search = [...document.querySelectorAll('#view input[type="search"]')].find(shortcutTarget);
+      if (!search) return;
+      event.preventDefault();
+      search.focus();
+      search.select();
+    } else if (event.key === "?" || (event.key === "/" && event.shiftKey)) {
+      event.preventDefault();
+      showShortcuts();
+    } else if (event.key.toLowerCase() === "e" && !event.shiftKey) {
+      const edit = [...document.querySelectorAll('[aria-keyshortcuts="E"]')].find(shortcutTarget);
+      if (!edit) return;
+      event.preventDefault();
+      edit.click();
+    }
+  });
 
   loadAuth().catch((e) => { $("#auth").classList.remove("hidden"); $("#auth-error").textContent = e.message; });
 })();

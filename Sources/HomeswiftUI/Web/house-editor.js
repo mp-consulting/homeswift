@@ -119,6 +119,8 @@ window.HomeswiftHouseEditor = function ({ preferences, api, scaledImage, saved }
   return el("section", { class: "card custom-house-card" },
     el("h2", { class: "appearance-card-title" }, icon("house"), el("span", { text: t("Your house") })),
     el("p", { class: "muted", text: t("Use your own photo and place the energy connections. Your photo stays private to your account.") }),
+    // The page's other choices apply as they are made; this card's wait for its Save, which says so.
+    el("p", { class: "commit-note", text: t("Kept only when you save this card.") }),
     drop, picker, field("House name", name), field("House details", description),
     el("p", { class: "muted", text: t("Choose a marker, then tap its position on your photo.") }), controls, stage, positions,
     el("p", { class: "muted", text: t("Mark Home where the energy paths should meet. Only connected energy sources appear in the live view.") }),

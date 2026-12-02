@@ -79,6 +79,24 @@ public final class LogBuffer: Sendable {
         }
     }
 
+    /// The lines since `date`, oldest first, at or above `level`: read back from the newest until a run of lines older
+    /// than `date`. Lines are in the order they were logged, and their dates nearly so (two threads logging at once, the
+    /// clock set back): one older line among newer ones does not end the read.
+    public func since(_ date: Date, level: Logger.Level = .trace) -> [Line] {
+        state.withLockedValue { state in
+            var found: [Line] = []
+            var offset = 0, older = 0
+            while offset < state.ring.count, older < 64 {
+                let line = state.fromNewest(offset)
+                offset += 1
+                guard line.date >= date else { older += 1; continue }
+                older = 0
+                if line.level >= level { found.append(line) }
+            }
+            return found.reversed()
+        }
+    }
+
     public var all: [Line] { state.withLockedValue { $0.ordered } }
 
     /// Empties the log: the lines in memory and the archive's files (the web UI's and MCP's log truncation).

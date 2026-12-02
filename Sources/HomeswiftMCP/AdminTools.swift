@@ -157,6 +157,8 @@ extension HomeswiftCatalog {
         /// `ok`, `failed` or `notConfirmed`.
         public var outcome: String?
         public var since: Date?
+        /// The end of the range (Yesterday's midnight, a Custom range's last minute): entries before it only.
+        public var until: Date?
         public var limit = 200
         /// Time ranges to count the entries of, by name (`24h`, and `""` for everything): with any, the answer adds
         /// `counts`, what each outcome and each range would match with the other filters as they are.
@@ -190,7 +192,8 @@ extension HomeswiftCatalog {
                 if let client = query.client, !TextSearch.contains("\(entry["client"]?.stringValue ?? "") \(entry["principal"]?.stringValue ?? "")", caseless: client) { continue }
                 // An entry without a readable time is in every range, as before.
                 let date = entry["ts"]?.stringValue.flatMap(formatter.date(from:))
-                let inRange = { (since: Date?) in since.map { bound in date.map { $0 >= bound } ?? true } ?? true }
+                let before = query.until.map { bound in date.map { $0 < bound } ?? true } ?? true
+                let inRange = { (since: Date?) in before && (since.map { bound in date.map { $0 >= bound } ?? true } ?? true) }
                 let isOutcome = { (outcome: String?) in Self.auditEntry(entry, hasOutcome: outcome) }
                 if !query.spans.isEmpty {
                     if inRange(query.since) { for outcome in outcomes where isOutcome(outcome) { outcomeCounts[outcome, default: 0] += 1 } }

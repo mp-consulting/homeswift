@@ -146,7 +146,7 @@
           return { room, box };
         });
         const remove = el("button", { type: "button", class: "icon-button", "aria-label": t("Remove {zone}", { zone: zone.name }), title: t("Remove {zone}", { zone: zone.name }),
-          onclick: async () => { if (await HomeswiftCommon.confirmDialog(t("Remove the zone {zone}? Its rooms stay.", { zone: zone.name }))) change({ zone: zone.id, delete: true }); } },
+          onclick: async () => { if (await HomeswiftCommon.confirmDialog(t("Remove the zone {zone}? Its rooms stay.", { zone: zone.name }), { title: t("Remove the zone?"), confirmLabel: t("Remove"), confirmIcon: "trash", danger: true })) change({ zone: zone.id, delete: true }); } },
         HomeswiftCommon.icon("trash"));
         return el("fieldset", { class: "home-link-zone" },
           el("legend", { class: "home-link-zone-head" }, name, remove),

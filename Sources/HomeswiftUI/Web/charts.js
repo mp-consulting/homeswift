@@ -1,4 +1,4 @@
-// Line charts over time (and stacked bars, a bar per day) for the Status page: memory, CPU, request durations, energy. One axis each (below zero too,
+// Line charts over time (and stacked bars, a bar per day or per month) for the Status page: memory, CPU, request durations, energy. One axis each (below zero too,
 // with a zero line, for a power that flows both ways), 2px lines, an area wash
 // under a single series, a legend once there are two, hairline grid. A crosshair snaps to the nearest point and a
 // tooltip lists every series there, on hover and with the arrow keys once the chart has focus. Points further apart
@@ -286,7 +286,7 @@
   /// `legend` (`{ label, tone }`) names the colours when segments share one (an entity above and below the line).
   /// `hourly` says to a screen reader that a bar is an hour, not a day.
   /// `band` ({ low, high } or null) shades the range a usual bar falls in, behind the bars; `update(bars, band)` moves it.
-  function stackedBars(container, { title, segments, bars, format, unit = () => 1, legend: keys = segments, hourly = false, band = null }) {
+  function stackedBars(container, { title, segments, bars, format, unit = () => 1, legend: keys = segments, hourly = false, monthly = false, band = null }) {
     const frame = html("div", "chart-frame");
     const tooltip = html("div", "chart-tooltip hidden");
     tooltip.setAttribute("role", "status");
@@ -323,7 +323,7 @@
       const slot = plotWidth / Math.max(bars.length, 1), barWidth = slot < 6 ? slot : Math.min(24, slot * 0.6);
       const x = (index) => left + slot * index + slot / 2;
 
-      const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, class: "chart", role: "img", "aria-label": hourly ? t("{title}, a bar per hour", { title }) : t("{title}, a bar per day", { title }) });
+      const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, class: "chart", role: "img", "aria-label": hourly ? t("{title}, a bar per hour", { title }) : monthly ? t("{title}, a bar per month", { title }) : t("{title}, a bar per day", { title }) });
       root.setAttribute("tabindex", "0");
       ticks.forEach((value, index) => {
         const at = y(value);

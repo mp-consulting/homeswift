@@ -20,16 +20,28 @@ enum WebAssets {
   const app = () => window.HomeswiftApp;
   const api = (...args) => app().api(...args);
 
-  const pages = [["bridge", t("Bridge"), "bridge"], ["config", t("Config"), "code"], ["child-bridges", t("Child bridges"), "child"], ["backups", t("Backups"), "archive"], ["vault", t("Vault"), "vault"], ["notifications", t("Notifications"), "bell"], ["updates", t("Updates"), "download"], ["audit", t("Audit log"), "shield"], ["assistant", t("Assistant"), "sparkle"]];
+  const pages = [["bridge", t("Bridge"), "bridge"], ["config", t("Config"), "code"], ["child-bridges", t("Child bridges"), "child"], ["backups", t("Backups"), "archive"], ["vault", t("Vault"), "vault"], ["prices", t("Energy prices"), "bolt"], ["notifications", t("Notifications"), "bell"], ["updates", t("Updates"), "download"], ["audit", t("Audit log"), "shield"], ["assistant", t("Assistant"), "sparkle"]];
 
   const dateTime = HomeswiftI18n.dateTimeFormat({ weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
   const fullDate = HomeswiftI18n.dateTimeFormat({ year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   const when = (iso) => (iso ? dateTime.format(new Date(iso)) : "–");
   const size = (bytes) => HomeswiftCommon.byteSize(bytes);
 
-  /// The pages of Settings as a row of links, the Assistant's with its coloured sparkle.
-  const subnav = (current) => HomeswiftCommon.subnav(t("Settings pages"), "/settings",
-    pages.map(([path, text, glyph]) => [path, text, glyph === "sparkle" ? HomeswiftCommon.sparkle() : glyph]), current);
+  /// The pages of Settings as a row of links, the Assistant's with its coloured sparkle. On a phone, where nine
+  /// tabs ran off the side of the screen with nothing to say so, the row gives way to one button that names the page
+  /// shown and opens the list of them all.
+  const subnav = (current) => {
+    const glyphOf = (glyph) => glyph === "sparkle" ? HomeswiftCommon.sparkle() : glyph;
+    const row = HomeswiftCommon.subnav(t("Settings pages"), "/settings", pages.map(([path, text, glyph]) => [path, text, glyphOf(glyph)]), current);
+    const here = pages.find(([path]) => path === current);
+    const picker = el("button", { type: "button", class: "settings-page-picker", "aria-haspopup": "menu", "aria-expanded": "false",
+      "aria-label": here ? t("Settings page: {page}. Show the others", { page: here[1] }) : t("Settings pages") },
+      here ? (here[2] === "sparkle" ? HomeswiftCommon.sparkle() : HomeswiftCommon.icon(here[2])) : null,
+      el("span", { text: here ? here[1] : t("Settings pages") }), el("span", { class: "muted", text: t("{n} pages", { n: pages.length }) }), HomeswiftCommon.icon("down"));
+    picker.addEventListener("click", (event) => HomeswiftCommon.menu(picker, pages.map(([path, text, glyph]) =>
+      ({ label: text, icon: glyph === "sparkle" ? HomeswiftCommon.sparkle() : glyph, href: `/settings/${path}`, checked: path === current })), { keyboard: event.detail === 0 }));
+    return el("div", { class: "settings-pages" }, row, picker);
+  };
 
   /// A modal question for what cannot be undone (common.js's confirmAction, which plugin pages load too).
   const confirmAction = (options) => HomeswiftCommon.confirmAction(options);
@@ -42,34 +54,69 @@ enum WebAssets {
   async function view(main, [page = ""] = []) {
     // Settings opens on its first page, Bridge.
     if (!page) { history.replaceState(null, "", "/settings/bridge"); page = "bridge"; }
-    const draw = { bridge: bridgePage, config: (main) => app().configPage(main, subnav("config")), "child-bridges": childBridgesPage, backups: backupsPage, vault: vaultPage, notifications: (main) => window.HomeswiftHome.notificationsView(main, subnav("notifications")), updates: updatesPage, audit: auditPage, assistant: (main) => app().assistantPage(main, subnav("assistant")) }[page];
+    const draw = { bridge: bridgePage, prices: pricesPage, config: (main) => app().configPage(main, subnav("config")), "child-bridges": childBridgesPage, backups: backupsPage, vault: vaultPage, notifications: (main) => window.HomeswiftHome.notificationsView(main, subnav("notifications")), updates: updatesPage, audit: auditPage, assistant: (main) => app().assistantPage(main, subnav("assistant")) }[page];
     if (!draw) { app().show(main, app().pageHead(t("Settings"), t("No such page.")), subnav(null)); return; }
     await draw(main);
   }
 
-  // ---- Bridge: its block, the network, pairings, caches, schedules -----------------------------------------
+  /// A section of a Settings page that is seldom needed: folded under its heading (an h2) and a line on its state,
+  /// opened when that state needs a look.
+  const foldedSection = (title, note, open, ...content) => {
+    const section = el("details", { class: "settings-fold" },
+      el("summary", {}, el("h2", { text: title }), note ? el("span", { class: "muted", text: note }) : null, HomeswiftCommon.icon("down")),
+      el("div", { class: "settings-fold-body" }, ...content));
+    section.open = open;
+    return section;
+  };
+
+  /// A card's title (its head's name) read as the section heading it is.
+  const asHeadings = (...cards) => {
+    for (const card of cards) {
+      const title = card?.querySelector(":scope > .server-head > .who > strong, :scope > form > .server-head > .who > strong, :scope > summary .who > strong");
+      title?.setAttribute("role", "heading");
+      title?.setAttribute("aria-level", "2");
+    }
+    return cards;
+  };
+
+  // ---- Bridge: its block, where the home is, the network, pairings, caches, schedules ---------------------------
 
   async function bridgePage(main) {
-    const [settings, pairings, caches, plugins, tariffs, location] = await Promise.all([
+    const [settings, pairings, caches, plugins, location] = await Promise.all([
       api("/api/settings/bridge"), api("/api/pairings"), api("/api/cached-accessories"), api("/api/plugins").catch(() => null),
-      api("/api/settings/tariffs").catch(() => ({ tariffs: [] })), api("/api/settings/location").catch(() => ({ location: null }))]);
+      api("/api/settings/location").catch(() => ({ location: null }))]);
+    const bridge = settings.bridge || {};
+    const uiBlock = plugins?.blocks.find((block) => block.platform === "HomeswiftUI");
+    const paired = pairings.bridges.filter((one) => one.paired).length;
+    const waiting = pairings.bridges.length - paired;
+    const stale = caches.accessories.filter((cached) => cached.orphaned || cached.restoredOnly).length;
+    app().show(main,
+      app().pageHead(t("Bridge"), t("Its name and setup code, where the home is, the network, its pairings with the Home app and the accessories it keeps.")),
+      subnav("bridge"),
+      ...asHeadings(bridgeForm(settings, bridge, pairings.bridges.find((one) => one.kind === "main")), locationCard(location), networkCard(settings)),
+      // Pairings and caches are for when something is wrong: folded, unless a server waits for the Home app or a cache
+      // keeps accessories no plugin added again.
+      foldedSection(t("HomeKit pairings"), waiting ? tn("{n} bridge waits for the Home app", "{n} bridges wait for the Home app", waiting)
+        : tn("{n} bridge, paired", "{n} bridges, all paired", pairings.bridges.length), waiting > 0,
+        el("p", { class: "muted", text: t("Who the Home app knows each bridge by") }),
+        el("div", { class: "grid" }, pairings.bridges.map(pairingCard))),
+      foldedSection(t("Cached accessories"), stale ? tn("{n} stale accessory", "{n} stale accessories", stale) : tn("{n} accessory, all current", "{n} accessories, all current", caches.accessories.length), stale > 0,
+        cachesSection(caches, { folded: true })),
+      schedulesCard(uiBlock),
+      dangerZone(pairings.bridges.find((one) => one.kind === "main")));
+  }
+
+  // ---- Energy prices: the Tariffs (bridge.tariffs), for the costs on the Status and Energy pages --------------
+
+  async function pricesPage(main) {
+    const tariffs = await api("/api/settings/tariffs").catch(() => ({ tariffs: [] }));
     const allTariffs = tariffs.tariffs ?? [];
     // A gas or water Tariff is offered once the bridge keeps a Meter of that kind, or has its Tariff.
     const kinds = new Set(tariffs.meterKinds ?? []);
-    const bridge = settings.bridge || {};
-    const uiBlock = plugins?.blocks.find((block) => block.platform === "HomeswiftUI");
     app().show(main,
-      app().pageHead(t("Settings"), t("The bridge, its pairings and cached accessories, child bridges, backups and the audit log.")),
-      subnav("bridge"),
-      bridgeForm(settings, bridge, pairings.bridges.find((one) => one.kind === "main")),
-      locationCard(location),
-      tariffCard(allTariffs),
-      ...["gas", "water"].filter((kind) => kinds.has(kind)).map((kind) => tariffCard(allTariffs, kind)),
-      networkCard(settings),
-      sectionHead(t("HomeKit pairings"), t("Who the Home app knows each server by")),
-      el("div", { class: "grid" }, pairings.bridges.map(pairingCard)),
-      cachesSection(caches),
-      schedulesCard(uiBlock));
+      app().pageHead(t("Energy prices"), t("What the home pays for electricity, and gas or water once a meter measures them: the costs on the Status and Energy pages come from them.")),
+      subnav("prices"),
+      ...asHeadings(tariffCard(allTariffs), ...["gas", "water"].filter((kind) => kinds.has(kind)).map((kind) => tariffCard(allTariffs, kind))));
   }
 
   // ---- The Location: a Bridge Setting (bridge.location), for sunrise and sunset and the weather ----------------
@@ -285,7 +332,8 @@ enum WebAssets {
       nextInfo, searchForm, map.node,
       el("div", { class: "fields" }, field(t("Latitude"), lat), field(t("Longitude"), lon), field(t("Name"), name, t("Only for you to recognise it."))),
       el("div", { class: "actions" },
-        el("button", { actionIcon: "check", class: "primary", text: t("Save"), onclick: () => {
+        // Not primary: the page's one primary is the bridge's Save and restart.
+        el("button", { actionIcon: "check", text: t("Save the location"), onclick: () => {
           if (lat.value === "" || lon.value === "" || !lat.reportValidity() || !lon.reportValidity()) return say(line, t("Choose a location on the map or enter valid coordinates."), "error");
           say(line, t("Saving coordinates…"));
           save(typed());
@@ -298,6 +346,46 @@ enum WebAssets {
   /// gas or water, by period of the day and week. It edits that kind's latest Tariff; saved with another first day, it
   /// is a new Tariff from that day and the earlier ones keep their prices, so past costs stay right. `tariffs` is every
   /// kind's, shared by the cards: a save writes them all. No restart.
+  /// The currencies a Tariff offers first; Other… takes any ISO 4217 code.
+  const commonCurrencies = ["EUR", "USD", "GBP", "CHF", "CAD", "AUD", "NZD", "JPY", "CNY", "HKD", "SGD", "INR", "KRW", "BRL", "MXN", "ZAR",
+    "SEK", "NOK", "DKK", "ISK", "PLN", "CZK", "HUF", "RON", "TRY", "ILS", "AED"];
+  /// The currency of the home's time zone, for a home with no Tariff yet (EUR for Europe/Lisbon).
+  const zoneCurrencies = { "Europe/London": "GBP", "Europe/Zurich": "CHF", "Europe/Oslo": "NOK", "Europe/Stockholm": "SEK", "Europe/Copenhagen": "DKK",
+    "Europe/Warsaw": "PLN", "Europe/Prague": "CZK", "Europe/Budapest": "HUF", "Europe/Bucharest": "RON", "Europe/Istanbul": "TRY", "Atlantic/Reykjavik": "ISK",
+    "Asia/Tokyo": "JPY", "Asia/Shanghai": "CNY", "Asia/Hong_Kong": "HKD", "Asia/Singapore": "SGD", "Asia/Kolkata": "INR", "Asia/Seoul": "KRW",
+    "Asia/Dubai": "AED", "Asia/Jerusalem": "ILS", "America/Sao_Paulo": "BRL", "America/Mexico_City": "MXN", "America/Toronto": "CAD",
+    "America/Vancouver": "CAD", "Africa/Johannesburg": "ZAR", "Pacific/Auckland": "NZD" };
+  const homeCurrency = () => {
+    const zone = HomeswiftI18n.homeTimeZone ?? "";
+    if (zoneCurrencies[zone]) return zoneCurrencies[zone];
+    if (zone.startsWith("Europe/") || /^Atlantic\/(Azores|Madeira|Canary)$/.test(zone)) return "EUR";
+    if (zone.startsWith("Australia/")) return "AUD";
+    if (zone.startsWith("America/")) return "USD";
+    return "EUR";
+  };
+  /// A currency select of the common ISO currencies, by name, with Other… for any other code. It reads and takes
+  /// its code as `value`, like the text field it replaces.
+  function currencyPicker(current) {
+    const names = new Intl.DisplayNames([HomeswiftI18n.language, "en"], { type: "currency" });
+    const initial = (current || homeCurrency()).toUpperCase();
+    const codes = commonCurrencies.includes(initial) ? commonCurrencies : [...commonCurrencies, initial];
+    const select = el("select", { "aria-label": t("Currency") },
+      codes.map((code) => el("option", { value: code, text: `${code} · ${names.of(code) ?? code}` }))
+        .sort((a, b) => a.value.localeCompare(b.value)),
+      el("option", { value: "other", text: t("Other…") }));
+    const other = el("input", { type: "text", placeholder: "EUR", maxLength: 3, pattern: "[A-Za-z]{3}", autocomplete: "off", spellcheck: false,
+      "aria-label": t("Currency code"), hidden: true });
+    select.value = initial;
+    select.addEventListener("change", () => {
+      other.hidden = select.value !== "other";
+      other.required = !other.hidden;
+      if (!other.hidden) other.focus();
+    });
+    const node = el("span", { class: "currency-picker" }, select, other);
+    Object.defineProperty(node, "value", { get: () => select.value === "other" ? other.value.trim() : select.value });
+    return node;
+  }
+
   function tariffCard(tariffs, kind = "electricity") {
     const kindOf = (one) => one.kind ?? "electricity";
     const mine = tariffs.filter((one) => kindOf(one) === kind);
@@ -312,7 +400,7 @@ enum WebAssets {
     const isoToday = HomeswiftCommon.isoDay(new Date());
     const daysChoices = [["", t("Every day")], ["1,2,3,4,5", t("Weekdays")], ["6,7", t("Weekends")]];
     const start = el("input", { type: "date", value: latest?.start ?? isoToday, required: true });
-    const currency = el("input", { type: "text", value: latest?.currency ?? "", placeholder: "EUR", maxLength: 3, pattern: "[A-Za-z]{3}", autocomplete: "off", spellcheck: false });
+    const currency = currencyPicker(latest?.currency);
     const exportPrice = el("input", { type: "number", min: 0, step: "any", inputMode: "decimal", value: latest?.exportPrice ?? "", placeholder: t("Not paid") });
     const rows = el("div", { class: "tariff-periods" });
     const message = el("p", { class: "status-line muted", role: "status" });
@@ -324,6 +412,7 @@ enum WebAssets {
       for (const node of units) node.textContent = `${code}/${node.per}`;
     }
     currency.addEventListener("input", showUnits);
+    currency.addEventListener("change", showUnits);
     /// A control with its own small name over it: a phone's period has no column heads (the wide one does, and the
     /// names hide there).
     const cell = (text, control, extra = null) => el("label", { class: `tariff-cell${extra ? " with-unit" : ""}` }, el("span", { class: "tariff-cell-label", text }), control, extra);
@@ -368,7 +457,7 @@ enum WebAssets {
           el("div", { class: "muted", text: words[1] }))),
       el("div", { class: "fields" },
         field(t("Applies from"), start, t("Another day starts a new tariff: the days before it keep their prices.")),
-        field(t("Currency"), currency, t("A currency code, such as EUR, USD or GBP.")),
+        field(t("Currency"), currency, t("Other… takes any three-letter ISO code.")),
         electricity ? field(t("Export price"), el("span", { class: "tariff-cell with-unit" }, exportPrice, unit("kWh")), t("What a kWh sent back to the grid is paid, if it is.")) : null),
       el("div", { class: "field" }, el("span", { class: "field-title", text: t("Prices") }),
         el("span", { class: "help", text: t("Each part of the week once: a period ending before it starts runs past midnight.") }),
@@ -478,8 +567,22 @@ enum WebAssets {
           button.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${direction === 1 ? "M4 10l4-4 4 4" : "M4 6l4 4 4-4"}"/></svg>`;
           return button;
         })));
+    // A field homeswift restarts to apply carries a "Restart needed" tag by its title (all but the Home Language).
+    const restartTag = () => el("span", { class: "pill restart-tag", text: t("Restart needed") });
+    const field = (title, control, help) => {
+      const node = HomeswiftCommon.field(title, control, help);
+      node.querySelector(".field-title")?.append(" ", restartTag());
+      return node;
+    };
     const initial = JSON.stringify(read());
-    const form = el("form", { class: "card form-card", onsubmit: async (event) => {
+    // The button says what saving does: the Home Language alone applies at once, anything else restarts homeswift.
+    const restartNeeded = () => {
+      const before = JSON.parse(initial), next = read();
+      return Object.keys({ ...before, ...next }).some((key) => key !== "language" && JSON.stringify(before[key]) !== JSON.stringify(next[key]));
+    };
+    const label = save.querySelector("span:not(.action-icon)") ?? save;
+    const paintSave = () => { label.textContent = restartNeeded() ? t("Save (restart needed)") : t("Save"); };
+    const form = el("form", { class: "card form-card", oninput: paintSave, onchange: paintSave, onsubmit: async (event) => {
       event.preventDefault();
       const next = read();
       if (JSON.stringify(next) === initial) { message.className = "status-line muted"; message.textContent = t("Nothing changed."); return; }
@@ -489,7 +592,7 @@ enum WebAssets {
       const before = JSON.parse(initial);
       const live = Object.keys({ ...before, ...next }).filter((key) => JSON.stringify(before[key]) !== JSON.stringify(next[key])).every((key) => key === "language");
       if (!live && !(await confirmAction({ title: t("Restart homeswift with these settings?"), danger: false, confirmLabel: t("Save and restart"),
-        text: [t("The bridge block is the bridge's HomeKit identity: homeswift restarts to apply it, and every connection drops for a few seconds."),
+        text: [t("These settings are the bridge's HomeKit identity: homeswift restarts to apply them, and every connection drops for a few seconds."),
           "pin" in next ? t("A new setup code applies to new pairings only: the Home app keeps the bridge.") : ""] }))) return;
       await busy(save, async () => {
         await checkPort();
@@ -499,7 +602,7 @@ enum WebAssets {
       }, (e) => { message.className = "status-line error"; message.textContent = e.message; });
     } },
       el("div", { class: "server-head" }, tile("bridge", "orange"),
-        el("div", { class: "who" }, el("strong", { text: t("Bridge") }), el("div", { class: "muted", text: t("config.json's bridge block") }))),
+        el("div", { class: "who" }, el("strong", { text: t("Bridge") }), el("div", { class: "muted", text: t("How the Home app sees this bridge") }))),
       el("div", { class: "facts lead" }, fact(t("Device ID"), settings.deviceId, { class: "mono" }), fact(t("Listening on port"), settings.listeningPort ?? "?"),
         fact(t("Home app"), main?.paired ? t("Paired · {count}", { count: main.controllers }) : t("Not paired"))),
       el("div", { class: "fields" },
@@ -508,7 +611,7 @@ enum WebAssets {
         // The code and its QR code side by side, across the form: they say the same thing.
         el("div", { class: "field setup-field" },
           el("div", { class: "setup-field-main" },
-            el("label", { class: "field-title", for: "bridge-pin", text: t("Setup code") }),
+            el("label", { class: "field-title", for: "bridge-pin" }, t("Setup code"), " ", restartTag()),
             el("div", { class: "setup-code-field" }, fields.pin, copyPin, copied),
             el("span", { class: "help", text: t("The code the Home app asks for, as XXX-XX-XXX. It is never logged.") }), qrNote),
           qr),
@@ -516,22 +619,47 @@ enum WebAssets {
         field(t("History kept (days)"), fields.historyDays, t("Each change of every accessory, and the Logbook. 14 days when empty.")),
         field(t("Hourly history kept (years)"), fields.historyYears, t("The hourly lowest, average and highest of numbers. 10 years when empty.")),
         field(t("Home Time"), fields.timeZone, t("The home's time zone: Tariffs, Automations, the History and the log run on it. Empty uses the host's.")),
-        field(t("Home Language"), fields.language, t("For what has no one reader: notifications on ntfy, Pushover, Telegram and the webhook, and the daily digest."))),
+        HomeswiftCommon.field(t("Home Language"), fields.language, t("For what has no one reader: notifications on ntfy, Pushover, Telegram and the webhook, and the daily digest."))),
       el("p", { class: "help", text: t("The device ID stays: a new one is a new bridge to the Home app. To pair again from scratch, reset the bridge's pairings below.") }),
       el("div", { class: "actions" }, save), message);
     portStatus.style.display = "block";
     portControl.parentElement.append(portStatus);
+    paintSave();
     return form;
   }
 
   /// What this machine runs the bridge with: its addresses and the advertiser. Homeswift listens on every
   /// interface and has no setting for the interfaces to bind or advertise on, nor another mDNS backend.
+  /// What an address (`a.b.c.d/prefix`) is: the home network, or another one the Home app does not use, with why
+  /// it is there.
+  function addressKind(address) {
+    const [a, b] = address.split(/[./]/).map(Number);
+    if (a === 169 && b === 254) return t("Link-local: no network gave this interface an address");
+    if (a === 172 && b >= 17 && b <= 31) return t("Most likely a container network (Docker)");
+    if (a === 100 && b >= 64 && b <= 127) return t("A VPN (Tailscale and others use these)");
+    if (a === 10 || (a === 192 && b === 168) || (a === 172 && b === 16)) return null;
+    return t("Not a home network address");
+  }
+
+  /// What this machine runs the bridge with: its addresses and the advertiser. Homeswift listens on every
+  /// interface and has no setting for the interfaces to bind or advertise on, nor another mDNS backend. The home
+  /// network's addresses come first; the others (a container's, link-local, a VPN's) fold away, each saying what it is.
   function networkCard(settings) {
+    const addresses = settings.addresses ?? [];
+    // 172.17–31 is Docker's, but a router may hand those out too: with no other private address, they are the home's.
+    const container = (address) => /^172\.(1[7-9]|2\d|3[01])\./.test(address);
+    const anyPrivate = addresses.some((address) => !addressKind(address));
+    const kindOf = (address) => !anyPrivate && container(address) ? null : addressKind(address);
+    const home = addresses.filter((address) => !kindOf(address));
+    const others = addresses.filter((address) => kindOf(address));
     return el("div", { class: "card server" },
       el("div", { class: "server-head" }, tile("system", "grey"),
         el("div", { class: "who" }, el("strong", { text: t("Network") }), el("div", { class: "muted", text: t("Where the Home app finds the bridge") }))),
-      el("div", { class: "facts" }, fact(t("Advertised with"), settings.advertiser), fact(t("Interfaces"), t("Every one")), fact(t("Port"), settings.listeningPort ?? "?")),
-      settings.addresses?.length ? el("div", { class: "chips" }, settings.addresses.map((address) => el("span", { class: "chip mono", text: address }))) : null,
+      el("div", { class: "facts" }, fact(t("Advertised with"), settings.advertiser), fact(t("Port"), settings.listeningPort ?? "?"),
+        fact(t("Home network"), home.length ? home.join(", ") : t("None found"), { class: "mono" })),
+      others.length ? el("details", { class: "more-options network-others" },
+        el("summary", { text: tn("{n} other interface", "{n} other interfaces", others.length) }),
+        el("ul", { class: "network-other-list" }, others.map((address) => el("li", {}, el("span", { class: "mono", text: address }), el("span", { class: "muted", text: kindOf(address) }))))) : null,
       el("p", { class: "muted note", text: t("Homeswift listens and advertises on every interface, with the system's mDNS: there is no interface or mDNS backend to choose, as Homebridge's bind and advertiser settings do.") }));
   }
 
@@ -544,10 +672,24 @@ enum WebAssets {
         el("span", { class: `pill status ${bridge.paired ? "on" : "away"}`, text: bridge.paired ? t("Paired · {count}", { count: bridge.controllers }) : t("Not paired") })),
       el("div", { class: "facts" }, fact(t("Device ID"), bridge.deviceId, { class: "mono" }), fact(t("Controllers"), bridge.controllers), fact(t("Admins"), bridge.admins)),
       el("div", { class: "card-foot" },
-        el("span", { class: "muted", text: bridge.paired ? t("In the Home app") : t("Waiting to be added (setup code on the Status page)") }),
-        menuButton(t("Actions for {name}", { name: bridge.name }), () => [
-          { label: t("Reset pairings…"), icon: "key", danger: true, onSelect: () => resetPairings(bridge) },
-        ])));
+        // The main bridge's setup code is on this page, above; a child bridge's is on Child bridges.
+        el("span", { class: "muted", text: bridge.paired ? t("In the Home app") : bridge.kind === "main" ? t("Waiting to be added: its setup code is above")
+          : bridge.kind === "child" ? t("Waiting to be added: its setup code is on Child bridges") : t("Waiting to be added (setup code on the Status page)") }),
+        // Named, not behind a menu of one: what it does is on the button.
+        el("button", { type: "button", class: "small danger", actionIcon: "key", text: t("Reset pairings…"), onclick: () => resetPairings(bridge) })));
+  }
+
+  /// What cannot be taken back, in sight at the foot of the Bridge page rather than in a menu: forgetting the Home
+  /// app's pairings of the main bridge, and emptying every accessory cache.
+  function dangerZone(main) {
+    const row = (title, text, button) => el("div", { class: "danger-zone-row" }, el("div", {}, el("strong", { text: title }), el("p", { class: "muted", text })), button);
+    return el("section", { class: "danger-zone-group", "aria-labelledby": "bridge-danger-title" },
+      el("h2", { id: "bridge-danger-title", text: t("Danger zone") }),
+      el("div", { class: "card rows" },
+        main ? row(t("Reset pairings"), t("The Home app forgets {name} with its accessories, rooms, scenes and automations. Add it again with its setup code.", { name: main.name }),
+          el("button", { type: "button", class: "danger", actionIcon: "key", text: t("Reset pairings…"), onclick: () => resetPairings(main) })) : null,
+        row(t("Reset every cache"), t("Accessories leave HomeKit while the plugins add them again; their ids stay, so rooms and automations come back."),
+          el("button", { type: "button", class: "danger", actionIcon: "trash", text: t("Reset every cache…"), onclick: resetCaches }))));
   }
 
   async function resetPairings(bridge) {
@@ -561,7 +703,7 @@ enum WebAssets {
   }
 
   /// The accessory caches: what each plugin's cache brings back at start, the stale ones first.
-  function cachesSection(caches) {
+  function cachesSection(caches, { folded = false } = {}) {
     const list = [...caches.accessories].sort((a, b) => (b.orphaned || b.restoredOnly) - (a.orphaned || a.restoredOnly) || a.name.localeCompare(b.name));
     const row = (cached) => el("div", { class: "row" },
       el("div", { class: "who" }, el("strong", { text: cached.name }),
@@ -571,9 +713,8 @@ enum WebAssets {
       menuButton(t("Actions for {name}", { name: cached.name }), () => [
         { label: t("Remove from the cache…"), icon: "trash", danger: true, onSelect: () => removeCached(cached) },
       ]));
-    const reset = menuButton(t("Actions for every cache"), () => [
-      { label: t("Reset every cache…"), icon: "trash", danger: true, onSelect: resetCaches },
-    ]);
+    // Resetting every cache is in the page's Danger zone, named; here only the search and filters.
+    const reset = null;
     const search = el("input", { type: "search", class: "search", placeholder: t("Search cached accessories"), "aria-label": t("Search cached accessories") });
     const totalText = tn("{count} in {n} cache file", "{count} in {n} cache files", new Set(list.map((c) => c.cacheFile)).size, { count: list.length });
     const matchCount = el("span", { class: "muted", role: "status", "aria-live": "polite", text: totalText });
@@ -619,9 +760,10 @@ enum WebAssets {
     filters.append(filterCount);
     search.addEventListener("input", filter);
     search.addEventListener("search", filter);
+    // Folded under its own heading, the tools need no second one.
+    const tools = el("div", { class: "cached-search-tools" }, list.length ? [search, filters] : null, reset);
     return el("section", {},
-      sectionHead(t("Cached accessories"), null, matchCount,
-        el("div", { class: "cached-search-tools" }, list.length ? [search, filters] : null, reset)),
+      folded ? el("div", { class: "section-head" }, matchCount, tools) : sectionHead(t("Cached accessories"), null, matchCount, tools),
       list.length ? [results, empty] : el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("accessory")), el("p", { class: "muted", text: t("No cached accessory.") })));
 
   }
@@ -713,10 +855,10 @@ enum WebAssets {
       message.textContent = "";
       busy(event.currentTarget, async () => draw(await api("/api/updates/check", { method: "POST", body: {} })), (error) => { message.textContent = error.message; });
     } });
-    const relaunch = el("button", { type: "button", class: "link", onclick: (event) => app().restartBridge(event) }, HomeswiftCommon.icon("power"), el("span", { text: t("Restart homeswift…") }));
+    // No Restart of its own: the release's card offers Relaunch now once an update is installed and waits for it.
     draw(update);
     app().show(main,
-      app().pageHead(t("Settings"), t("The bridge, its pairings and cached accessories, child bridges, backups and the audit log.")),
+      app().pageHead(t("Updates"), t("This version, the latest release, and installing it.")),
       subnav("updates"),
       el("section", { class: "updates-settings" },
         el("div", { class: "card server" },
@@ -724,8 +866,7 @@ enum WebAssets {
           el("div", { class: "update-preferences" },
             el("label", { class: "toggle" }, el("span", { class: "switch" }, automatic, el("span")),
               el("span", {}, el("span", { class: "field-title", text: t("Check for updates twice a day") }),
-                el("p", { class: "help", text: t("Asks GitHub for the latest release and says so on the Status page. The request carries only this version.") })))),
-          el("div", { class: "actions dashboard-quick-actions" }, relaunch))));
+                el("p", { class: "help", text: t("Asks GitHub for the latest release and says so on the Status page. The request carries only this version.") })))))));
   }
 
   // ---- Child bridges -------------------------------------------------------------------------------------
@@ -734,12 +875,21 @@ enum WebAssets {
     const [{ childBridges }, status, plugins] = await Promise.all([api("/api/child-bridges"), api("/api/status"), api("/api/plugins")]);
     const slugs = new Map(withSlugs(status.bridges, "bridge").map((bridge) => [bridge.deviceId, bridge.slug]));
     const tone = { ok: "on", degraded: "away", stopped: "paused" };
+    // The plugins' own state (the Plugins page's): a bridge that runs can still carry a plugin whose devices do not
+    // answer, and its card says both rather than Running alone.
+    const instances = new Map((plugins.platforms ?? []).map((instance) => [instance.name, instance]));
+    const pluginTrouble = (bridge) => bridge.running ? bridge.instances.map((name) => instances.get(name)).filter(Boolean).flatMap((instance) =>
+      instance.noneResponding ? [t("{plugin}: no accessory responds", { plugin: instance.name })]
+        : instance.needsAuthorization ? [t("{plugin}: needs signing in again", { plugin: instance.name })]
+        : app().failingNow(instance.problem) ? [t("{plugin}: errors in its log", { plugin: instance.name })] : []) : [];
     const card = (bridge) => {
       const failures = Object.entries(bridge.failedPlugins ?? {});
+      const trouble = pluginTrouble(bridge);
+      const state = bridge.status === "stopped" && bridge.stoppedManually ? t("Stopped by hand") : { ok: t("Bridge running"), degraded: t("Degraded"), stopped: t("Stopped [bridge]") }[bridge.status] ?? bridge.status;
       return el("div", { class: "card server" },
         el("div", { class: "server-head" }, tile("child", "violet"),
           el("div", { class: "who" }, el("strong", { text: bridge.name }), el("div", { class: "muted", text: bridge.plugins.join(", ") || t("No plugin") })),
-          el("span", { class: `pill status ${tone[bridge.status] ?? "standby"}`, text: bridge.status === "stopped" && bridge.stoppedManually ? t("Stopped by hand") : { ok: t("Running"), degraded: t("Degraded"), stopped: t("Stopped [bridge]") }[bridge.status] ?? bridge.status })),
+          el("span", { class: `pill status ${trouble.length && bridge.status === "ok" ? "away" : tone[bridge.status] ?? "standby"}`, text: trouble.length ? [state, ...trouble].join(" · ") : state })),
         el("div", { class: "facts lead" }, fact(t("Device ID"), bridge.id, { class: "mono" }), fact(t("Port"), bridge.port ?? "–"), fact(t("Accessories"), bridge.accessories)),
         el("div", { class: "facts" }, fact(t("Up [uptime]"), bridge.uptimeSeconds == null ? "–" : app().formatDuration(bridge.uptimeSeconds)), fact(t("Restarts"), bridge.restarts),
           fact(t("Pairing"), bridge.paired ? t("Paired · {count}", { count: bridge.controllers }) : t("Not paired"))),
@@ -761,19 +911,26 @@ enum WebAssets {
     const empty = (text, ...actions) => el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("child")),
       el("p", { class: "muted", text }), actions.length ? el("div", { class: "actions" }, actions) : null);
     app().show(main,
-      app().pageHead(t("Child bridges"), t("Plugins on HomeKit bridges of their own (a block with _bridge), inside this process: one can restart without the others.")),
+      app().pageHead(t("Child bridges"), t("Plugins that each run as a HomeKit bridge of their own, inside this process: one can restart without the others.")),
       subnav("child-bridges"),
       // Without a plugin there is nothing to put on a bridge of its own: one empty state, the way to add one.
+      // The child bridges first, what this page is for; then the plugins, those on a child bridge first and the
+      // ones on the main bridge folded, where one is picked to move it to a bridge of its own.
       blocks.length ? [
+        childBridges.length ? el("div", { class: "servers" }, childBridges.map(card))
+          : empty(t("No child bridges yet. Configure a plugin below to give it its own bridge.")),
         el("section", {}, sectionHead(t("Plugin bridges")),
-          el("div", { class: "card rows" }, blocks.map((block) =>
-            // A plugin on a child bridge stands out: the violet of the child bridges' cards below.
-            el("div", { class: "row" }, block.childBridge ? tile("child", "violet") : tile("bridge", "grey"),
+          ...(() => {
+            const row = (block) => el("div", { class: "row" }, block.childBridge ? tile("child", "violet") : tile("bridge", "grey"),
               el("div", { class: "who" }, el("strong", { text: block.name }),
                 block.childBridge ? el("div", {}, el("span", { class: "pill child-bridge", text: t("Child bridge") })) : el("div", { class: "muted", text: t("Main bridge") })),
-              el("button", { actionIcon: "sliders", text: t("Configure"), onclick: () => editChildBridge(block) }))))),
-        childBridges.length ? el("div", { class: "servers" }, childBridges.map(card))
-          : empty(t("No child bridges yet. Configure a plugin above to give it its own bridge.")),
+              el("button", { actionIcon: "sliders", text: t("Configure"), onclick: () => editChildBridge(block) }));
+            const own = blocks.filter((block) => block.childBridge), shared = blocks.filter((block) => !block.childBridge);
+            return [own.length ? el("div", { class: "card rows" }, own.map(row)) : null,
+              shared.length ? el("details", { class: "more-options child-bridge-main", open: !own.length },
+                el("summary", { text: tn("{n} plugin on the main bridge", "{n} plugins on the main bridge", shared.length) }),
+                el("div", { class: "card rows" }, shared.map(row))) : null];
+          })()),
       ] : empty(t("No plugins yet. Add one, then give it a HomeKit bridge of its own here."),
         el("a", { class: "button primary", href: "/plugins", actionIcon: "plus", text: t("Add a plugin") })));
   }
@@ -939,7 +1096,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       } catch (e) { detail.replaceChildren(el("p", { class: "error", text: e.message })); }
     };
     const restore = async () => {
-      if (!(await confirmAction({ title: t("Restore this config.json?"), confirmLabel: t("Restore"), text: t("It replaces config.json (which is kept as a backup first) and applies at once, as a save does: plugins reload, and the bridge block restarts homeswift.") }))) return;
+      if (!(await confirmAction({ title: t("Restore this config.json?"), confirmLabel: t("Restore"), text: t("It replaces config.json (which is kept as a backup first) and applies at once, as a save does: plugins reload, and a change to the Bridge settings restarts homeswift.") }))) return;
       await busy(null, async () => {
         const result = await api(`/api/config/backups/${encodeURIComponent(backup.name)}/restore`, { method: "POST" });
         detail.classList.remove("hidden");
@@ -982,7 +1139,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
 
   async function vaultPage(main) {
     const [vault, plan] = await Promise.all([api("/api/vault"), api("/api/vault/migration")]);
-    const add = el("button", { actionIcon: "plus", class: "primary", text: t("Add a secret"), onclick: () => entryDialog(null, vault) });
+    // One primary on the page: moving config.json's secrets in, while there are some; else adding one.
+    const add = el("button", { actionIcon: "plus", class: plan.items.length ? "" : "primary", text: t("Add a secret"), onclick: () => entryDialog(null, vault) });
     app().show(main,
       app().pageHead(t("Vault"), t("The bridge's passwords, keys and tokens by name, sealed on disk. config.json names them as vault:<name>; a saved value is never shown again.")),
       subnav("vault"),
@@ -1010,19 +1168,37 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         ["users", t("Most used"), (a, b) => b.entry.usedBy.length - a.entry.usedBy.length]],
       filters: [["all", t("All entries"), () => true],
         ["attention", t("Needs attention"), ({ entry }) => attention(entry) < 3],
-        ["unused", t("Not used yet"), ({ entry }) => unused(entry)],
+        ["unused", t("No setting names it"), ({ entry }) => unused(entry)],
         ...kinds.map(([kind, label]) => [kind, label, ({ entry }) => entry.kind === kind])],
       placeholder: t("Search the vault"), sortLabel: t("Sort entries"), filterLabel: t("Show entries"), empty: t("No entry matches."),
       counted: (shown, total) => t("{shown} of {total} entries", { shown, total }) });
   }
 
   /// When an entry expires, as a warning from 30 days before.
+  /// A date for a row that may be months or years away: its year when not this one (without it, last spring's date
+  /// read as this spring's, an entry used long ago as expired), with how far it is ("in 3 months", "2 years ago") and
+  /// the exact time in its title.
+  const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const dayThisYear = HomeswiftI18n.dateTimeFormat({ day: "numeric", month: "short" });
+  const dayAnyYear = HomeswiftI18n.dateTimeFormat({ day: "numeric", month: "short", year: "numeric" });
+  function datedWhen(iso) {
+    const date = new Date(iso);
+    const days = (date - Date.now()) / 86_400_000;
+    const far = Math.abs(days);
+    const distance = far < 1 ? relative.format(Math.round((date - Date.now()) / 3_600_000), "hour")
+      : far < 45 ? relative.format(Math.round(days), "day")
+      : far < 365 ? relative.format(Math.round(days / 30.4), "month") : relative.format(Math.round(days / 365.25), "year");
+    const day = (date.getFullYear() === new Date().getFullYear() ? dayThisYear : dayAnyYear).format(date);
+    return { text: t("{date} ({distance})", { date: day, distance }), title: fullDate.format(date) };
+  }
+
   function expiry(entry) {
     if (!entry.expires) return null;
     const date = new Date(entry.expires);
     const days = (date - Date.now()) / 86_400_000;
-    if (days < 0) return el("span", { class: "error", text: t("Expired {date}", { date: when(entry.expires) }) });
-    return el("span", { class: days < 30 ? "warning" : "muted", text: t("Expires {date}", { date: when(entry.expires) }) });
+    const { text, title } = datedWhen(entry.expires);
+    if (days < 0) return el("span", { class: "error", title, text: t("Expired {date}", { date: text }) });
+    return el("span", { class: days < 30 ? "warning" : "muted", title, text: t("Expires {date}", { date: text }) });
   }
 
   /// Each kind's glyph and tone: a list of names reads by kind at a glance.
@@ -1030,14 +1206,14 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
 
   function entryRow(entry, vault) {
     const [glyph, tone] = kindLooks[entry.kind] ?? ["key", "grey"];
-    const detail = el("div", { class: "row-detail hidden", id: `vault-users-${entry.name}` },
-      el("p", { class: "muted", text: t("config.json names it in:") }), el("pre", { class: "mono", text: entry.usedBy.join("\n") }));
+    const detail = entry.usedBy.length ? el("div", { class: "row-detail hidden", id: `vault-users-${entry.name}` },
+      el("p", { class: "muted", text: t("config.json names it in:") }), el("pre", { class: "mono", text: entry.usedBy.join("\n") })) : null;
     // Who uses it: the count opens the settings that name it, where the eye already is.
     const users = entry.usedBy.length
       ? el("button", { type: "button", class: "link vault-users", actionIcon: "search", "aria-expanded": "false", "aria-controls": detail.id,
         text: tn("Used by {n} setting", "Used by {n} settings", entry.usedBy.length),
         onclick: (event) => event.currentTarget.setAttribute("aria-expanded", String(!detail.classList.toggle("hidden"))) })
-      : el("span", { text: entry.owner ? t("Kept by {plugin}", { plugin: entry.owner }) : t("Not used yet") });
+      : el("span", { text: entry.owner ? t("Kept by {plugin}", { plugin: entry.owner }) : t("No setting names it") });
     // A login names its fields; the other kinds hold one value, which the kind already says.
     const kind = entry.kind === "login" ? `${kindNames.login} · ${entry.fields.map(fieldName).join(", ")}` : kindNames[entry.kind] ?? entry.kind;
     return el("div", { class: "row-block" },
@@ -1046,8 +1222,10 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         el("div", { class: "who" }, el("strong", { class: "mono", text: entry.name, title: entry.name }),
           el("div", { class: "muted vault-detail" }, el("span", { text: kind }), el("span", { "aria-hidden": "true", text: "·" }), users)),
         el("span", { class: "vault-when" }, entry.health === "missing" || entry.health === "failing" ? el("span", { class: "error", text: t("A setting cannot read it") })
-          // When it was last read; "Not used yet" beside the kind already says it for an entry nothing names.
-          : expiry(entry) ?? (entry.used || entry.usedBy.length ? el("span", { class: "muted", text: entry.used ? t("Used {date}", { date: when(entry.used) }) : t("Never used") }) : null)),
+          // When it was last read; "No setting names it" beside the kind already says it for an entry nothing names.
+          : expiry(entry) ?? (entry.used || entry.usedBy.length ? (entry.used
+            ? (({ text, title }) => el("span", { class: "muted", title, text: t("Last read {date}", { date: text }) }))(datedWhen(entry.used))
+            : el("span", { class: "muted", text: t("Not read since it was saved") })) : null)),
         menuButton(t("Actions for {name}", { name: entry.name }), () => [
           { label: t("Copy the reference"), icon: "copy", onSelect: () => HomeswiftCommon.copyText(`vault:${entry.name}`) },
           { label: t("Replace the value…"), icon: "edit", onSelect: () => entryDialog(entry, vault) },
@@ -1245,7 +1423,6 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   // ---- Audit log -----------------------------------------------------------------------------------------
 
   const outcomes = [["", t("Every outcome")], ["ok", t("Done [outcome]")], ["failed", t("Failed")], ["notConfirmed", t("Not confirmed")]];
-  const spans = [["24h", t("Last 24 hours")], ["7d", t("Last 7 days")], ["30d", t("Last 30 days")], ["", t("Everything kept")]];
 
   async function auditPage(main) {
     const params = new URLSearchParams(location.search);
@@ -1277,7 +1454,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       if (on) { followUI.toEnd(true); load(true); }
     } });
     const outcome = select(outcomes, params.get("outcome") ?? "", t("Outcome"));
-    const since = select(spans, params.has("since") ? params.get("since") : "7d", t("Time range"));
+    // The shared ranges (HomeswiftCommon.rangePresets), as segments, as on the Logs page and the Logbook.
+    const range = HomeswiftCommon.rangeControl(params, { fallback: "7d", earliestDays: 90, changed: () => { clearTimeout(typing); typing = setTimeout(load, 0); } });
     const count = el("span", { class: "muted count", role: "status", "aria-live": "polite" });
     const body = el("div", {});
     let loads = 0;   // the answer drawn is the last request's, however they arrive
@@ -1290,14 +1468,20 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const query = new URLSearchParams();
       if (search.value.trim()) query.set(scope.value, search.value.trim());
       if (outcome.value) query.set("outcome", outcome.value);
-      query.set("since", since.value);
-      if (!quiet) window.history.replaceState(null, "", `/settings/audit?${query}`);
-      if (!since.value) query.delete("since");
+      // The range in the address as every page keeps it (`since`, and `from`, `to` for Custom…); the server gets its bounds.
+      if (!quiet) {
+        const address = new URLSearchParams(query);
+        range.address(address);
+        window.history.replaceState(null, "", `/settings/audit${address.size ? `?${address}` : ""}`);
+      }
+      const span = range.span();
+      if (span?.[0]) query.set("since", span[0].toISOString());
+      if (span?.[1]) query.set("until", span[1].toISOString());
       if (!quiet) {
         count.textContent = t("Loading…");
-        for (const control of [outcome, since]) { control.counts.clear(); control.paint(); }
-        // The server counts each alternative against the current text and the other selected filter, in the same pass.
-        query.set("spans", spans.map(([value]) => value).join(","));
+        outcome.counts.clear(); outcome.paint();
+        // The server counts each outcome against the current text and range, in the same pass (`spans` asks for them).
+        query.set("spans", "");
       }
       let found;
       try { found = await api(`/api/audit?${query}`); } catch (e) { if (own === loads && !quiet) count.textContent = e.message; return; }
@@ -1305,13 +1489,15 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const shape = `${phone.matches}|${found.enabled}|${found.total}|${found.entries[0]?.ts ?? ""}|${found.entries.at(-1)?.ts ?? ""}|${found.entries.length}`;
       if (quiet && shape === drawn) return;
       drawn = shape;
-      if (!quiet) for (const [control, key] of [[outcome, "outcome"], [since, "since"]]) {
-        control.counts = new Map(Object.entries(found.counts?.[key] ?? {}));
-        control.paint();
+      if (!quiet) {
+        outcome.counts = new Map(Object.entries(found.counts?.outcome ?? {}));
+        outcome.paint();
       }
       if (!found.enabled) {
         count.textContent = "";
-        body.replaceChildren(el("div", { class: "card empty" }, el("p", { class: "muted", text: t("The audit log is off: the HomeswiftAiKit block's mcp.http says auditLog: false.") })));
+        body.replaceChildren(el("div", { class: "card empty" }, el("p", { class: "muted" }, t("The audit log is off, so changes are not recorded."), " ",
+          // The key stays out of the sentence: it is where config.json turns the log off.
+          el("a", { href: "/settings/config", title: "HomeswiftAiKit › mcp › http › auditLog", text: t("Show in config.json") }))));
         return;
       }
       // A refresh's count is not read out each time it changes, only one asked for.
@@ -1344,23 +1530,24 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     }
     let typing = null;
     search.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(load, 250); });
-    for (const choice of [outcome, since, scope]) choice.addEventListener("change", () => { clearTimeout(typing); typing = setTimeout(load, 0); });
+    for (const choice of [outcome, scope]) choice.addEventListener("change", () => { clearTimeout(typing); typing = setTimeout(load, 0); });
     const searchLabel = el("label", {}, el("span", { class: "visually-hidden", text: t("Search") }), search);
     const filtersCard = el("div", { class: "card audit-filters" },
       el("div", { class: "audit-filter-grid" },
-        el("label", {}, el("span", { text: t("Time range") }), since),
+        el("div", { class: "audit-range" }, el("span", { text: t("Time range") }), range.control),
         el("label", {}, el("span", { text: t("Outcome") }), outcome),
         el("div", { class: "audit-search" },
           el("label", {}, el("span", { class: "visually-hidden", text: t("Search scope") }), scope),
           searchLabel)),
       el("div", { class: "audit-filter-footer" }, count,
-        HomeswiftCommon.clearFilters([[search, ""], [outcome, ""], [since, "7d"]], { reset: () => clearTimeout(typing) })));
+        HomeswiftCommon.clearFilters([[search, ""], [outcome, ""]], { active: () => range.chosen(), events: [[range.control, "change"]],
+          reset: () => { clearTimeout(typing); range.reset(); } })));
     // A phone (as the Logs and Plugins pages): one glass bar above the tab bar, the search, Filters (the filters card as
     // a sheet over the bar, its badge counting the range and outcome that are not the defaults) and Follow.
     const filters = HomeswiftCommon.filtersToggle(filtersCard);
     const bar = el("div", { class: "audit-bar phone-bar" }, filters.button, followUI.button, HomeswiftCommon.assistantButton());
-    const showCount = () => filters.count(Number(outcome.value !== "") + Number(since.value !== "7d"));
-    for (const choice of [outcome, since]) choice.addEventListener("change", showCount);
+    const showCount = () => filters.count(Number(outcome.value !== "") + Number(range.chosen()));
+    for (const choice of [outcome, range.control]) choice.addEventListener("change", showCount);
     showCount();
     // While following, a phone reads the entries again every few seconds, unless the filters or a menu cover the page
     // or the tab is hidden. The timer goes with the page.
@@ -1384,15 +1571,79 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     await load();
   }
 
+  /// What an audit entry did, as a person says it: the web UI's routes ("PUT /api/settings/bridge") and the MCP
+  /// tools ("set_accessory") in words; the route or tool itself stays under Details.
+  const auditActions = [
+    [/^POST \/api\/restart$/, () => t("Restarted the bridge")],
+    [/^(PUT|PATCH) \/api\/settings\/bridge$/, () => t("Changed the bridge's settings")],
+    [/^(PUT|PATCH) \/api\/settings\/tariffs$/, () => t("Changed the energy prices")],
+    [/^(PUT|PATCH) \/api\/settings\/location$/, () => t("Set where the home is")],
+    [/^(PUT|PATCH) \/api\/settings\/accessories\//, () => t("Changed an accessory's settings")],
+    [/^(PUT|POST) \/api\/config$/, () => t("Saved config.json")],
+    [/^POST \/api\/config\/restore/, () => t("Restored config.json")],
+    [/^(PUT|PATCH) \/api\/notifications/, () => t("Changed the notifications")],
+    [/^POST \/api\/notifications\/test/, () => t("Sent a test notification")],
+    [/^POST \/api\/backups\/restore|^POST \/api\/restore/, () => t("Restored a backup")],
+    [/^POST \/api\/backups/, () => t("Made a backup")],
+    [/^DELETE \/api\/backups/, () => t("Deleted a backup")],
+    [/^POST \/api\/vault/, () => t("Added a secret to the vault")],
+    [/^(PUT|PATCH) \/api\/vault/, () => t("Replaced a secret in the vault")],
+    [/^DELETE \/api\/vault/, () => t("Deleted a secret from the vault")],
+    [/^POST \/api\/cached-accessories\/reset/, () => t("Reset every accessory cache")],
+    [/^POST \/api\/cached-accessories\/remove/, () => t("Removed an accessory from the cache")],
+    [/^POST \/api\/pairings/, () => t("Reset a bridge's pairings")],
+    [/^POST \/api\/child-bridges\/[^/]+\/restart/, () => t("Restarted a child bridge")],
+    [/^POST \/api\/child-bridges\/[^/]+\/stop/, () => t("Stopped a child bridge")],
+    [/^POST \/api\/child-bridges\/[^/]+\/start/, () => t("Started a child bridge")],
+    [/^POST \/api\/updates\/install/, () => t("Installed an update")],
+    [/^POST \/api\/updates\/check/, () => t("Checked for updates")],
+    [/^(PUT|POST) \/api\/updates\/automatic/, () => t("Changed automatic update checks")],
+    [/^POST \/api\/import/, () => t("Imported a configuration")],
+    [/^(PUT|PATCH|POST) \/api\/accessories\/[^/]+\/(characteristic|set|toggle|on|off|turn|press|dim)/, () => t("Controlled an accessory")],
+    [/^POST \/api\/accessories\/[^/]+\/identify/, () => t("Identified an accessory")],
+    [/^POST \/api\/scenes\/[^/]+\/(run|recall)/, () => t("Ran a scene")],
+    [/^(POST|PUT) \/api\/scenes/, () => t("Saved a scene")],
+    [/^DELETE \/api\/scenes/, () => t("Deleted a scene")],
+    [/^POST \/api\/automations\/[^/]+\/run/, () => t("Ran an automation")],
+    [/^(POST|PUT) \/api\/automations/, () => t("Saved an automation")],
+    [/^DELETE \/api\/automations/, () => t("Deleted an automation")],
+    [/^(PUT|PATCH) \/api\/layout/, () => t("Arranged the widgets")],
+    [/^POST \/api\/plugins\/[^/]+\/(pause|resume)/, () => t("Paused or resumed a plugin")],
+    [/^(POST|PUT|PATCH) \/api\/plugins/, () => t("Changed a plugin")],
+    [/^DELETE \/api\/plugins/, () => t("Removed a plugin")],
+    [/^(POST|PUT|PATCH|DELETE) \/api\/users/, () => t("Changed the users")],
+    [/^(POST|PUT|PATCH|DELETE) \/api\/account/, () => t("Changed their own account")],
+    [/^(POST|DELETE) \/api\/(tokens|oauth)/, () => t("Changed an app's access")],
+    [/^(POST|PUT|DELETE) \/api\/matter/, () => t("Changed Matter")],
+    [/^POST \/api\/cameras\/[^/]+\/talk/, () => t("Talked through a camera")],
+    [/^POST \/api\/setup\/discover$/, () => t("Looked for devices")],
+    [/^POST \/api\/setup\/[^/]+\/cancel$/, () => t("Stopped setting up a device")],
+    [/^POST \/api\/setup/, () => t("Set up a device")],
+  ];
+  function auditAction(tool) {
+    const found = auditActions.find(([pattern]) => pattern.test(tool));
+    if (found) return found[1]();
+    // Another route: what was done, by its method, to what its path names.
+    const route = /^(GET|POST|PUT|PATCH|DELETE) \/api\/(.+)$/.exec(tool);
+    if (route) {
+      const what = route[2].split("/").filter((part) => !/^[0-9a-f:-]{8,}$/i.test(part)).map((part) => decodeURIComponent(part).replaceAll("-", " ")).join(" › ");
+      return { POST: t("Did {what}", { what }), PUT: t("Changed {what}", { what }), PATCH: t("Changed {what}", { what }), DELETE: t("Removed {what}", { what }), GET: t("Read {what}", { what }) }[route[1]];
+    }
+    // An MCP tool: its name in words ("set_accessory" → "Set accessory").
+    const words = tool.replaceAll("_", " ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  }
+
   function auditRow(entry) {
     const [text, kind] = entry.notConfirmed ? [t("Not confirmed"), "away"] : entry.ok ? [t("Done [outcome]"), "on"] : [t("Failed"), "away"];
     const args = entry.args && Object.keys(entry.args).length ? JSON.stringify(entry.args) : "";
     return el("tr", {},
       el("td", { text: entry.ts ? dateTime.format(new Date(entry.ts)) : "–", title: entry.ts ?? "" }),
       el("td", {}, el("strong", { text: entry.principal ?? "?" }), el("div", { class: "muted", text: `${entry.client ?? "?"} · ${entry.scope ?? ""}` })),
-      el("td", { class: "mono", text: entry.dryRun ? t("{tool} (dry run)", { tool: entry.tool }) : entry.tool }),
+      el("td", { title: entry.tool, text: entry.dryRun ? t("{tool} (dry run)", { tool: auditAction(entry.tool ?? "") }) : auditAction(entry.tool ?? "") }),
       el("td", {}, el("span", { class: `pill status ${kind}`, text })),
-      el("td", { class: "audit-details" }, entry.error ? el("div", { class: "error", text: entry.error }) : null, args ? el("details", {}, el("summary", { text: t("Details") }), HomeswiftCommon.jsonView(entry.args)) : null));
+      el("td", { class: "audit-details" }, entry.error ? el("div", { class: "error", text: entry.error }) : null,
+        el("details", {}, el("summary", { text: t("Details") }), el("div", { class: "mono muted audit-route", text: entry.tool }), args ? HomeswiftCommon.jsonView(entry.args) : null)));
   }
 
   // ---- An accessory's history -----------------------------------------------------------------------------
@@ -1510,7 +1761,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   const accessoryIcon = (accessory) => HomeswiftWidgets.accessoryIcon(accessory) ?? "generic";
   /// A device's status for its tooltip: unavailable, else whether it is on, its brightness and its temperature when it reports them.
   function deviceStatus(accessory) {
-    if (accessory.unavailable) return t("Unavailable");
+    if (accessory.paused) return t("Paused");
+    if (accessory.unavailable) return t("No Response");
     const characteristics = (accessory.services ?? []).flatMap((service) => service.characteristics ?? []);
     const value = (type) => characteristics.find((one) => one.type === type)?.value;
     const parts = [];
@@ -1832,8 +2084,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const shown = accessories.filter((accessory) => !accessory.hidden);
       const servers = new Set(shown.map((accessory) => accessory.bridge)).size || (status.bridges ?? []).length;
       const line = !shown.length ? ""
-        : servers === 1 ? t("{count} on one server, as the Home app sees them. Changes here reach your devices.", { count: shown.length })
-        : t("{count} on {servers} servers, as the Home app sees them. Changes here reach your devices.", { count: shown.length, servers });
+        : servers === 1 ? t("{count} on one bridge, as the Home app sees them. Changes here reach your devices.", { count: shown.length })
+        : t("{count} on {servers} bridges, as the Home app sees them. Changes here reach your devices.", { count: shown.length, servers });
       // Full screen and Add accessories after the tabs, as on the wall.
       if (card.fullScreenButton) tabs.append(card.fullScreenButton);
       if (app().isAdmin() && accessories.length) tabs.append(el("a", { class: "button primary accessories-add", href: "/setup", actionIcon: "plus",
@@ -1892,7 +2144,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     platforms: [t("Platforms"), t("The config.json platforms this bridge runs.")],
     roomPlugins: [t("Plugins"), t("The plugins whose accessories are in this room.")],
     state: [t("State"), t("Running, or paused: a paused plugin's accessories stay in HomeKit but do not respond.")],
-    unavailable: [t("Unavailable"), t("Accessories whose device does not answer right now.")],
+    unavailable: [t("No Response"), t("Accessories whose device does not answer right now.")],
     categories: [t("Categories"), t("Its accessories by HomeKit category.")],
     version: [t("Version"), t("The homeswift version running.")],
     bridges: [t("Bridges"), t("The bridges homeswift runs, child bridges included.")],
@@ -2195,7 +2447,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     let by = params.get("by") === "bridge" || !rooms.length ? "bridge" : "room";
     const chosen = { from: params.get("from"), bridges: new Set(params.getAll("bridge")), categories: new Set(params.getAll("type")),
       unavailable: params.get("unavailable") === "1" };
-    // Online and Unavailable exclude each other, as on the wall.
+    // Online and No Response exclude each other, as on the wall.
     chosen.online = !chosen.unavailable && params.get("online") === "1";
     const search = el("input", { type: "search", class: "search", placeholder: t("Search accessories"), "aria-label": t("Search accessories"),
       value: params.get("q") ?? "" });
@@ -2305,7 +2557,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       el("button", { type: "button", actionIcon: "restore", text: t("Reset view"), "aria-label": t("Reset view"), title: t("Reset view"), onclick: () => animateTo(home()) }));
     // Only what the drawing cannot say itself: a plugin is named by its icon, its tooltip and its card.
     const legend = el("ul", { class: "overview-legend" },
-      el("li", {}, el("i", { class: "legend-mark hollow" }), el("span", { text: t("Unavailable") })),
+      el("li", {}, el("i", { class: "legend-mark hollow" }), el("span", { text: t("No Response") })),
       el("li", {}, el("i", { class: "legend-mark status paused" }), el("span", { text: t("Paused") })),
       el("li", {}, el("i", { class: "legend-mark status warn" }), el("span", { text: t("Not paired") })));
     // Full screen: the graph and its zoom alone, the search and the filters in a panel from the one button left, and
@@ -2583,7 +2835,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const form = auth.mode === "form";
     const item = (glyph, text, onclick) => el("button", { type: "button", class: "side-action", onclick }, glyph, el("span", { text }));
     $("header nav.side-you").replaceChildren(...[
-      el("a", { href: "/account" }, HomeswiftCommon.icon("user"), el("span", { text: form ? t("Your account") : t("Account") })),
+      el("a", { href: "/account" }, HomeswiftCommon.icon("user"), el("span", { text: t("Account") })),
       el("a", { href: "/appearance" }, HomeswiftCommon.icon("sun"), el("span", { text: t("Appearance") })),
       form && isAdmin() ? el("a", { href: "/users" }, HomeswiftCommon.icon("users"), el("span", { text: t("Users and tokens") })) : null,
       item(HomeswiftCommon.icon("globe"), t("Language"), (event) => languageMenu(event.currentTarget)),
@@ -2606,7 +2858,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   function healthOf(status) {
     const waiting = status.bridges.filter((bridge) => !bridge.paired).length;
     return status.restartNeeded ? [t("Running; some changes need a restart"), "away"]
-      : waiting ? [tn("Running; one server waits to be added in the Home app", "Running; {n} servers wait to be added in the Home app", waiting), "away"]
+      : waiting ? [tn("Running; one bridge waits to be added in the Home app", "Running; {n} bridges wait to be added in the Home app", waiting), "away"]
       : [t("Running, and everything is in the Home app"), "on"];
   }
 
@@ -2715,7 +2967,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const noSideMenu = !phone && matchMedia("(max-width: 1179.98px)").matches;
     HomeswiftCommon.menu(trigger, [
       form ? { heading: shownName(), detail: isAdmin() ? t("{username} · Administrator", { username: auth.username }) : auth.username } : { heading: t("No sign-in"), detail: t("Anyone who opens this web UI uses it") },
-      { label: form ? t("Your account") : t("Account"), icon: "user", href: "/account" },
+      { label: t("Account"), icon: "user", href: "/account" },
       { label: t("Appearance"), icon: "sliders", href: "/appearance" },
       form && isAdmin() ? { label: t("Users and tokens"), icon: "users", href: "/users" } : null,
       // A phone's tab bar has no room for Settings: it is here, as the header holds it on a wider window.
@@ -2770,7 +3022,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
 
   // ---- Restart -------------------------------------------------------------
 
-  function confirmRestart({ title = t("Restart Homeswift?"), text = t("Your accessories will disconnect briefly. This page will reconnect automatically when Homeswift is ready."), confirm = t("Restart"), icon = "power" } = {}) {
+  // The program restarts, so its name as the program's: homeswift, as the menus' Restart homeswift… say it.
+  function confirmRestart({ title = t("Restart homeswift?"), text = t("Your accessories will disconnect briefly. This page will reconnect automatically when homeswift is ready."), confirm = t("Restart"), icon = "power" } = {}) {
     return new Promise((resolve) => {
       const dialog = el("dialog", { class: "restart-overlay restart-confirm", "aria-labelledby": "restart-confirm-title", "aria-describedby": "restart-confirm-description" });
       const finish = (accepted) => { dialog.close(); dialog.remove(); resolve(accepted); };
@@ -3025,7 +3278,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     }
     // A phone's More stands for the sections under it, as iOS's does: lit while one of them is shown.
     $(".tabbar-more")?.classList.toggle("active", !$(".tabbar-tabs > a.active"));
-    const view = name === "plugins" && args.length ? views.settings : name === "settings" ? HomeswiftAdmin.view : views[name] || views.status;
+    const view = name === "plugins" && args.length ? views.settings : name === "settings" ? HomeswiftAdmin.view : views[name] || notFound;
     // A new element per view: a slower view still loading draws into the old one, out of the page, rather than
     // over the view asked for after it.
     const main = el("main", { id: "view" }, el("div", { class: "view-loading" }, spinner()));
@@ -3034,7 +3287,16 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     returnHook = null;
     historyHook = null;
     shownPath = location.pathname + location.search;
-    return view(main, args).catch((e) => { if (e.status !== 401) main.replaceChildren(el("p", { class: "error", text: e.message })); });
+    // A view drawn at once (Import) answers nothing: awaited all the same, so its title is set too.
+    return Promise.resolve().then(() => view(main, args)).then(() => {
+      // The tab and the history name the view, not the app alone: "Energy · Homeswift".
+      if (main.isConnected) {
+        // A page under a section with no heading of its own (a new scene) is named by its breadcrumb's last step.
+        const heading = main.querySelector("h1")?.textContent.trim() || main.querySelector('.breadcrumb [aria-current="page"]')?.textContent.trim()
+          || $("nav a.active")?.textContent.trim();
+        document.title = heading && heading !== "Homeswift" ? `${heading} · Homeswift` : "Homeswift";
+      }
+    }).catch((e) => { if (e.status !== 401) main.replaceChildren(el("p", { class: "error", text: e.message })); });
   }
   /// Something loading: a turning ring, read as "Loading"; it shows after a moment, so a quick load does not flash it.
   function spinner() {
@@ -3280,22 +3542,15 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const plugins = new Set(status.bridges.filter((bridge) => !bridge.external).flatMap((bridge) => bridge.platforms));
     const main0 = status.bridges.find((bridge) => !bridge.childBridge && !bridge.external);
 
-    // A bridge's plugins as a cloud: each tag as large as its share of the accessories there (by its square root, so a
-    // plugin of many does not crowd out the rest), in one of the charts' colours chosen by its name, the largest in the
-    // middle.
+    // A bridge's plugins as a list, the most accessories first, each with its count in a column: sizes and colours
+    // said nothing a number does not say better.
     const pluginCloud = (bridge) => {
       const counts = bridge.platformAccessories ?? {};
-      const most = Math.max(1, ...bridge.platforms.map((name) => counts[name] ?? 0));
-      const tone = (name) => [...name].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 997, 7) % 7 + 1;
-      const arranged = [];
-      bridge.platforms.slice().sort((a, b) => (counts[b] ?? 0) - (counts[a] ?? 0) || a.localeCompare(b))
-        .forEach((name, index) => { if (index % 2) arranged.push(name); else arranged.unshift(name); });
-      return el("div", { class: "chips plugin-cloud" }, arranged.map((name) => {
+      const sorted = bridge.platforms.slice().sort((a, b) => (counts[b] ?? 0) - (counts[a] ?? 0) || a.localeCompare(b));
+      return el("ul", { class: "plugin-counts", "aria-label": t("Plugins") }, sorted.map((name) => {
         const count = counts[name] ?? 0;
-        const tag = el("a", { class: `chip cloud-tag tone-${tone(name)}`, href: pluginPage({ slug: slug(name) }), "aria-label": `${name}, ${tn("{n} accessory", "{n} accessories", count)}` },
-          el("span", { text: name }), el("span", { class: "cloud-count", "aria-hidden": "true", text: String(count) }));
-        tag.style.setProperty("--weight", Math.sqrt(count / most).toFixed(3));
-        return tag;
+        return el("li", {}, el("a", { href: pluginPage({ slug: slug(name) }), "aria-label": `${name}, ${tn("{n} accessory", "{n} accessories", count)}` },
+          el("span", { class: "plugin-counts-name", text: name }), el("span", { class: "plugin-counts-n", "aria-hidden": "true", text: String(count) })));
       }));
     };
 
@@ -3370,7 +3625,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       // A device of its own goes back to being only on the bridge, as its accessory's menu does it.
       const takeOff = own && admin ? el("div", { class: "actions" },
         el("button", { type: "button", class: "link danger", actionIcon: "close", text: t("Take off Matter"), onclick: async (event) => {
-          if (!await HomeswiftCommon.confirmDialog(t("{name} leaves Matter: the ecosystems that added it lose it.", { name: node.name }))) return;
+          if (!await HomeswiftCommon.confirmDialog(t("{name} leaves Matter: the ecosystems that added it lose it.", { name: node.name }), { title: t("Take {name} off Matter?", { name: node.name }), confirmLabel: t("Take off Matter"), confirmIcon: "close", danger: true })) return;
           await HomeswiftCommon.busyButton(event.currentTarget, async () => {
             await api(base, { method: "PUT", body: { own: false } });
             matterOwn.delete(node.id);
@@ -3393,7 +3648,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
               const message = system ? t("{vendor}'s hubs and other devices lose their link to this device: it stops responding there until it is added again.", { vendor })
                 : own ? t("{name} loses this device, with its room and automations.", { name })
                 : t("{name} loses the bridge and every device on it, with their rooms and automations.", { name });
-              if (!await HomeswiftCommon.confirmDialog(message)) return;
+              if (!await HomeswiftCommon.confirmDialog(message, { title: t("Remove {name}?", { name }), confirmLabel: t("Remove"), confirmIcon: "trash", danger: true })) return;
               await HomeswiftCommon.busyButton(event.currentTarget, async () => {
                 await api(`${base}/fabrics/${fabric.index}/remove`, { method: "POST", body: {} });
                 await refresh();
@@ -3503,14 +3758,15 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     // The page is widgets the user can hide and order (Customise, at the bottom; Glass UI's dashboard layout),
     // drawn only when shown: the activity charts load nothing while hidden.
     const widgets = {
-      overview: () => [overviewUpdate = updateCard(status.update, { changed: (next) => updateChanged(next) }),
+      overview: () => [unpairedCard(status.bridges), noResponseCard(accessories), overviewUpdate = updateCard(status.update, { changed: (next) => updateChanged(next) }),
       // Each figure with its glyph; on a phone the four share one row, "Home app controllers" shortened.
       el("div", { class: "stats" },
         el("a", { class: "stat", href: "/accessories" }, tile("bulb", "yellow"), el("b", { text: status.bridges.reduce((sum, bridge) => sum + bridge.accessories, 0) }), el("span", { text: t("Accessories") })),
-        el(isAdmin() ? "a" : "div", { class: "stat", href: isAdmin() ? "/plugins" : null }, tile("plugin", "blue"), el("b", { text: plugins.size }), el("span", { text: plugins.size === 1 ? t("Plugin") : t("Plugins") })),
-        el("div", { class: "stat", title: t("Home app controllers") }, tile("users", "teal"), el("b", { text: main0 ? main0.controllers : 0 }),
+        // The Controllers and Up figures are facts, not places: no link, and they say so by looking like text (.stat.fact).
+        el(isAdmin() ? "a" : "div", { class: isAdmin() ? "stat" : "stat fact", href: isAdmin() ? "/plugins" : null }, tile("plugin", "blue"), el("b", { text: plugins.size }), el("span", { text: plugins.size === 1 ? t("Plugin") : t("Plugins") })),
+        el("div", { class: "stat fact", title: t("Home app controllers") }, tile("users", "teal"), el("b", { text: main0 ? main0.controllers : 0 }),
           el("span", { class: "long", text: t("Home app controllers") }), el("span", { class: "short", "aria-hidden": "true", text: t("Controllers") })),
-        el("div", { class: "stat" }, tile("history", "violet"), el("b", { text: formatDuration(status.uptimeSeconds) }), el("span", { text: t("Up [uptime]") })))],
+        el("div", { class: "stat fact" }, tile("history", "violet"), el("b", { text: formatDuration(status.uptimeSeconds) }), el("span", { text: t("Up [uptime]") })))],
       presence: () => presenceCard(presence),
       quick: () => window.HomeswiftHome?.quickSection(accessories),
       digest: () => status.assistant ? digestWidget() : null,
@@ -3547,9 +3803,11 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         el("div", { class: "fact wide" }, el("span", { text: t("Configuration") }), el("b", { class: "mono", text: status.configPath, title: status.configPath })),
         // Changes apply without one; this is for a plugin that misbehaves.
         isAdmin() ? el("div", { class: "actions dashboard-quick-actions" },
-          el("button", { class: "link", onclick: restartBridge }, HomeswiftCommon.icon("power"), el("span", { text: t("Restart homeswift…") })),
           el("a", { class: "link", href: "/settings" }, HomeswiftCommon.icon("sliders"), el("span", { text: t("Settings, pairings and backups") })),
-          el("a", { class: "link", href: "/settings/notifications" }, HomeswiftCommon.icon("bell"), el("span", { text: t("Notifications") }))) : null)],
+          el("a", { class: "link", href: "/settings/notifications" }, HomeswiftCommon.icon("bell"), el("span", { text: t("Notifications") }))) : null,
+        // Restart is an action, not a place: a button of its own, apart from the links.
+        isAdmin() ? el("div", { class: "actions start system-restart" },
+          el("button", { type: "button", class: "small", actionIcon: "power", text: t("Restart homeswift…"), onclick: restartBridge })) : null)],
     };
     const sections = new Map();
     let glanceIds = [];
@@ -3562,7 +3820,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     // Edit, at the bottom right (or a long press on a section), turns the page into its edit mode, as iOS's Control
     // Center: sections to drag into place or remove, and the ones not shown to add back.
     const footer = el("footer", { class: "page-foot status-footer" },
-      el("button", { type: "button", class: "link", "aria-label": t("Edit the Status page"), onclick: () => editDashboard.enter() },
+      el("button", { type: "button", class: "link", "aria-label": t("Edit the Status page"), "aria-keyshortcuts": "E", onclick: () => editDashboard.enter() },
         HomeswiftCommon.icon("edit"), el("span", { text: t("Edit") })), assistantBesideEdit());
     function renderDashboard(layout) {
       const position = { left: scrollX, top: scrollY };
@@ -3616,14 +3874,16 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
 
   const dashboardWidgets = [["presence", t("You are home"), t("Whether you are home, from your phone on the network")], ["glance", t("At a glance"), t("The small widgets you add")], ["overview", t("Overview"), t("Health, accessories, plugins, uptime")], ["quick", t("Quick controls"), t("Favourite accessories and scenes")], ["digest", t("Daily digest"), t("The Assistant's summary of the day")],
     ["vault", t("Vault"), t("Passwords, keys and tokens, and what needs attention")],
-    ["activity", t("Activity"), t("The range and the server for the charts under it")],
+    // The home before the process: the bridges (pairing, what each runs) come before homeswift's own charts.
+    ["bridges", t("Bridges"), t("Pairing codes and what each bridge runs")],
+    ["activity", t("Activity"), t("The range and the bridge for the charts under it")],
     ["activity-memory", t("Memory"), t("The homeswift process's memory"), "half"],
     ["activity-cpu", t("CPU"), t("The homeswift process's CPU"), "half"],
     ["activity-requests", t("Home app requests"), t("How long the bridge takes to answer"), "half"],
     ["activity-calls", t("Plugin device calls"), t("How long plugins take to reach their devices"), "half"],
     
     ["energy-flow", t("Energy flow"), t("The house and where the power goes now")],
-    ["energy-flow-details", t("Energy flow with details"), t("The house, today's biggest users and what powered the home"), null, "optional"],
+    ["energy-flow-details", t("Energy flow with details"), t("The house, today's measured devices and what powered the home"), null, "optional"],
     ["energy-summary", t("The big picture"), t("The period's use, self-powered share, cost and export")],
     ["energy-days", t("Energy by day"), t("Each day's energy, a usual day shaded"), "half", "optional"],
     ["energy-where", t("Where it goes"), t("The home's use as blocks by device"), "half", "optional"],
@@ -3632,7 +3892,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     ["energy-devices", t("Consumption by device"), t("What each meter measured"), null, "optional"],
     ["energy-utilities", t("Gas and water"), t("What the gas and water meters measured"), null, "optional"],
     ["energy-power", t("Power and battery levels"), t("The power and the batteries' charge, minute by minute"), null, "optional"],
-    ["bridges", t("Bridges"), t("Pairing codes and what each bridge runs")], ["system", t("System"), t("The machine, and Restart")]];
+    ["system", t("System"), t("The machine, and Restart")]];
 
   /// The small widgets the edit mode adds to At a glance (`dashboard.widgets`), each answered from the Energy
   /// section's own figures.
@@ -4010,6 +4270,9 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         // Measured only while editing: outside the mode a refresh forces no layout.
         const empty = editing && [...node.children].every((child) => !child.getBoundingClientRect().height);
         node.classList.toggle("dash-empty", empty);
+        // Under its shield a section's own controls are out of reach of Tab and a screen reader as of the pointer:
+        // only the edit controls (added below, apart) are.
+        for (const child of node.children) child.inert = editing;
         if (!editing || node.hidden || empty) continue;
         const id = node.dataset.widget, name = nameOf(id);
         const shield = el("div", { class: "dash-edit-shield", "aria-hidden": "true" });
@@ -4138,10 +4401,17 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       if (editing) return;
       editing = true;
       layout = config.layout();
+      // The layout as it was: Cancel puts it back, whatever this session moved, removed or reset (each change saves at once).
+      const before = JSON.stringify(layout);
+      const cancel = async () => {
+        if (JSON.stringify(layout) !== before) await save(JSON.parse(before));
+        leave();
+      };
       main.classList.add("dash-editing");
       bar = el("div", { class: "dash-edit-bar card", role: "toolbar", "aria-label": config.label },
         el("button", { type: "button", actionIcon: "plus", text: t("Add a section"), onclick: gallery }),
         el("button", { type: "button", class: "link", actionIcon: "restore", text: t("Back to the usual layout"), onclick: () => save({ order: config.catalog.map(([id]) => id), hidden: [], widgets: layout.widgets }) }),
+        el("button", { type: "button", actionIcon: "close", text: t("Cancel"), onclick: cancel }),
         el("button", { type: "button", class: "primary", actionIcon: "check", text: t("Done"), onclick: leave }), status);
       document.body.append(bar);
       decorate();
@@ -4276,19 +4546,79 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       ...problems.slice(0, 3).map((problem) => row(problem.state === "expiring" ? "warn" : "bad", problem.entry, says[problem.state]?.(problem) ?? problem.state,
         { class: "vault-status-row mono-name", title: problem.expires ? HomeswiftI18n.formatDate(new Date(problem.expires), { dateStyle: "full", timeStyle: "short" }) : null })),
       problems.length > 3 ? el("p", { class: "muted vault-status-more", text: tn("And {n} more", "And {n} more", problems.length - 3) }) : null,
-      vault.inConfig ? row("info", tn("{n} secret is still in config.json", "{n} secrets are still in config.json", vault.inConfig), t("Move [to the vault]")) : null,
+      count && vault.inConfig ? row("info", tn("{n} secret is still in config.json", "{n} secrets are still in config.json", vault.inConfig), t("Move [to the vault]")) : null,
     ].filter(Boolean);
+    // Secrets left in plain text are something to do: they make the headline rather than a row under "Nothing to do".
+    const plain = !count && vault.inConfig;
     const headline = count ? tn("One entry needs attention", "{n} entries need attention", count)
+      : plain ? tn("{n} secret is still in config.json", "{n} secrets are still in config.json", vault.inConfig)
       : vault.entries ? t("Nothing to do") : t("No secrets in the vault yet");
     const detail = vault.entries ? tn("{n} entry · {used} used by config.json", "{n} entries · {used} used by config.json", vault.entries, { used: vault.inUse })
       : t("Passwords, keys and tokens, sealed on disk");
     return [el("h2", { text: t("Vault") }),
-      el("div", { class: `card server vault-status${count ? " attention" : ""}`, "data-state": urgent ? "bad" : count ? "warn" : "ok" },
+      el("div", { class: `card server vault-status${count ? " attention" : ""}`, "data-state": urgent ? "bad" : count || plain ? "warn" : "ok" },
         el("div", { class: "server-head" },
-          tile(urgent ? "warning" : "vault", urgent ? "heat" : count ? "yellow" : "green"),
-          el("div", { class: "who" }, el("strong", { text: headline }), el("div", { class: "muted", text: detail })),
-          el("a", { class: `button${urgent ? " primary" : ""}`, href: "/settings/vault", actionIcon: "vault", text: t("Open the vault") })),
+          tile(urgent ? "warning" : plain ? "key" : "vault", urgent ? "heat" : count || plain ? "yellow" : "green"),
+          el("div", { class: "who" }, el("strong", { text: headline }),
+            el("div", { class: "muted", text: plain ? t("Readable by anyone who can read the file: the vault seals them on disk.") : detail })),
+          el("a", { class: `button${urgent || plain ? " primary" : ""}`, href: "/settings/vault", actionIcon: plain ? "upload" : "vault",
+            text: plain ? t("Move them to the vault") : t("Open the vault") })),
         rows.length ? el("div", { class: "vault-status-rows" }, rows) : null)];
+  }
+
+  /// A bridge the Home app has not added yet, first on Status: its setup code is the one thing a new home needs, and it
+  /// used to wait at the foot of the page, under the charts. The main bridge's code and QR; other waiting bridges as rows
+  /// leading to their cards.
+  function unpairedCard(bridges) {
+    const waiting = bridges.map((bridge, index) => ({ bridge, index })).filter(({ bridge }) => !bridge.external && !bridge.paired && bridge.setupCode);
+    if (!waiting.length) return null;
+    const [{ bridge, index }] = waiting;
+    return el("div", { class: "card server vault-status unpaired attention", "data-state": "warn" },
+      el("div", { class: "server-head" },
+        tile("pair", "orange"),
+        el("div", { class: "who" },
+          el("strong", { text: waiting.length > 1 ? tn("{n} bridge is not in the Home app yet", "{n} bridges are not in the Home app yet", waiting.length)
+            : t("{name} is not in the Home app yet", { name: bridge.name }) }),
+          el("div", { class: "muted", text: t("In the Home app: Add Accessory, then scan this code, or choose More options and type it.") }))),
+      el("div", { class: "setup" },
+        el("img", { class: "qr", src: `/api/qr/${index}.svg`, alt: t("Pairing QR code"), width: 148, height: 148 }),
+        el("div", {}, el("p", { class: "muted", text: bridge.name }), el("div", { class: "code", text: bridge.setupCode }))),
+      ...waiting.slice(1).map(({ bridge: other }) => el("a", { class: "vault-status-row", href: "/status", "data-tone": "warn",
+        onclick: (event) => { event.preventDefault(); document.querySelector('[data-widget="bridges"]')?.scrollIntoView({ behavior: "smooth", block: "start" }); } },
+        el("span", { class: "vault-status-dot", "aria-hidden": "true" }),
+        el("span", { class: "vault-status-name", text: other.name }),
+        el("span", { class: "vault-status-says", text: t("Not paired") }),
+        HomeswiftCommon.icon("forward"))));
+  }
+
+  /// What the home cannot reach, first on Status: the accessories showing No Response (not those paused on purpose), by
+  /// the plugin they come from, most first, each row its plugin's page (where the cause is); the card itself leads to
+  /// them on the Accessories wall. Nothing to say, no card.
+  function noResponseCard(accessories) {
+    const silent = accessories.filter((accessory) => accessory.unavailable && !accessory.paused);
+    if (!silent.length) return null;
+    const byPlugin = new Map();
+    for (const accessory of silent) {
+      const name = accessory.platformName || accessory.platform || t("Other");
+      byPlugin.set(name, (byPlugin.get(name) ?? 0) + 1);
+    }
+    const groups = [...byPlugin].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const share = silent.length / Math.max(1, accessories.length);
+    const row = ([name, count]) => el("a", { class: "vault-status-row", href: isAdmin() ? pluginPage({ slug: slug(name) }) : "/accessories?unavailable=1", "data-tone": "bad" },
+      el("span", { class: "vault-status-dot", "aria-hidden": "true" }),
+      el("span", { class: "vault-status-name", text: name }),
+      el("span", { class: "vault-status-says", text: tn("{n} accessory not responding", "{n} accessories not responding", count) }),
+      HomeswiftCommon.icon("forward"));
+    return el("div", { class: "card server vault-status no-response attention", "data-state": "bad" },
+      el("div", { class: "server-head" },
+        tile("warning", "heat"),
+        el("div", { class: "who" },
+          el("strong", { text: tn("{n} accessory is not responding", "{n} accessories are not responding", silent.length) }),
+          el("div", { class: "muted", text: share >= 0.25 ? t("A large part of the home: its controls in the Home app do nothing until they answer.")
+            : t("Their controls in the Home app do nothing until they answer.") })),
+        el("a", { class: "button primary", href: "/accessories?unavailable=1", actionIcon: "forward", text: t("Show them") })),
+      el("div", { class: "vault-status-rows" }, groups.slice(0, 4).map(row),
+        groups.length > 4 ? el("p", { class: "muted vault-status-more", text: tn("And {n} more plugin", "And {n} more plugins", groups.length - 4) }) : null));
   }
 
   /// `changed` hears each new state of the update (installing, installed, failed), for what shows it elsewhere (the
@@ -4445,10 +4775,10 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   /// Logs page's). A range that ends now refreshes every minute; while new data loads the charts stay, faded.
   function activity(accessories, bridges) {
     const params = new URLSearchParams(location.search);
-    const range = HomeswiftCommon.rangeControl(params, { presets: [["1h", t("1 hour")], ["6h", t("6 hours")], ["24h", t("24 hours")], ["today", t("Today")], ["yesterday", t("Yesterday")], ["7d", t("7 days")]],
+    const range = HomeswiftCommon.rangeControl(params, { presets: statusRanges(),
       fallback: "1h", changed: () => load() });
     const sources = sourceFilter(accessories, bridges, initialSource(accessories, bridges, params.get("accessory"), params.get("bridge")), {
-      label: t("Whose requests"), everything: t("All servers"), changed: () => load() });
+      label: t("Whose requests"), everything: t("All bridges"), changed: () => load() });
     const byID = new Map(accessories.map((accessory) => [accessory.id, accessory]));
     const durations = (key) => [
       { label: t("Average"), tone: 1, value: (point) => point[key]?.average ?? null },
@@ -4579,9 +4909,11 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   /// the home, the grid (importing above zero) and the batteries (charging above zero), added up across devices; each
   /// battery's level; and each day's energy in kWh. Hidden until some plugin records such readings. Its own range
   /// (`energy` in the address, the last 24 hours by default); a range that ends now refreshes every minute.
+  /// The ranges the Status page's sections offer, the same in each (Activity's and Energy's).
+  const statusRanges = () => HomeswiftCommon.rangePresets();
   function energy({ page = false } = {}) {
     const params = new URLSearchParams(location.search);
-    const range = HomeswiftCommon.rangeControl(params, { presets: [["24h", t("24 hours")], ["today", t("Today")], ["yesterday", t("Yesterday")], ["7d", t("7 days")]],
+    const range = HomeswiftCommon.rangeControl(params, { presets: statusRanges(),
       fallback: "24h", names: { since: "energy", from: "energy-from", to: "energy-to" }, changed: () => load() });
     const timeZone = HomeswiftI18n.timeZone;
     // A colour per entity, the same in every chart: solar yellow, the home blue, the batteries aqua, the grid violet
@@ -4638,9 +4970,18 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       el("div", { class: "energy-period-nav" }, previous, periodLabel, next));
     days.node.insertBefore(importsNode, days.body);
     days.node.insertBefore(summary, days.body);
+    // Where the history came from (an import done): one disclosure at the foot, not lines before the figures.
+    const sourcesList = el("div", { class: "energy-sources-list" });
+    const sourcesSummary = el("summary");
+    const sourcesNote = el("details", { class: "more energy-sources", hidden: true }, sourcesSummary, sourcesList);
+    days.node.append(sourcesNote);
     // The period's answers first, a tile each: what the home used, how much of it the roof and batteries covered, what
     // it cost and what went back to the grid.
     const tiles = el("div", { class: "energy-tiles" });
+    // Without the home's energy the tiles have nothing to say: the period's controls stay (they move the meters' figures
+    // below), with a line saying where the figures are, rather than a heading over nothing.
+    const bigPictureNote = el("p", { class: "muted energy-big-note", hidden: true,
+      text: t("No plugin records the whole home's energy yet: what each meter measured in this period is under Consumption by device.") });
     // Where the home's energy went: a block per device measured on its own and one for the rest, sized by its share.
     const where = card(t("Where it goes"), t("What the devices measured on their own used, and the rest"), "outlet", "blue");
     const whereSplit = el("div", { class: "where-split" });
@@ -4715,7 +5056,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       // On Status its title leads to the Energy page; the page has its own.
       "energy-flow": page ? part("energy-flow", flow.node) : part("energy-flow", energyLink(), flow.node),
       "energy-flow-details": page ? part("energy-flow-details", flowDetails.node) : part("energy-flow-details", energyLink(), flowDetails.node),
-      "energy-summary": part("energy-summary", el("div", { class: "energy-big" }, el("h2", { text: t("The big picture") }), historyBar), tiles),
+      "energy-summary": part("energy-summary", el("div", { class: "energy-big" }, el("h2", { text: t("The big picture") }), historyBar), tiles, bigPictureNote),
       "energy-days": part("energy-days", days.node),
       "energy-where": part("energy-where", where.node),
       "energy-insights": part("energy-insights", insights.node),
@@ -4731,11 +5072,14 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       classList: { add: (name) => allParts.forEach((one) => one.classList.add(name)), remove: (name) => allParts.forEach((one) => one.classList.remove(name)) },
       remove: () => allParts.forEach((one) => one.remove()) };
     let lastReport = null;   // for the table
+    // The period's grid bill (import less export, at its tariff), said beside the home's use at the grid's price.
+    let lastBill = null;
     let refresh = null;
 
     /// Shown when a plugin records the home's energy or some meter has a history; the home's charts only for the first.
     function showSection() {
       for (const node of [powerDetails, days.node, tiles]) node.hidden = !hasRoles;
+      bigPictureNote.hidden = hasRoles;
       if (!hasRoles) flow.node.hidden = flowDetails.node.hidden = true;   // with roles, the card decides from the report
       if (!hasRoles) { power.node.hidden = true; levels.node.hidden = true; }
       // Without the home's energy there is no first day to stop at: the meters' periods go back as far as asked.
@@ -4855,7 +5199,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       if (logKind !== "all" && !events.some((one) => one.kind === logKind)) { logKind = "all"; kindControl.set(logKind); }
       const matching = events.filter((one) => logKind === "all" || one.kind === logKind).sort((a, b) => b.at - a.at);
       // Status is an overview: keep the latest five, with the full two days available on request.
-      logList.replaceChildren(...energyLogDays(!page && !logExpanded ? matching.slice(0, 5) : matching, t("Nothing of this kind in the last two days.")));
+      logList.replaceChildren(...energyLogDays(!page && !logExpanded ? matching.slice(0, 5) : matching, t("Nothing of this kind in the last two days."), { group: logKind !== "device" }));
       logActions.hidden = page || matching.length <= 5;
       logToggle.textContent = logExpanded ? t("Show less") : t("Show more");
       logToggle.setAttribute("aria-expanded", String(logExpanded));
@@ -5030,7 +5374,11 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       consumers.figure.title = !counted.length ? "" : wholes.length ? t("The whole home") : t("All meters together");
       const costs = counted.filter((one) => one.cost != null);
       consumers.detail.textContent = !withFigures.length ? t("Nothing measured in this period")
-        : found.currency && costs.length ? t("{cost} at the grid's price, hour by hour", { cost: formatMoney(sum(costs, "cost"), found.currency) }) : "";
+        : found.currency && costs.length ? [wholes.length ? t("Home use at the grid's price: {cost}", { cost: formatMoney(sum(costs, "cost"), found.currency) })
+          : t("Measured devices at the grid's price: {cost}", { cost: formatMoney(sum(costs, "cost"), found.currency) }),
+        lastBill ? t("Grid bill: {cost}", { cost: lastBill }) : null].filter(Boolean).join(" · ") : "";
+      consumers.detail.title = found.currency && costs.length
+        ? t("Every hour of use priced at the grid's tariff, whatever powered it. The grid bill counts only what the grid supplied, less what the export earned.") : "";
       fillWhere(devices, unmetered, unmeasured.filter((one) => !one.role));
     }
 
@@ -5047,13 +5395,27 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const open = (one) => () => HomeswiftAdmin.history({ id: one.accessory, name: one.name, consumption: true });
       whereSplit.replaceChildren(...splitBar(inDevices, rest));
       whereCaption.textContent = rest > 0 && measured.length > 1 ? t("Among the devices measured on their own") : "";
+      // Under a tenth of the home measured, blocks would make that sliver look like the whole story: the hint leads,
+      // and the devices are a short list, each with its share of the home.
+      const home = unmetered != null ? inDevices + rest : null;
+      const sparse = home > 0 && measured.length > 1 && inDevices / home < 0.1;
+      where.body.replaceChildren(...(sparse ? [whereSplit, whereNote, whereCaption, whereMap] : [whereSplit, whereCaption, whereMap, whereNote]));
       whereMap.classList.toggle("single", measured.length === 1);
+      whereMap.classList.toggle("list", sparse);
+      // Both shares, each named: of what the devices measured together, and of the whole home.
+      const ofHome = (value) => home > 0 ? t("{share} of the home", { share: formatPercent(value / home * 100) }) : null;
+      const shares = (value) => [t("{share} of what's measured", { share: formatPercent(value / inDevices * 100) }), ofHome(value)].filter(Boolean).join(", ");
       if (measured.length === 1) {
         const [{ one, value }] = measured;
         whereMap.replaceChildren(el("button", { type: "button", class: "where-single", actionIcon: "chart", onclick: open(one) },
           el("span", { class: "where-single-name" }, el("strong", { text: nameOf(one) }),
             el("small", { text: rest > 0 ? t("The only device measured on its own") : t("All of the home's use") })),
           el("b", { text: formatKWh(value) })));
+      } else if (sparse) {
+        whereMap.replaceChildren(el("ol", { class: "where-list" }, measured.map(({ one, value }) => el("li", {},
+          el("button", { type: "button", class: "where-row", actionIcon: "chart", onclick: open(one),
+            "aria-label": t("{name}: {value}", { name: nameOf(one), value: `${formatKWh(value)}, ${shares(value)}` }) },
+            el("span", { class: "where-row-name", text: nameOf(one) }), el("b", { text: formatKWh(value) }), el("small", { text: ofHome(value) }))))));
       } else {
         // Split in two near the half, across the longer side, until one block is left (the frame is twice as wide as high).
         const split = (list, x, y, w, h) => {
@@ -5067,8 +5429,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         };
         let rank = 0;
         whereMap.replaceChildren(...split(measured, 0, 0, 100, 100).map((block) => {
-          const share = block.value / inDevices * 100, name = nameOf(block.one);
-          const label = t("{name}: {value}", { name, value: `${formatPercent(share)}, ${formatKWh(block.value)}` });
+          const name = nameOf(block.one);
+          const label = t("{name}: {value}", { name, value: `${formatKWh(block.value)}, ${shares(block.value)}` });
           const roomy = block.w * block.h > 450, place = `left: ${block.x}%; top: ${block.y}%; width: ${block.w}%; height: ${block.h}%`;
           return el("button", { type: "button", class: `where-block shade-${Math.min(rank++, 4)}`, actionIcon: "chart", style: place, "aria-label": label, title: label, onclick: open(block.one) },
             roomy ? [el("b", { text: formatKWh(block.value) }), el("span", { text: name })] : []);
@@ -5126,7 +5488,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       else {
         utility.body.replaceChildren();
         utility.key = key;
-        utility.view = HomeswiftChart.stackedBars(utility.body, { title: utility.title, segments, bars, format: formatCubicMetres, unit: (max) => max < 1 ? 0.01 : 1 });
+        utility.view = HomeswiftChart.stackedBars(utility.body, { title: utility.title, segments, bars, format: formatCubicMetres, unit: (max) => max < 1 ? 0.01 : 1, monthly: view === "year" });
       }
       const total = meters.reduce((sum, one) => sum + (one.consumption ?? 0), 0);
       utility.figure.textContent = formatCubicMetres(total);
@@ -5142,20 +5504,21 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       clearTimeout(importPoll);
       const longDay = HomeswiftI18n.dateTimeFormat({ day: "numeric", month: "long", year: "numeric" });
       const day = (text) => longDay.format(parseDay(text));
-      importsNode.replaceChildren(...imports.map((one) => {
+      const done = imports.filter((one) => one.state !== "running" && one.state !== "failed");
+      sourcesNote.hidden = !done.length;
+      sourcesSummary.textContent = tn("{n} imported history", "{n} imported histories", done.length);
+      sourcesList.replaceChildren(...done.map((one) => el("div", { class: "energy-import done muted" }, HomeswiftCommon.icon("history"),
+        el("span", { text: one.from ? t("History from {name} since {date}, updated {ago}", { name: one.name, date: day(one.from), ago: HomeswiftCommon.ago(one.updated) })
+          : t("History from {name}, updated {ago}", { name: one.name, ago: HomeswiftCommon.ago(one.updated) }) }))));
+      importsNode.replaceChildren(...imports.filter((one) => !done.includes(one)).map((one) => {
         if (one.state === "running") {
           return el("div", { class: "energy-import running" },
             el("div", { class: "energy-import-line" }, el("span", { text: t("Importing the {name} history", { name: one.name }) }),
               one.total ? el("b", { text: t("{done} of {total}", { done: one.done, total: one.total }) }) : null),
             el("progress", { max: Math.max(one.total, 1), value: one.total ? one.done : null, "aria-label": t("Importing the {name} history", { name: one.name }) }));
         }
-        if (one.state === "failed") {
-          return el("div", { class: "energy-import failed" }, HomeswiftCommon.icon("warning"),
-            el("span", { text: t("The {name} history could not be imported: {message}", { name: one.name, message: one.message ?? "" }) }));
-        }
-        return el("div", { class: "energy-import done muted" }, HomeswiftCommon.icon("history"),
-          el("span", { text: one.from ? t("History from {name} since {date}, updated {ago}", { name: one.name, date: day(one.from), ago: HomeswiftCommon.ago(one.updated) })
-            : t("History from {name}, updated {ago}", { name: one.name, ago: HomeswiftCommon.ago(one.updated) }) }));
+        return el("div", { class: "energy-import failed" }, HomeswiftCommon.icon("warning"),
+          el("span", { text: t("The {name} history could not be imported: {message}", { name: one.name, message: one.message ?? "" }) }));
       }));
       if (imports.some((one) => one.state === "running")) importPoll = setTimeout(() => { if (section.isConnected && !document.hidden) loadHistory(true); }, 3000);
     }
@@ -5195,7 +5558,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       else {
         days.body.replaceChildren();
         days.key = key;
-        days.view = HomeswiftChart.stackedBars(days.body, { title: days.titleNode.textContent, legend, bars: chartBars, format: formatKWh, unit: (max) => max < 1 ? 0.001 : 1, band,
+        days.view = HomeswiftChart.stackedBars(days.body, { title: days.titleNode.textContent, legend, bars: chartBars, format: formatKWh, unit: (max) => max < 1 ? 0.001 : 1, band, monthly,
           segments: segments.map((one) => ({ ...one, value: (values) => values?.[one.field] == null ? null : (one.below ? -1 : 1) * values[one.field] })) });
         days.body.append(dayTable);
       }
@@ -5225,11 +5588,13 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       // The tiles over the cards: the home's use (the grid's import without a meter of the home's use), the share the
       // roof and batteries covered with a strip of each source's share (identity never by colour alone), the cost, and
       // what went back to the grid.
-      const knownDays = bars.filter(known).length;
+      // Days by the hours known: over a year the bars are months, and a month's total over a bar is no day's average.
+      const knownDays = bars.reduce((total, bar) => total + bar.recordedHours + bar.importedHours, 0) / 24;
       const used = home ?? imported;
       const own = home > 0 ? ((sum("homeFromSolar") ?? 0) + (sum("homeFromBattery") ?? 0)) / home * 100 : null;
       const tile = (label, value, note, extra = null) => el("div", { class: "card energy-tile" },
         el("span", { class: "energy-tile-label", text: label }), el("b", { text: value }), extra, note ? el("small", { text: note }) : null);
+      lastBill = history.currency && sum("cost") != null ? formatMoney(sum("cost"), history.currency) : null;
       tiles.replaceChildren(...[
         used != null ? tile(home != null ? t("Home used") : t("Grid import"), formatKWh(used),
           knownDays > 1 ? t("About {value} a day", { value: formatKWh(used / knownDays) }) : null) : null,
@@ -5239,7 +5604,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
             el("div", { class: "energy-share-keys", "aria-hidden": "true" }, shares.map((one) =>
               el("span", {}, el("i", { class: `key bar tone-${one.tone}` }), one.label, el("b", { text: formatPercent(one.share) }))))) : null) : null,
         // The energy part of the bill: the grid's import at its price, less what the export was paid.
-        history.currency && sum("cost") != null ? tile(t("Energy cost"), formatMoney(sum("cost"), history.currency), t("Import less export, without fixed charges")) : null,
+        lastBill ? tile(t("Grid bill"), lastBill, t("Grid import less export, energy only")) : null,
         exported != null ? tile(t("Sent to the grid"), formatKWh(exported), partly ? t("Recorded days only") : null) : null,
       ].filter(Boolean));
       // Then where the energy flowed: produced, through the batteries, across the grid.
@@ -5370,7 +5735,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   }
 
   /// The Energy log's events by day, newest first, each day with its events; `empty` when there are none.
-  function energyLogDays(events, empty) {
+  function energyLogDays(events, empty, { group = true } = {}) {
     const time = HomeswiftI18n.dateTimeFormat({ hour: "2-digit", minute: "2-digit", hour12: false });
     const dayName = HomeswiftI18n.dateTimeFormat({ weekday: "long", day: "numeric", month: "long" });
     const days = new Map();
@@ -5380,12 +5745,28 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       days.get(key).push(one);
     }
     if (!days.size) return [el("p", { class: "muted", text: empty })];
+    const row = (one) => el("li", { class: `energy-log-row tone-${one.tone}` },
+      el("span", { class: "energy-log-time", text: one.exact === false ? "—" : time.format(new Date(one.at)) }),
+      el("i", { "aria-hidden": "true" }),
+      el("span", { class: "energy-log-text" }, el("span", { text: one.text }), one.meta ? el("small", { text: one.meta }) : null));
+    // More than three device runs in a day would drown the battery, the grid and the sun: one row for them, at the
+    // latest, that unfolds to each.
+    const rows = (list) => {
+      const runs = list.filter((one) => one.code === "deviceRan");
+      if (!group || runs.length <= 3) return list.map(row);
+      const energy = runs.reduce((sum, one) => sum + (one.energy ?? 0), 0);
+      const runsRow = el("li", { class: "energy-log-row energy-log-runs tone-1" },
+        el("span", { class: "energy-log-time", text: time.format(new Date(runs[0].at)) }),
+        el("i", { "aria-hidden": "true" }),
+        el("details", { class: "energy-log-text" },
+          el("summary", {}, el("span", { text: tn("{n} device run", "{n} device runs", runs.length) }), energy > 0 ? el("small", { text: t("{value} in all", { value: formatKWh(energy) }) }) : null),
+          el("ol", {}, runs.map(row))));
+      const at = list.indexOf(runs[0]);
+      return list.flatMap((one, index) => index === at ? [runsRow] : one.code === "deviceRan" ? [] : [row(one)]);
+    };
     return [...days].map(([key, list]) => el("div", { class: "energy-log-day" },
       el("strong", { text: key === isoDay(new Date()) ? t("Today") : dayName.format(parseDay(key)) }),
-      el("ol", {}, list.map((one) => el("li", { class: `energy-log-row tone-${one.tone}` },
-        el("span", { class: "energy-log-time", text: one.exact === false ? "—" : time.format(new Date(one.at)) }),
-        el("i", { "aria-hidden": "true" }),
-        el("span", { class: "energy-log-text" }, el("span", { text: one.text }), one.meta ? el("small", { text: one.meta }) : null))))));
+      el("ol", {}, rows(list))));
   }
 
   // Subtract matching dates only; incomplete input remains a gap rather than zero.
@@ -5473,8 +5854,10 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     main.classList.add("energy-page");
     show(main, head, nav, el("div", { class: "devices-bar" }, periodControl.node, sortSelect),
       split, layout);
-    let found = null;
+    let found = null, flows = null;
     const weeks = new Map();
+    // The plugin each accessory comes from, by its name, for a row with no room.
+    let platforms = new Map(), platformsAsked = null;
     function devicesPath() {
       const query = new URLSearchParams();
       if (period !== "week") query.set("period", period);
@@ -5503,16 +5886,27 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const query = period === "day" ? { hours: String(Math.max(1, Math.ceil((now - HomeswiftI18n.startOfDay(now)) / 3600000))) } : { period, date: isoDay(now) };
       list.classList.add("loading");
       const ask = ++asked;
-      let report;
+      let report, history;
+      platformsAsked ??= api("/api/accessories").then((accessories) => { platforms = new Map(accessories.map((one) => [one.id, one.platformName ?? one.platform])); })
+        .catch(() => { platformsAsked = null; });
       try {
-        report = await api(`/api/metrics/consumption?${new URLSearchParams({ ...query, kind: "electricity", timeZone: HomeswiftI18n.timeZone })}`);
+        // The sources (solar, the grid, the batteries) from the home's energy record, as the Overview counts them;
+        // today is the last day of the week's. Without that record, from their own meters, said so.
+        [report, history] = await Promise.all([
+          api(`/api/metrics/consumption?${new URLSearchParams({ ...query, kind: "electricity", timeZone: HomeswiftI18n.timeZone })}`),
+          api(`/api/metrics/energy/history?${new URLSearchParams({ period: period === "day" ? "week" : period, date: isoDay(now), timeZone: HomeswiftI18n.timeZone })}`).catch(() => null),
+          platformsAsked]);
       } catch (e) {
-        if (ask === asked) list.replaceChildren(el("p", { class: "error", text: e.message }));
+        if (ask === asked) list.replaceChildren(loadFailed(t("The devices' consumption could not be loaded."), e, load));
         return;
       } finally { if (ask === asked) list.classList.remove("loading"); }
       // A later choice of period answers instead.
       if (ask !== asked) return;
       found = report;
+      const today = isoDay(now);
+      const bars = (history?.bars ?? []).filter((bar) => bar.recordedHours + bar.importedHours > 0 && (period !== "day" || bar.date === today));
+      const total = (field) => bars.reduce((sum, bar) => bar[field] == null ? sum : (sum ?? 0) + bar[field], null);
+      flows = bars.length ? { solar: total("solar"), imported: total("gridImport"), exported: total("gridExport"), charged: total("batteryCharge"), given: total("batteryDischarge") } : null;
       draw();
     }
     function draw() {
@@ -5530,13 +5924,18 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const row = (one) => {
         const share = base > 0 ? one.consumption / base * 100 : null;
         const id = `${one.accessory}\n${one.meter}`;
-        return el("button", { type: "button", role: "listitem", class: `energy-device-row${id === chosen ? " on" : ""}`, actionIcon: "forward", "aria-label": t("{name}: {value}", { name: nameOf(one), value: formatKWh(one.consumption) }),
+        const cost = one.cost != null && found.currency ? formatMoney(one.cost, found.currency) : null;
+        // Its name says all the row shows: the energy, its share (of the home, or of what is measured without a meter
+        // of the whole home) and its cost.
+        const label = [t("{name}: {value}", { name: nameOf(one), value: formatKWh(one.consumption) }),
+          share == null ? null : whole != null ? t("{share} of the home", { share: formatPercent(share) }) : t("{share} of what's measured", { share: formatPercent(share) }), cost].filter(Boolean).join(", ");
+        return el("div", { role: "listitem", class: "devices-item" }, el("button", { type: "button", class: `energy-device-row${id === chosen ? " on" : ""}`, actionIcon: "forward", "aria-label": label,
           onclick: () => choose(id) },
-          el("span", { class: "device-name" }, el("strong", { text: nameOf(one) }), el("small", { text: one.room ?? (one.accessory.split(":")[0]) })),
+          el("span", { class: "device-name" }, el("strong", { text: nameOf(one) }), el("small", { text: one.room ?? platforms.get(one.accessory) ?? one.accessory.split(":")[0] })),
           consumerSparkline(one, "consumption"),
           el("b", { class: "device-kwh", text: formatKWh(one.consumption) }),
           el("span", { class: "device-share", text: share == null ? "" : formatPercent(share) }),
-          el("span", { class: "device-cost", text: one.cost != null && found.currency ? formatMoney(one.cost, found.currency) : "" }));
+          el("span", { class: "device-cost", text: cost ?? "" })));
       };
       list.replaceChildren(...(devices.length ? [
         el("div", { class: "energy-device-row head", "aria-hidden": "true" }, el("span", { text: t("Accessory") }), el("span", { text: t("History") }), el("span", { text: t("Energy") }),
@@ -5550,10 +5949,13 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         : [el("p", { class: "muted", text: t("No device is measured on its own yet. A smart plug or a meter shows what a device uses.") })]));
       // The sources apart: what solar produced, what the grid brought and took, what the batteries cycled.
       const sum = (role, field) => meters.filter((one) => one.role === role).slice(0, 1).reduce((total, one) => total + (one[field] ?? 0), 0);
-      const solar = sum("solar", "returned"), imported = sum("grid", "consumption"), exported = sum("grid", "returned"), charged = sum("battery", "consumption"), given = sum("battery", "returned");
+      const { solar, imported, exported, charged, given } = flows ?? { solar: sum("solar", "returned"), imported: sum("grid", "consumption"), exported: sum("grid", "returned"),
+        charged: sum("battery", "consumption"), given: sum("battery", "returned") };
       const label = (text, value) => value ? t("{name}: {value}", { name: text, value: formatKWh(value) }) : null;
-      sources.textContent = [label(t("Solar produced"), solar), label(t("Grid import"), imported), label(t("Grid export"), exported),
+      const figures = [label(t("Solar produced"), solar), label(t("Grid import"), imported), label(t("Grid export"), exported),
         label(t("Battery charged"), charged), label(t("Battery discharged"), given)].filter(Boolean).join(" · ");
+      // Said where they come from: the same figures as the Overview, or the meters' own count, which can differ.
+      sources.textContent = !figures ? "" : flows ? t("Sources, as the Overview counts them: {figures}", { figures }) : t("Sources, as their own meters count them: {figures}", { figures });
       const picked = devices.find((one) => `${one.accessory}\n${one.meter}` === chosen) ?? null;
       if (!picked) { detail.hidden = true; layout.classList.remove("pushed"); return; }
       fillDetail(picked, base);
@@ -5599,7 +6001,13 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       let week;
       try {
         week = await weeks.get(key);
-      } catch { weeks.delete(key); return; }
+      } catch (e) {
+        weeks.delete(key);
+        if (!detail.contains(grid)) return;
+        grid.hidden = true;
+        note.replaceChildren(loadFailed(t("This week's hours could not be loaded."), e, () => fillDetail(one, base)));
+        return;
+      }
       const meter = week.meters.find((m) => m.meter === one.meter) ?? week.meters.find((m) => !m.role);
       const hours = (meter?.bars ?? []).map((bar) => bar.consumption);
       const known = hours.filter((value) => value != null).sort((a, b) => a - b);
@@ -5654,7 +6062,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       try {
         story = await fetchEnergyStory(from, now);
       } catch (e) {
-        if (ask === asked) list.replaceChildren(el("p", { class: "error", text: e.message }));
+        if (ask === asked) list.replaceChildren(loadFailed(t("The energy log could not be loaded."), e, load));
         return;
       }
       // A later choice of span answers instead.
@@ -5669,7 +6077,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       for (const [id] of kinds) kindControl.show(id, id === "all" || events.some((one) => one.kind === id));
       if (kind !== "all" && !events.some((one) => one.kind === kind)) { kind = "all"; kindControl.set(kind); }
       const shown = events.filter((one) => (kind === "all" || one.kind === kind) && (!needle || HomeswiftCommon.fold(`${one.text} ${one.meta ?? ""}`).includes(needle)));
-      list.replaceChildren(...energyLogDays(shown, needle ? t("Nothing matches “{text}”.", { text: search.value.trim() }) : t("Nothing of this kind over these days.")));
+      list.replaceChildren(...energyLogDays(shown, needle ? t("Nothing matches “{text}”.", { text: search.value.trim() }) : t("Nothing of this kind over these days."), { group: kind !== "device" && !needle }));
     }
     load();
   }
@@ -5680,6 +6088,13 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   async function fetchEnergyStory(from, now) {
     const story = await api(`/api/metrics/energy/story?${new URLSearchParams({ from: from.toISOString(), to: now.toISOString(), timeZone: HomeswiftI18n.timeZone })}`);
     const money = (values) => values.cost != null && values.currency ? formatMoney(values.cost, values.currency) : null;
+    // A year's cost is an estimate: whole units, and tens from 100, rather than cents it cannot know.
+    const yearly = (values) => {
+      if (values.cost == null || !values.currency) return null;
+      const amount = values.cost >= 100 ? Math.round(values.cost / 10) * 10 : Math.round(values.cost);
+      try { return amount.toLocaleString(HomeswiftI18n.numberLocale, { style: "currency", currency: values.currency, minimumFractionDigits: 0, maximumFractionDigits: 0 }); }
+      catch { return formatMoney(amount, values.currency); }
+    };
     // Each entry worded only for its own code: another's values (watts, a name) are not there.
     const event = ({ at, kind, code, values: v = {}, accessory }) => {
       const words = {
@@ -5692,10 +6107,10 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         deviceRan: () => [1, tn("{name} ran {n} hour", "{name} ran {n} hours", v.n, { name: v.name }), [formatKWh(v.value), money(v)].filter(Boolean).join(" · ")],
         flapping: () => [2, t("{name} kept switching on and off", { name: v.name }), t("{n} times in {minutes} min", { n: v.n, minutes: v.minutes })],
       }[code]?.();
-      return words ? { at: Date.parse(at), kind, tone: words[0], text: words[1], meta: words[2] ?? null, accessory } : null;
+      return words ? { at: Date.parse(at), kind, code, tone: words[0], text: words[1], meta: words[2] ?? null, accessory, energy: code === "deviceRan" ? v.value ?? null : null } : null;
     };
     const insight = ({ code, values: v = {}, accessory }) => {
-      const cost = money(v);
+      const cost = yearly(v);
       const words = {
         flapping: () => [t("Unusual"), 2, t("{name} switched on and off {n} times in {minutes} min", { name: v.name, n: v.n, minutes: v.minutes })],
         nightFloor: () => [t("Night floor"), 7, cost ? t("The home never drew less than {watts} at night: about {cost} a year", { watts: formatWatts(v.watts), cost })
@@ -5705,7 +6120,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         silentMeters: () => [t("Not measured"), 7, t("No readings in this period: {names}", { names: (v.names ?? []).join(", ") })],
         countedTwice: () => [t("Counted twice?"), 7, t("{first} and {second} report the same figures", { first: v.first, second: v.second })],
       }[code]?.();
-      return words ? { kind: words[0], tone: words[1], text: words[2], accessory, name: v.name } : null;
+      return words ? { code, kind: words[0], tone: words[1], text: words[2], accessory, name: v.name ?? v.second } : null;
     };
     return { events: (story.events ?? []).map(event).filter(Boolean), worth: (story.worth ?? []).map(insight).filter(Boolean) };
   }
@@ -5715,7 +6130,27 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     return worth.map((one) => el("li", { class: `insight tone-${one.tone}` },
       el("span", { class: "insight-bar", "aria-hidden": "true" }),
       el("div", {}, el("small", { text: one.kind }), el("span", { text: one.text })),
-      one.accessory ? el("button", { type: "button", class: "link", actionIcon: "chart", text: t("Open"), onclick: () => HomeswiftAdmin.history({ id: one.accessory, name: one.name, consumption: true }) }) : null));
+      insightAction(one)));
+  }
+  /// What to do about a thing worth knowing: two meters counted twice, set the second one's energy role (an
+  /// administrator's); a device, its history; the home's floor or meters with no readings, the devices by consumption.
+  function insightAction(one) {
+    if (one.code === "countedTwice" && one.accessory && isAdmin()) {
+      return el("button", { type: "button", class: "link", actionIcon: "gear", text: t("Set its energy role…"),
+        onclick: (event) => HomeswiftSettings.openAccessory({ accessoryID: one.accessory, name: one.name, trigger: event.currentTarget }) });
+    }
+    if (one.accessory) return el("button", { type: "button", class: "link", actionIcon: "chart", text: t("Open"), onclick: () => HomeswiftAdmin.history({ id: one.accessory, name: one.name, consumption: true }) });
+    if (one.code === "nightFloor") return el("a", { class: "button link", href: "/energy/devices?period=day", actionIcon: "forward", text: t("See what stays on") });
+    if (one.code === "silentMeters") return el("a", { class: "button link", href: "/energy/devices", actionIcon: "forward", text: t("See them") });
+    return null;
+  }
+
+  /// A load that failed, in words, with the bridge's own message under it and a way to try again.
+  function loadFailed(text, error, retry) {
+    const detail = HomeswiftCommon.plainMessage(error?.message ?? "");
+    return el("div", { class: "load-failed", role: "alert" },
+      el("p", {}, el("strong", { text }), detail ? el("small", { class: "muted", text: detail }) : null),
+      el("button", { type: "button", actionIcon: "restore", text: t("Try again"), onclick: retry }));
   }
 
   function formatPercent(value) { return `${value > 0 && value < 10 ? value.toFixed(1) : Math.round(value)}%`; }
@@ -5785,7 +6220,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     return [
       { label: t("Matter pairing code"), icon: "link", href: card },
       { label: t("Take off Matter"), icon: "close", onSelect: async () => {
-        if (await HomeswiftCommon.confirmDialog(t("{name} leaves Matter: the ecosystems that added it lose it.", { name: accessory.name }))) await set(false);
+        if (await HomeswiftCommon.confirmDialog(t("{name} leaves Matter: the ecosystems that added it lose it.", { name: accessory.name }), { title: t("Take {name} off Matter?", { name: accessory.name }), confirmLabel: t("Take off Matter"), confirmIcon: "close", danger: true })) await set(false);
       } },
     ];
   }
@@ -5794,7 +6229,9 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   /// An accessory's ⋯ menu after All controls, in groups as a context menu orders them: what to look at or do with
   /// it, how it sits on the wall (`arrange`, the wall's size choices, first), then the administrator's way to its
   /// plugin. A separator between groups, none around an empty one.
-  function accessoryActions(accessory, arrange = []) {
+  /// `siblings`, when the caller has them (the wall's whole list), lets Resume say how many accessories come back.
+  function accessoryActions(accessory, arrange = [], { siblings = null } = {}) {
+    const pausedWith = siblings ? siblings.filter((one) => one.platform === accessory.platform && one.platformName === accessory.platformName).length : 0;
     const use = [
       { label: t("History"), icon: "chart", onSelect: () => HomeswiftAdmin.history(accessory) },
       accessory.supportsIdentify ? { label: t("Identify"), icon: "identify", onSelect: () => api(`/api/accessories/${encodeURIComponent(accessory.id)}/identify`, { method: "POST" }).catch((e) => HomeswiftCommon.showAlert(e.message)) } : null,
@@ -5803,18 +6240,25 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const layout = [...arrange, ...(isAdmin() ? window.HomeswiftHome?.layoutActions(accessory) ?? [] : [])];
     const manage = [
       // A paused plugin's accessories do nothing until it runs again.
-      accessory.paused && isAdmin() ? { label: t("Resume {name}", { name: accessory.platformName }), icon: "play", onSelect: async () => {
+      // It resumes the plugin, not the accessory alone: the label says so, and how many come back with it.
+      accessory.paused && isAdmin() ? { label: pausedWith
+        ? tn("Resume the {name} plugin ({n} accessory)", "Resume the {name} plugin ({n} accessories)", pausedWith, { name: accessory.platformName })
+        : t("Resume the {name} plugin", { name: accessory.platformName }), icon: "play", onSelect: async () => {
         try { await setPaused(accessory.platform, accessory.platformName, false); route(); } catch (e) { HomeswiftCommon.showAlert(e.message); }
       } } : null,
-      isAdmin() ? { label: t("Show its log"), icon: "logs", href: `/logs/${accessory.slug ?? encodeURIComponent(accessory.id)}` } : null,
       // Its Accessory Settings in one sheet (settings.js): Name, room, Hidden, Not in Home, Parts, the plugin's own,
       // Exclude and Forget.
-      isAdmin() && accessory.platform ? { label: t("Settings…"), icon: "gear", onSelect: () => HomeswiftSettings.openAccessory({ accessoryID: accessory.id, name: accessory.name,
+      isAdmin() && accessory.platform ? { label: t("Accessory settings…"), icon: "gear", onSelect: () => HomeswiftSettings.openAccessory({ accessoryID: accessory.id, name: accessory.name,
         glyph: HomeswiftWidgets.categoryIcon(accessory.category) ?? "accessory" }) } : null,
-      ...(isAdmin() && !accessory.mirroredFrom ? matterActions(accessory) : []),
-      accessory.platform && isAdmin() ? { label: t("Plugin settings"), icon: "plugin", href: `/plugins/${slug(accessory.platformName || accessory.platform)}/settings` } : null,
-      accessory.platform && isAdmin() ? { label: t("Download diagnostics"), icon: "download", onSelect: () => downloadDiagnostics(`/api/diagnostics/accessories/${encodeURIComponent(accessory.id)}`) } : null,
     ];
+    // What an administrator reaches for when something is wrong, one level down: the everyday items stay few.
+    const advanced = isAdmin() ? [
+      { label: t("Show its log"), icon: "logs", href: `/logs/${accessory.slug ?? encodeURIComponent(accessory.id)}` },
+      ...(!accessory.mirroredFrom ? matterActions(accessory) : []),
+      accessory.platform ? { label: t("{name} plugin settings", { name: accessory.platformName || accessory.platform }), icon: "plugin", href: `/plugins/${slug(accessory.platformName || accessory.platform)}/settings` } : null,
+      accessory.platform ? { label: t("Download diagnostics"), icon: "download", onSelect: () => downloadDiagnostics(`/api/diagnostics/accessories/${encodeURIComponent(accessory.id)}`) } : null,
+    ].filter(Boolean) : [];
+    if (advanced.length) manage.push({ label: t("Advanced"), icon: "sliders", items: advanced });
     return [use, layout, manage].map((group) => group.filter(Boolean)).filter((group) => group.length)
       .flatMap((group, index) => index ? [{ separator: true }, ...group] : group);
   }
@@ -5824,7 +6268,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   /// The Accessories page's views, as tabs: the wall and the graph.
   /// Their search and filters are the address's, which a tab carries to the other view.
   // `by` is the graph's arrangement (by=bridge), kept across the tabs so the graph comes back as it was left.
-  const accessoryFilterKeys = ["q", "from", "bridge", "type", "zone", "unavailable", "online", "hidden", "by"];
+  const accessoryFilterKeys = ["q", "from", "bridge", "type", "zone", "unavailable", "paused", "online", "hidden", "by"];
   /// The tabs' row holds `extra` after them (the view's Full screen button), in the same place in both views.
   const accessoryTabs = (current, ...extra) => {
     const nav = HomeswiftCommon.subnav(t("Accessories views"), "/accessories", [["", t("Wall"), "wall"], ["graph", t("Graph"), "chart"]], current);
@@ -5870,13 +6314,29 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   views.accessories = async (main, args = []) => {
     if (args[0] === "graph") return HomeswiftAdmin.graph(main, accessoryTabs("graph"));
     // Again, unless the wall is being arranged.
-    onReturn(() => { if (!document.querySelector(".wall.editing")) route(); });
+    onReturn(() => { if (!document.querySelector(".wall.editing, .accessory-walls.selecting")) route(); });
+    // A phone scrolling down the wall tucks the tab bar away and lowers the page's bar into its place, as Safari's
+    // does: more of the wall in sight. Scrolling up, or typing in the bar, brings it back.
+    if (HomeswiftCommon.phone.matches) {
+      const root = document.documentElement, signal = HomeswiftCommon.viewSignal();
+      let last = scrollY;
+      addEventListener("scroll", () => {
+        const y = scrollY;
+        if (Math.abs(y - last) < 8) return;
+        const busy = document.activeElement?.closest?.(".phone-bar, .tabbar") || document.querySelector("dialog[open], .mobile-nav-panel:not([hidden])");
+        root.classList.toggle("chrome-tucked", y > last && y > 80 && !busy);
+        last = y;
+      }, { passive: true, signal });
+      signal.addEventListener("abort", () => root.classList.remove("chrome-tucked"), { once: true });
+    }
     const [list, saved, home, zoneList] = await Promise.all([api("/api/accessories"), api("/api/layout").catch(() => null), api("/api/rooms").catch(() => ({ rooms: [] })),
       api("/api/zones").then((answer) => answer.zones).catch(() => []), isAdmin() ? loadMatterOwn() : null]);
     const all = withSlugs(list, "accessory");
     const params = new URLSearchParams(location.search);
     // The filters, read from the address again when one is chosen (`readFilters`): the wall is drawn again in place.
-    let showHidden, noResponse, online, from, chosen, accessories, servers, ordered;
+    let showHidden, noResponse, pausedOnly, online, from, chosen, accessories, servers, ordered;
+    // No Response is a device that does not answer; Paused, a plugin stopped on purpose: two states, two filters.
+    const silent = (accessory) => accessory.unavailable && !accessory.paused;
     const { answers } = HomeswiftWidgets;
     // Full screen (?full=1): the widgets alone, a room or plugin a page when grouped; an address a wall tablet can open.
     const fullScreen = params.get("full") === "1";
@@ -5891,14 +6351,15 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const bridgeNames = [...new Set(all.map((accessory) => accessory.bridge).filter(Boolean))].filter((name) => !ownServer(name));
     const categories = [...new Set(all.map((accessory) => accessory.category).filter(Boolean))]
       .sort((a, b) => HomeswiftAdmin.categoryName(a).localeCompare(HomeswiftAdmin.categoryName(b), HomeswiftI18n.locale));
-    const zoneNames = zoneList.map((zone) => zone.name);
     // In a Zone: its room is one of the Zone's.
     const inZone = (accessory, name) => Boolean(accessory.room) && (zoneList.find((zone) => zone.name === name)?.rooms ?? []).includes(accessory.room);
+    // A Zone no accessory is in filters nothing: left out of Filters (the Zones editor still has it).
+    const zoneNames = zoneList.map((zone) => zone.name).filter((name) => all.some((accessory) => inZone(accessory, name)));
     // A device type keeps its kind; Camera keeps every camera, a doorbell's too.
     const keepsChosen = (accessory, except = null) => (except === "bridge" || !chosen.bridge.size || chosen.bridge.has(accessory.bridge))
       && (except === "type" || !chosen.type.size || [...chosen.type].some((category) => HomeswiftAdmin.hasCategory(accessory, category)))
       && (except === "zone" || !chosen.zone.size || [...chosen.zone].some((name) => inZone(accessory, name)));
-    const keepsShown = (accessory) => (showHidden || !accessory.hidden) && (!from || accessory.mirroredFrom === from) && (!noResponse || !answers(accessory)) && (!online || answers(accessory));
+    const keepsShown = (accessory) => (showHidden || !accessory.hidden) && (!from || accessory.mirroredFrom === from) && (!noResponse || silent(accessory)) && (!pausedOnly || accessory.paused) && (!online || answers(accessory));
     const hiddenCount = all.filter((accessory) => accessory.hidden).length;
     const rooms = home.rooms.map((room) => room.name);
     const layout = { order: [], sizes: {}, defaults: {}, grouping: "none", ...saved };
@@ -5910,8 +6371,9 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       // Hidden accessories (an accessory's ⋯ menu) only with ?hidden=1.
       showHidden = params.get("hidden") === "1";
       noResponse = params.get("unavailable") === "1";
-      // Online (?online=1): the accessories that answer, the other side of No Response; the two never at once.
-      online = !noResponse && params.get("online") === "1";
+      pausedOnly = params.get("paused") === "1";
+      // Online (?online=1): the accessories that answer, the other side of No Response and Paused; never with them.
+      online = !noResponse && !pausedOnly && params.get("online") === "1";
       from = sources.includes(params.get("from")) ? params.get("from") : null;
       chosen = { bridge: new Set(params.getAll("bridge").filter((name) => bridgeNames.includes(name))),
         type: new Set(params.getAll("type").filter((category) => categories.includes(category))),
@@ -5928,6 +6390,11 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     // What a widget may move beside when the wall is split: its plugin, or its room.
     const section = (accessory) => layout.grouping === "room" ? accessory.room ?? "" : plugin(accessory);
     let editing = false;
+    // The ⋯ menu shown only when it holds more than Create group (a labelled button of its own beside it): set below.
+    let paintMore = () => {};
+    // Select (an administrator's): the wall's tiles become toggles, and a bar sizes, hides or moves the chosen ones at once.
+    let selecting = false;
+    const selected = new Set();
 
     // Each change is kept by the bridge a moment later; a refusal says so in the page's head.
     const note = el("p", { class: "error hidden", role: "status" });
@@ -5987,11 +6454,12 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       return accessoryActions(accessory, [
         sizeChoices(accessory),
         { label: kindNames[kind] ? t("{size} for every {kind}", { size: sizeNames[size], kind: kindNames[kind] }) : t("{size} for every accessory like it", { size: sizeNames[size] }), icon: "grid", onSelect: () => resizeKind(kind, size) },
-      ]);
+      ], { siblings: all });
     };
     function widget(accessory) {
       const node = accessory.members ? groupingControls.card(accessory, editing) : HomeswiftWidgets.card(accessory, { size: sizeOf(accessory), actions });
       if (editing) editable(node, accessory);
+      if (selecting && !accessory.members) selectable(node, accessory);
       nodes.set(accessory.id, node);
       return node;
     }
@@ -6190,6 +6658,13 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         let row = 1, column = 1;
         while (!fits(column, row, width, height)) { column++; if (column > columns - width + 1) { column = 1; row++; } }
         put(child, column, row);
+      }
+      // The page's order follows the cells' (row by row): a screen reader and Tab read the wall as it is seen. Not while
+      // a widget is dragged or has the focus, which a move would take from it.
+      if (!pin && !wall.contains(document.activeElement)) {
+        const reading = [...result].sort(([, a], [, b]) => a[1] - b[1] || a[0] - b[0]).map(([node]) => node);
+        const current = [...wall.children].filter((child) => result.has(child));
+        if (reading.some((node, index) => node !== current[index])) for (const node of reading) wall.append(node);
       }
       return result;
     }
@@ -6519,6 +6994,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
 
     function render() {
       if (fullScreen) editing = false;
+      paintMore();
       roomOrderButton.classList.toggle("hidden", !editing || !isAdmin() || layout.grouping !== "room" || !rooms.length);
       nodes.clear();
       // By plugin or by room: a section each (by plugin in the order of their names, those of no plugin last; by room
@@ -6536,8 +7012,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const memberIDs = new Set(layout.groups.flatMap((g) => g.members));
       content.replaceChildren(...groups.map(([name, group]) => el("section", { class: "accessory-section" },
         name ? el("div", { class: "section-head" }, editing && isAdmin() && layout.grouping === "room" && rooms.includes(name) ? roomNameField(name) : el("h2", { text: name }), el("span", { class: "muted", text: tn("{n} accessory", "{n} accessories", group.length) })) : null,
-        el("div", { class: `wall${editing ? " editing" : ""}`, "data-room": byRoom ? (rooms.includes(name) ? name : "") : null }, group.filter((a) => !memberIDs.has(a.id) || noResponse).map(widget)))));
-      if (!noResponse) {
+        el("div", { class: `wall${editing ? " editing" : ""}`, "data-room": byRoom ? (rooms.includes(name) ? name : "") : null }, group.filter((a) => !memberIDs.has(a.id) || noResponse || pausedOnly).map(widget)))));
+      if (!noResponse && !pausedOnly) {
         const walls = [...content.querySelectorAll(".wall")];
         const cardsBySection = groups.map(() => []);
         for (const group of layout.groups) {
@@ -6559,6 +7035,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       }
       filter();
       if (fullScreen) fullScreenChrome();
+      content.classList.toggle("selecting", selecting);
     }
 
     const search = el("input", { type: "search", class: "search", placeholder: t("Search accessories"), "aria-label": t("Search accessories") });
@@ -6583,14 +7060,114 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     search.value = params.get("q") ?? "";
     search.addEventListener("input", () => { filter(); replaceQuery("q", search.value.trim()); });
     const groupings = [["none", t("One wall"), "wall"], ...(rooms.length ? [["room", t("By room"), "room"]] : []), ["plugin", t("By plugin"), "plugin"]];
-    const setGrouping = (value) => { layout.grouping = value; save(); render(); };
-    const edit = el("button", { actionIcon: "edit", type: "button", class: "accessories-edit", text: t("Edit"), "aria-pressed": "false", title: t("Sizes and order of the widgets"), onclick: () => {
+    const setGrouping = (value) => { layout.grouping = value; save(); render(); paintGrouping(); };
+    // How the wall is grouped, in sight beside Filters (a phone keeps it in the options menu, its bar being full).
+    const grouping = el("div", { class: "group accessories-grouping", role: "radiogroup", "aria-label": t("Group the wall") });
+    const paintGrouping = () => grouping.replaceChildren(...groupings.map(([value, label, icon]) => el("button", {
+      type: "button", role: "radio", class: (layout.grouping ?? "none") === value ? "on" : "", "aria-checked": String((layout.grouping ?? "none") === value),
+      title: label, onclick: () => { if ((layout.grouping ?? "none") !== value) setGrouping(value); } }, HomeswiftCommon.icon(icon), el("span", { text: label }))));
+    paintGrouping();
+    const edit = el("button", { actionIcon: "edit", type: "button", class: "accessories-edit", text: t("Edit"), "aria-pressed": "false", "aria-keyshortcuts": "E", title: t("Sizes and order of the widgets"), onclick: () => {
       editing = !editing;
+      // What Cancel puts back: the layout as it was when Edit was pressed (each change is saved as it is made).
+      editSnapshot = editing ? structuredClone(layout) : null;
+      cancelEdit.hidden = !editing;
       edit.textContent = editing ? t("Done") : t("Edit");
       edit.classList.toggle("primary", editing);
       edit.setAttribute("aria-pressed", String(editing));
+      if (editing && selecting) { setSelecting(false); return; }
       render();
     } });
+    let editSnapshot = null;
+    const cancelEdit = el("button", { type: "button", actionIcon: "close", class: "accessories-edit-cancel", text: t("Cancel"), hidden: true,
+      title: t("Put the sizes and order back as they were"), onclick: async () => {
+        if (!editSnapshot) return;
+        clearTimeout(saveTimer);
+        const before = editSnapshot;
+        editSnapshot = null;
+        for (const key of Object.keys(layout)) delete layout[key];
+        Object.assign(layout, before);
+        try { await saveWallLayout(layout); } catch (e) { if (e.status !== 401) HomeswiftCommon.showAlert(t("The layout was not kept: {error}", { error: e.message })); }
+        route();
+      } });
+
+    // Select: a toggle over each tile (its controls out of reach meanwhile), a check badge on the chosen ones, and a bar
+    // with their count, Size, Hide or Show, Move to room and Done. Each change is the per-accessory one the tile's ⋯ menu
+    // makes: the wall's layout for sizes, the Accessory Settings (one write for all of them) for Hidden and the room.
+    function selectable(node, accessory) {
+      const name = accessory.displayName || accessory.name;
+      const toggle = el("button", { type: "button", class: "wall-select-toggle", "aria-pressed": String(selected.has(accessory.id)), "aria-label": name,
+        onclick: (event) => {
+          // The tile's own click (its detail, a long press) is not the toggle's.
+          event.stopPropagation();
+          if (!selected.delete(accessory.id)) selected.add(accessory.id);
+          toggle.setAttribute("aria-pressed", String(selected.has(accessory.id)));
+          node.classList.toggle("selected", selected.has(accessory.id));
+          paintSelectBar();
+        } }, el("span", { class: "wall-select-badge", "aria-hidden": "true" }, HomeswiftCommon.icon("check")));
+      for (const child of node.children) child.inert = true;
+      node.classList.toggle("selected", selected.has(accessory.id));
+      node.append(toggle);
+    }
+    const chosenAccessories = () => all.filter((accessory) => selected.has(accessory.id));
+    // A plugin's accessories have Accessory Settings; another kind's would refuse the whole write.
+    const settable = () => chosenAccessories().filter((accessory) => accessory.platform);
+    const selectCount = el("span", { class: "wall-select-count", "aria-live": "polite" });
+    const selectSize = el("button", { type: "button", actionIcon: "grid", "aria-haspopup": "menu", text: t("Size") });
+    selectSize.addEventListener("click", (event) => HomeswiftCommon.menu(selectSize, HomeswiftWidgets.sizes.map((one) => ({
+      label: sizeNames[one], checked: chosenAccessories().length > 0 && chosenAccessories().every((accessory) => sizeOf(accessory) === one),
+      onSelect: () => { for (const accessory of chosenAccessories()) resize(accessory, one, false); save(); },
+    })), { keyboard: event.detail === 0 }));
+    const selectHide = el("button", { type: "button", actionIcon: "eye" });
+    selectHide.addEventListener("click", async () => {
+      const show = settable().every((accessory) => accessory.hidden);
+      try {
+        await api("/api/settings/accessories", { method: "PATCH", body: Object.fromEntries(settable().map((accessory) => [accessory.id, { hidden: show ? null : true }])) });
+        setSelecting(false);
+        route();
+      } catch (e) { HomeswiftCommon.showAlert(e.message); }
+    });
+    const selectRoom = el("button", { type: "button", actionIcon: "room", "aria-haspopup": "menu", text: t("Move to room…") });
+    selectRoom.addEventListener("click", async (event) => {
+      const keyboard = event.detail === 0;
+      let names = rooms;
+      try { names = (await api("/api/rooms")).rooms.map((room) => room.name); } catch {}
+      const shared = settable().every((accessory) => (accessory.room ?? "") === (settable()[0]?.room ?? "")) ? settable()[0]?.room ?? "" : null;
+      HomeswiftSettings.roomMenu(selectRoom, { current: shared ?? "", rooms: names, keyboard, onChoose: async (room) => {
+        try {
+          // None is "" for a mirrored accessory (not the room its controller suggests), else cleared: as one tile's menu.
+          await api("/api/settings/accessories", { method: "PATCH", body: Object.fromEntries(settable().map((accessory) => [accessory.id, { room: room || (accessory.mirroredFrom ? "" : null) }])) });
+          setSelecting(false);
+          route();
+        } catch (e) { HomeswiftCommon.showAlert(e.message); }
+      } });
+    });
+    const selectDone = el("button", { type: "button", class: "primary", actionIcon: "check", text: t("Done"), onclick: () => setSelecting(false) });
+    const selectBar = el("div", { class: "wall-select-bar", role: "toolbar", "aria-label": t("Selected accessories"), hidden: true },
+      selectCount, selectSize, selectHide, selectRoom, selectDone);
+    function paintSelectBar() {
+      const count = selected.size, canSet = settable().length > 0;
+      selectCount.textContent = count ? tn("{n} accessory selected", "{n} accessories selected", count) : t("Choose the accessories to change");
+      selectSize.disabled = !count;
+      const show = canSet && settable().every((accessory) => accessory.hidden);
+      selectHide.textContent = show ? t("Show") : t("Hide");
+      selectHide.disabled = !canSet;
+      selectRoom.disabled = !canSet;
+    }
+    function setSelecting(on) {
+      selecting = on;
+      selected.clear();
+      if (on && editing) { editing = false; editSnapshot = null; cancelEdit.hidden = true; edit.textContent = t("Edit"); edit.classList.remove("primary"); edit.setAttribute("aria-pressed", "false"); }
+      selectButton?.setAttribute("aria-pressed", String(on));
+      selectButton?.classList.toggle("primary", on);
+      selectBar.hidden = !on;
+      paintSelectBar();
+      render();
+    }
+    const selectButton = isAdmin() ? el("button", { type: "button", actionIcon: "check", class: "accessories-select in-menu-on-phone", text: t("Select"), "aria-pressed": "false",
+      title: t("Choose several accessories to size, hide or move at once"), onclick: () => setSelecting(!selecting) }) : null;
+    // Escape leaves Select, as Done does (an open menu or dialog takes it first).
+    addEventListener("keydown", (event) => { if (event.key === "Escape" && selecting && !document.querySelector('dialog[open], [role="menu"]')) setSelecting(false); }, { signal: HomeswiftCommon.viewSignal() });
 
     const canSuggest = isAdmin() && window.HomeswiftChat?.available() && all.length;
 
@@ -6617,7 +7194,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const searchCount = (predicate) => all.filter((accessory) => predicate(accessory) && HomeswiftWidgets.searchText(accessory).includes(search.value.trim().toLowerCase())).length;
     /// Whether a search or a filter leaves out some of the wall: `arrange` packs what is left.
     const narrowed = () => Boolean(search.value.trim()) || activeFilters() > 0;
-    const activeFilters = () => Number(Boolean(from)) + Number(showHidden) + Number(noResponse) + Number(online) + chosen.bridge.size + chosen.type.size + chosen.zone.size;
+    const activeFilters = () => Number(Boolean(from)) + Number(showHidden) + Number(noResponse) + Number(pausedOnly) + Number(online) + chosen.bridge.size + chosen.type.size + chosen.zone.size;
     // A bridge, device type or Zone: a toggle in the address, counting what it would add with the other filters as they are.
     const matchesChoice = (accessory, key, value) => key === "zone" ? inZone(accessory, value) : key === "bridge" ? accessory.bridge === value : HomeswiftAdmin.hasCategory(accessory, value);
     // A toggle keeps the menu open: its ticks and counts follow the filters chosen.
@@ -6639,16 +7216,19 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     }
     paintFilters();
     filters.addEventListener("click", () => HomeswiftCommon.menu(filters, [
+      { section: t("State") },
       ...sources.map((source) => ({ label: t("Only from {source}", { source: t(source) }), count: () => searchCount((accessory) => accessory.mirroredFrom === source), checked: () => from === source,
         checkbox: true, toggle: true, keepOpen: true,
         icon: source === "Apple Home" ? el("img", { src: "/apple-home.png", width: 20, height: 20, alt: "" }) : null,
         onSelect: () => changeFilter("from", source, from !== source) })),
-      { label: t("Online"), icon: "check", tone: "ok", count: () => searchCount(answers), checked: () => online, checkbox: true, toggle: true, keepOpen: true, onSelect: () => changeFilter("online", "1", !online, ["unavailable"]) },
-      { label: t("No Response"), icon: "warning", tone: "error", count: () => searchCount((accessory) => !answers(accessory)), checked: () => noResponse, checkbox: true, toggle: true, keepOpen: true, onSelect: () => changeFilter("unavailable", "1", !noResponse, ["online"]) },
+      { label: t("Online"), icon: "check", tone: "ok", count: () => searchCount(answers), checked: () => online, checkbox: true, toggle: true, keepOpen: true, onSelect: () => changeFilter("online", "1", !online, ["unavailable", "paused"]) },
+      { label: t("No Response"), icon: "warning", tone: "error", count: () => searchCount(silent), checked: () => noResponse, checkbox: true, toggle: true, keepOpen: true, onSelect: () => changeFilter("unavailable", "1", !noResponse, ["online"]) },
+      { label: t("Paused"), icon: "pause", tone: "warn", count: () => searchCount((accessory) => accessory.paused), checked: () => pausedOnly, checkbox: true, toggle: true, keepOpen: true, onSelect: () => changeFilter("paused", "1", !pausedOnly, ["online"]) },
       ...(hiddenCount ? [{ label: t("Show hidden"), count: () => searchCount((accessory) => accessory.hidden), icon: "eye", tone: "warn", checked: () => showHidden, checkbox: true, toggle: true, keepOpen: true, onSelect: () => changeFilter("hidden", "1", !showHidden) }] : []),
-      ...(bridgeNames.length > 1 ? [{ separator: true }, ...bridgeNames.map((name) => choice("bridge", name, name, "bridge"))] : []),
-      ...(categories.length ? [{ separator: true }, ...categories.map((category) => choice("type", category, HomeswiftAdmin.categoryName(category), HomeswiftAdmin.deviceIcon(category)))] : []),
-      ...(zoneNames.length ? [{ separator: true }, ...zoneNames.map((name) => choice("zone", name, name, "grid"))] : []),
+      // Each kind of filter under a heading: a long menu read as one list otherwise.
+      ...(bridgeNames.length > 1 ? [{ separator: true }, { section: t("Bridges") }, ...bridgeNames.map((name) => choice("bridge", name, name, "bridge"))] : []),
+      ...(categories.length ? [{ separator: true }, { section: t("Device types") }, ...categories.map((category) => choice("type", category, HomeswiftAdmin.categoryName(category), HomeswiftAdmin.deviceIcon(category)))] : []),
+      ...(zoneNames.length ? [{ separator: true }, { section: t("Zones") }, ...zoneNames.map((name) => choice("zone", name, name, "grid"))] : []),
       { separator: true },
       { label: t("Clear filters"), clearFilters: true, icon: "restore", disabled: () => !search.value && activeFilters() === 0, onSelect: () => {
         search.value = "";
@@ -6661,12 +7241,21 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         } else filter();
       } },
     ]));
-    const more = menuButton(t("Accessory options"), () => [
-      { label: t("Create group"), icon: "group", onSelect: () => groupingControls.edit() },
-      { separator: true },
-      ...groupings.map(([value, label, icon]) => ({ label, icon, checked: layout.grouping === value, onSelect: () => setGrouping(value) })),
+    // Create group is a button of its own on wider windows, as Select is; a phone's bar keeps it in this menu.
+    const createGroupButton = el("button", { type: "button", actionIcon: "group", class: "accessories-create-group in-menu-on-phone", text: t("Create group"),
+      title: t("Put several accessories in one tile"), onclick: () => groupingControls.edit() });
+    // A separator never leads: on a wide window the menu may start with what follows one.
+    const leadingTrimmed = (items) => { while (items[0]?.separator) items.shift(); return items; };
+    const more = menuButton(t("Accessory options"), () => leadingTrimmed([
+      ...(HomeswiftCommon.phone.matches ? [{ label: t("Create group"), icon: "group", onSelect: () => groupingControls.edit() }] : []),
+      // Select is a toolbar button on wider windows; a phone's bar has no room for it.
+      ...(HomeswiftCommon.phone.matches && selectButton && accessories.length ? [{ label: selecting ? t("Done selecting") : t("Select"), icon: "check", onSelect: () => setSelecting(!selecting) }] : []),
+      ...(HomeswiftCommon.phone.matches ? [{ separator: true }, ...groupings.map(([value, label, icon]) => ({ label, icon, checked: layout.grouping === value, onSelect: () => setGrouping(value) }))] : []),
       // Widgets dropped on cells of their own: back to packing in the order.
-      ...(isAdmin() && Object.keys(placesOf()).length ? [{ separator: true }, { label: t("Pack the widgets together"), icon: "grid", onSelect: () => {
+      ...(isAdmin() && Object.keys(placesOf()).length ? [{ separator: true }, { label: t("Pack the widgets together"), icon: "grid", onSelect: async () => {
+        // The layout is everyone's (ui-layout.json): asked first, as nothing brings the places back.
+        if (!await HomeswiftCommon.confirmDialog(t("Every widget placed by hand on this wall goes back into order, for everyone who uses it."),
+          { title: t("Pack the widgets together?"), confirmLabel: t("Pack them"), confirmIcon: "grid", danger: true })) return;
         delete layout.positions[layout.grouping];
         save();
         render();
@@ -6686,8 +7275,11 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       ...(isAdmin() && rooms.length ? [{ separator: true }, { label: t("Zones…"), icon: "grid", onSelect: () => HomeswiftHomeLink.zones([...rooms], () => route()) },
         ...(homeLink.waiting ? [{ label: t("Link with Apple Home…"), icon: "link", onSelect: () => HomeswiftHomeLink.review(() => route()) }] : []),
         HomeswiftHomeLink.menuItem(homeLink)] : []),
-    ]);
+    ]));
     more.replaceChildren(HomeswiftCommon.icon("sliders"));
+    paintMore = () => { more.hidden = !HomeswiftCommon.phone.matches && !canSuggest && !(isAdmin() && (rooms.length || Object.keys(placesOf()).length)); };
+    paintMore();
+    HomeswiftCommon.phone.addEventListener("change", () => paintMore(), { signal: HomeswiftCommon.viewSignal() });
     more.classList.add("accessory-options-button");
 
     // Full screen: the address says it, so a reload or a tablet's bookmark keeps it; the browser's own full screen too
@@ -6717,12 +7309,16 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         page = Math.max(0, Math.min(pages.length - 1, index));
         content.scrollTo({ left: page * content.clientWidth });
       };
-      const dots = pages.map((section, index) => el("button", { type: "button", "aria-label": section.querySelector("h2")?.textContent || t("Page {n}", { n: index + 1 }),
-        onclick: () => go(index) }));
+      const pageName = (index) => pages[index]?.querySelector("h2")?.textContent || t("Page {n}", { n: index + 1 });
+      const dots = pages.map((section, index) => el("button", { type: "button", "aria-label": t("{name}, {n} of {total}", { name: pageName(index), n: index + 1, total: pages.length }),
+        title: pageName(index), onclick: () => go(index) }));
+      // Which page this is, in words over the dots: twenty dots alone do not say where the Kitchen is.
+      const shownName = el("span", { class: "wall-page-name", "aria-live": "polite" });
       const previous = el("button", { type: "button", class: "wall-step previous", "aria-label": t("Previous"), onclick: () => go(page - 1) }, HomeswiftCommon.icon("back"));
       const next = el("button", { type: "button", class: "wall-step next", "aria-label": t("Next"), onclick: () => go(page + 1) }, HomeswiftCommon.icon("forward"));
       const mark = () => {
         dots.forEach((dot, index) => dot.setAttribute("aria-current", String(index === page)));
+        shownName.textContent = t("{name} · {n} of {total}", { name: pageName(page), n: page + 1, total: pages.length });
         previous.disabled = page === 0;
         next.disabled = page === pages.length - 1;
       };
@@ -6731,7 +7327,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         if (now !== page) { page = now; mark(); }
       } : null;
       chrome.replaceChildren(exitButton, optionsButton,
-        ...(paged ? [previous, next, el("div", { class: "wall-dots", role: "group", "aria-label": t("Pages"), style: `--pages: ${dots.length}` }, dots)] : []));
+        ...(paged ? [previous, next, shownName, el("div", { class: "wall-dots", role: "group", "aria-label": t("Pages"), style: `--pages: ${dots.length}` }, dots)] : []));
       mark();
       if (paged) requestAnimationFrame(() => content.scrollTo({ left: page * content.clientWidth, behavior: "instant" }));
       wake();
@@ -6792,13 +7388,13 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     }
     render();
     const headline = () => !accessories.length ? "" : from ? t("{count} from {source}, which HomeKit has already. Changes here reach your devices.", { count: accessories.length, source: t(from) })
-      : servers === 1 ? t("{count} on one server, as the Home app sees them. Changes here reach your devices.", { count: accessories.length })
-      : t("{count} on {servers} servers, as the Home app sees them. Changes here reach your devices.", { count: accessories.length, servers });
+      : servers === 1 ? t("{count} on one bridge, as the Home app sees them. Changes here reach your devices.", { count: accessories.length })
+      : t("{count} on {servers} bridges, as the Home app sees them. Changes here reach your devices.", { count: accessories.length, servers });
     const head = pageHead(t("Accessories"), headline());
     const subtitle = head.querySelector(".who p") ?? el("p");
     show(main,
       head,
-      accessoriesBar(el("div", { class: "accessories-toolbar" }, search, filters, accessories.length ? edit : null, roomOrderButton, more),
+      accessoriesBar(el("div", { class: "accessories-toolbar" }, search, filters, accessories.length ? grouping : null, accessories.length ? cancelEdit : null, accessories.length ? edit : null, accessories.length && !fullScreen ? selectButton : null, !fullScreen ? createGroupButton : null, roomOrderButton, more),
         accessoryTabs("", accessories.length ? fullScreenButton : null, addButton)),
       note,
       // A first link to Apple Home waits for an administrator to review what it changes.
@@ -6806,7 +7402,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         el("span", { text: HomeswiftHomeLink.status(homeLink).text }),
         el("button", { type: "button", class: "primary", actionIcon: "link", text: t("Review"), onclick: () => HomeswiftHomeLink.review(() => route()) })) : null,
       homeLinkNotice,
-      accessories.length ? [content, none, fullScreen ? chrome : null] : el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("bulb")), el("p", { class: "muted", text: all.length ? t("Every accessory is hidden.") : t("No accessories yet. Plugins add them once they reach their devices.") }),
+      accessories.length ? [content, none, fullScreen ? chrome : selectBar] : el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("bulb")), el("p", { class: "muted", text: all.length ? t("Every accessory is hidden.") : t("No accessories yet. Plugins add them once they reach their devices.") }),
         !all.length && isAdmin() ? el("a", { class: "button primary", href: "/setup", actionIcon: "plus", text: t("Add accessories") }) : null));
   };
 
@@ -6837,6 +7433,23 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       : instance?.noneResponding ? t("None of its accessories responds: the log may say why.")
       : instance ? t("This connection is ready.") : block.system ? t("A block of the runtime itself.")
       : plugin ? t("It did not start: the log says why.") : t("No plugin compiled into this homeswift provides this platform.");
+    // Why it is failing, when its log says: the latest error in plain sight, how often since when, and the way to the
+    // lines around it. A refusal the bridge knows the remedy for (a device's new certificate) says it too.
+    const problemNote = (block, instance) => {
+      const problem = instance?.problem;
+      if (!problem) return null;
+      const when = (iso) => HomeswiftI18n.formatDate(new Date(iso), { hour: "2-digit", minute: "2-digit" });
+      const remedy = /certificate/i.test(problem.text) && /pinned/i.test(problem.text)
+        ? t("The device presented a new certificate, as it does after a reset or a replacement. If you did either, set it up again to trust it.") : null;
+      return el("div", { class: "card server vault-status attention plugin-problem", "data-state": "bad" },
+        el("div", { class: "server-head" }, tile("warning", "heat"),
+          el("div", { class: "who" },
+            el("strong", { text: t("Latest error, {time}", { time: when(problem.time) }) }),
+            el("div", { class: "muted", text: problem.count > 1 ? tn("{n} error since {since}", "{n} errors since {since}", problem.count, { since: when(problem.since) }) : t("Once so far") }))),
+        el("p", { class: "plugin-problem-text mono", text: problem.text }),
+        remedy ? el("p", { text: remedy }) : null,
+        el("div", { class: "actions" }, el("a", { class: "button", href: `/logs?plugin=${encodeURIComponent(block.slug)}&level=error`, actionIcon: "logs", text: t("Show its errors") })));
+    };
     const blockCard = (block) => {
       const plugin = byPlatform.get(block.platform), instance = running(block);
       const [state, kind] = blockState(block, plugin, instance);
@@ -6851,11 +7464,20 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
           block.childBridge ? el("span", { class: "pill child-bridge", text: t("Child bridge") }) : null),
         el("div", { class: "plugins-meta" }, el("span", { class: `plugins-state ${kind}`, text: state }),
           instance ? el("span", { class: "muted", text: tn("{n} accessory", "{n} accessories", instance.accessories) }) : null),
-        el("button", { class: "plugins-open", actionIcon: "open", text: t("Open"), onclick: open }));
+        // It opens the inspector beside the list, not a page: a chevron, and a name that says which.
+        el("button", { class: "plugins-open", actionIcon: "forward", text: t("Open"), "aria-label": t("Open {name}", { name: blockTitle(block) }), onclick: open }));
       return row;
     };
 
-    function inspect(block, trigger) {
+    // The inspector's plugin and tab in the address (?open=philips-hue&tab=events): a link or a reload opens it again.
+    const tabKeys = ["overview", "accessories", "settings", "events"];
+    const remember = (slugValue, index) => {
+      const next = new URLSearchParams(location.search);
+      if (slugValue) { next.set("open", slugValue); if (index) next.set("tab", tabKeys[index]); else next.delete("tab"); } else { next.delete("open"); next.delete("tab"); }
+      history.replaceState(history.state, "", `${location.pathname}${next.size ? `?${next}` : ""}`);
+      shownPath = location.pathname + location.search;
+    };
+    function inspect(block, trigger, firstTab = 0) {
       const plugin = byPlatform.get(block.platform), instance = running(block);
       const [state, kind] = blockState(block, plugin, instance);
       const content = el("section", { class: "plugins-panel-content", role: "tabpanel", id: "plugins-tab-content" });
@@ -6869,12 +7491,13 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         })));
       async function select(index) {
         const turn = ++generation;
+        remember(block.slug, index);
         [...nav.children].forEach((button, i) => { button.setAttribute("aria-selected", String(i === index)); button.tabIndex = i === index ? 0 : -1; });
         content.setAttribute("aria-labelledby", `plugins-tab-${index}`);
         content.replaceChildren(spinner());
         try {
           let children;
-          if (index === 0) children = [el("p", { text: noteFor(block, plugin, instance) }),
+          if (index === 0) children = [el("p", { text: noteFor(block, plugin, instance) }), problemNote(block, instance),
             el("div", { class: "plugins-facts" },
               el("div", {}, el("small", { text: t("Status") }), el("strong", { class: kind, text: state })),
               el("div", {}, el("small", { text: t("Accessories") }), el("strong", { text: String(instance?.accessories ?? 0) }))),
@@ -6885,7 +7508,18 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
             children = [el("p", { class: "muted", text: tn("{n} accessory", "{n} accessories", accessories.length) }),
               ...accessories.map((item) => el("button", { class: "plugins-accessory", onclick: (event) => HomeswiftSettings.openAccessory({ accessoryID: item.id, name: item.name, trigger: event.currentTarget }) },
                 tile(item.icon ?? "bulb", "grey"), el("strong", { text: item.name }), HomeswiftCommon.icon("forward")))];
-          } else if (index === 2) children = [actions()];
+          } else if (index === 2) {
+            // Its full Settings first, the rest after; Remove apart, in a danger group of its own, never beside
+            // Download diagnostics.
+            const all = actions();
+            const removeButton = [...all.children].find((node) => node.classList.contains("danger"));
+            removeButton?.remove();
+            const full = [...all.children].find((node) => node.getAttribute("href") === pluginSettings(block));
+            if (full) { full.textContent = t("Open full settings"); all.prepend(full); }
+            children = [all, removeButton ? el("div", { class: "plugins-danger", role: "group", "aria-labelledby": "plugins-danger-title" },
+              el("h3", { id: "plugins-danger-title", text: t("Danger zone") }),
+              el("p", { class: "muted", text: t("Removing it takes it out of config.json; its accessories leave the Home app.") }), removeButton) : null];
+          }
           else {
             const lines = await api(`/api/logs?plugin=${encodeURIComponent(block.name)}`);
             children = [el("div", { class: "plugins-events-head" }, el("h3", { text: t("Recent events") }),
@@ -6912,11 +7546,11 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const dialog = openSheet((dismiss) => el("div", { class: "plugins-panel" },
         el("div", { class: "plugins-panel-head" }, el("h2", { id: "plugins-panel-title", text: blockTitle(block) }),
           el("button", { class: "plugins-close", actionIcon: "close", "aria-label": t("Close"), onclick: () => dismiss() })), nav, content), "plugins-panel-title",
-        { returnFocus: trigger, onClose: () => { generation++; row?.classList.remove("selected"); if (trigger.isConnected) trigger.focus(); } });
+        { returnFocus: trigger, onClose: () => { generation++; row?.classList.remove("selected"); if (location.pathname === "/plugins") remember(null); if (trigger.isConnected) trigger.focus(); } });
       dialog.classList.add("plugins-inspector");
       // Navigation links leave the overlay before the router renders the next view.
       dialog.addEventListener("click", (event) => { if (event.target.closest("a[href]")) dialog.close(); });
-      select(0);
+      select(firstTab);
     }
 
     /// What a card whose account Needs Authorization offers first: its Setup, in a sheet over the list.
@@ -6938,26 +7572,9 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         instance && !instance.paused ? { label: t("Pause"), icon: "pause", onSelect: () => toggle(true) } : null,
         instance?.paused ? { label: t("Resume"), icon: "play", onSelect: () => toggle(false) } : null,
         plugin ? { label: t("Download diagnostics"), icon: "download", onSelect: () => downloadDiagnostics(`/api/diagnostics/plugins/${encodeURIComponent(block.platform)}/${encodeURIComponent(block.name ?? block.platform)}`) } : null,
-        { label: t("Remove"), icon: "trash", danger: true, onSelect: () => removeBlock(block) },
+        { label: t("Remove"), icon: "trash", danger: true, onSelect: () => removeBlock(block, undefined, instance?.accessories ?? 0) },
       ];
     }
-
-    // The plugins compiled in, each a card with what the search and the orders read.
-    const catalogEntries = plugins.plugins.map((plugin) => {
-      const used = plugins.blocks.some((block) => block.platform === plugin.platform);
-      const card = el("div", { class: "card server catalog" },
-        el("div", { class: "server-head" }, tile(plugin.icon ?? "plugin", "orange"),
-          // Under its name, what it brings (`HomeswiftPlugin.summary`, in the catalogs).
-          el("div", { class: "who" }, el("strong", { text: plugin.name }), plugin.summary ? el("div", { class: "muted", text: t(plugin.summary) }) : null),
-          used ? el("span", { class: "pill status standby", text: t("In use [used]") }) : null),
-        el("div", { class: "actions" }, plugin.hasPages
-          // A plugin with its own page sets itself up there (pairing a TV, finding lights), as Homebridge's
-          // custom UIs do: Add writes an empty block and opens the page. Plain buttons: a list of them, all orange,
-          // would leave the page no primary action.
-          ? el("button", { actionIcon: "plus", text: used ? t("Add another") : t("Add"), onclick: (event) => addWithPage(plugin, event.currentTarget) })
-          : el("a", { class: "button", actionIcon: "plus", href: `/plugins/add/${encodeURIComponent(plugin.platform)}`, text: used ? t("Add another") : t("Add") })));
-      return { card, name: plugin.name, text: [plugin.name, plugin.platform, plugin.summary, plugin.summary && t(plugin.summary)].filter(Boolean).join(" "), used };
-    });
 
     async function addWithPage(plugin, button) {
       button.disabled = true;
@@ -6971,10 +7588,6 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       }
     }
 
-    const available = finder({ grid: el("div", { class: "grid plugin-catalog" }), param: "sort", entries: catalogEntries,
-      orders: [["name", t("Name A–Z"), () => 0], ["used", t("In use first"), (a, b) => Number(b.used) - Number(a.used)]],
-      placeholder: t("Search plugins"), sortLabel: t("Sort plugins"), empty: t("No plugin matches the search."),
-      counted: (shown, total) => t("{shown} of {total} plugins", { shown, total }) });
     const list = el("div", { class: "plugins-list" });
     const custom = plugins.blocks.filter((block) => !block.system).sort((a, b) => {
       const order = (block) => ({ away: 0, paused: 1, on: 2, standby: 3 })[blockState(block, byPlatform.get(block.platform), running(block))[1]];
@@ -6999,13 +7612,10 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       });
       sheet?.count(filter === "all" ? 0 : 1);
     }
-    const add = el("button", { class: "primary", actionIcon: "plus", text: t("Add a plugin"), onclick: () => {
-      const dialog = openSheet((dismiss) => el("div", { class: "plugins-panel" },
-        el("div", { class: "plugins-panel-head" }, el("h2", { id: "plugins-catalog-title", text: t("Add a plugin") }),
-          el("button", { class: "plugins-close", actionIcon: "close", "aria-label": t("Close"), onclick: () => dismiss() })), ...available), "plugins-catalog-title");
-      dialog.classList.add("plugins-inspector");
-      dialog.addEventListener("click", (event) => { if (event.target.closest("a[href]")) dialog.close(); });
-    } });
+    // The same picker as Setup's: a plugin with pages of its own sets itself up there (pairing a TV, finding lights),
+    // as Homebridge's custom UIs do, the others on their Add page.
+    const add = el("button", { class: "primary", actionIcon: "plus", text: t("Add a plugin"), onclick: (event) => HomeswiftSetup.pickPlugin(plugins, event.currentTarget, {
+      onPick: (plugin) => plugin.hasPages ? addWithPage(plugin, add) : navigate(`/plugins/add/${encodeURIComponent(plugin.platform)}`) }) });
     // A phone (as the Logs page): one glass bar above the tab bar, the search, Filters (the states in a sheet over the
     // bar, a badge while one is chosen) and a round Add; the toolbar leaves the card for the page to be fixed there.
     const phone = HomeswiftCommon.phone;
@@ -7033,26 +7643,45 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         el("div", { class: "card plugins-list" }, ...builtIn.map(blockCard))) : null);
     placeToolbar();
     render();
+    const asked = new URLSearchParams(location.search);
+    const opened = asked.get("open") && plugins.blocks.find((block) => block.slug === asked.get("open"));
+    const opener = opened && main.querySelector(`.plugins-row[data-plugin="${CSS.escape(opened.slug)}"] .plugins-open`);
+    if (opener) inspect(opened, opener, Math.max(0, tabKeys.indexOf(asked.get("tab"))));
   };
 
   /// A block's state pill: its label and tone.
   /// A block as the pages name it: a built-in block still under its platform's name reads as words ("HomeswiftMatter" is
   /// Homeswift Matter); any other, its own name.
   const builtInTitles = { HomeswiftUI: "Homeswift UI", HomeswiftMatter: "Homeswift Matter", HomeswiftAiKit: "Homeswift AI Kit" };
+  /// Whether a plugin's latest error (the Plugins list's `problem`) is a problem now: three or more in the window, or
+  /// the latest within the last half hour.
+  const failingNow = (problem) => Boolean(problem) && (problem.count >= 3 || Date.now() - Date.parse(problem.time) < 30 * 60_000);
   const blockTitle = (block) => (block.name === block.platform && builtInTitles[block.platform]) || block.name;
   /// Running is green only when its devices can work: an account that Needs Authorization says what it needs ("Needs
   /// sign-in"), and a plugin none of whose accessories responds says so.
   const blockState = (block, plugin, instance) => block.system ? [t("Built in"), "standby"] : instance?.paused ? [t("Paused"), "paused"]
     : instance?.needsAuthorization ? [HomeswiftSetup.accountState(plugin?.accountAuthorization) ?? t("Needs setup"), "away"]
     : instance?.noneResponding ? [t("Not responding"), "away"]
+    // Running, but its log says something keeps failing (a sign-in refused, a device it cannot reach): errors again
+    // and again, or one in the last half hour. One or two long ago stay in its inspector, not on its state.
+    : failingNow(instance?.problem) ? [t("Errors in its log"), "away"]
     : instance ? [t("Running"), "on"] : plugin ? [t("Not running"), "away"] : [t("No plugin"), "away"];
 
-  /// Takes a block out of config.json, after asking: its accessories leave the Home app.
-  async function removeBlock(block, after = () => route()) {
+  /// Takes a block out of config.json, after asking: its accessories leave the Home app. `accessories`, how many it
+  /// has: the question says it, and past a handful the plugin's name must be typed, as Reset pairings asks for the bridge's.
+  async function removeBlock(block, after = () => route(), accessories = null) {
     // The vault's entries the plugin wrote (its sign-ins, its tokens) stay unless asked: added again, it finds them.
     const entries = block.vaultEntries ?? 0;
-    const answer = await HomeswiftCommon.confirmDialog(t("Remove \"{name}\" from config.json? Its accessories leave the Home app.", { name: block.name }),
-      entries ? { toggle: { label: tn("Also delete its vault entry", "Also delete its {n} vault entries", entries), help: t("The sign-ins and tokens it kept. Left there, adding it again finds them.") } } : {});
+    // From its Settings page, which has not loaded the accessories: counted now.
+    accessories ??= await api("/api/accessories").then((list) => list.filter((one) => one.platform === block.platform && one.platformName === block.name).length).catch(() => 0);
+    const message = accessories
+      ? tn("Its accessory leaves the Home app, with its room, scenes and automations there. config.json is backed up first.",
+        "Its {n} accessories leave the Home app, with their rooms, scenes and automations there. config.json is backed up first.", accessories)
+      : t("It leaves config.json, which is backed up first.");
+    const answer = await HomeswiftCommon.confirmDialog(message, {
+      title: t("Remove {name}?", { name: block.name }), confirmLabel: t("Remove"), confirmIcon: "trash", danger: true,
+      typed: accessories > 5 ? block.name : null,
+      ...(entries ? { toggle: { label: tn("Also delete its vault entry", "Also delete its {n} vault entries", entries), help: t("The sign-ins and tokens it kept. Left there, adding it again finds them.") } } : {}) });
     if (!answer) return;
     const vault = answer.checked ? "?vault=true" : "";
     try { await api(`/api/config/platforms/${block.index}${vault}`, { method: "DELETE" }); leaveGuard = null; after(); } catch (e) { HomeswiftCommon.showAlert(e.message); }
@@ -7279,7 +7908,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     revert.addEventListener("click", () => { if (isNew) { navigate("/plugins"); return; } leaveGuard = null; route(); });
 
     const [state, kind] = isNew ? [t("New"), "standby"] : blockState(block, plugin, instance);
-    leaveGuard = async () => !dirty() || isNew || await HomeswiftCommon.confirmDialog(t("Leave without saving your changes?"));
+    leaveGuard = async () => !dirty() || isNew || await HomeswiftCommon.confirmDialog(t("Leave without saving your changes?"), { title: t("Unsaved changes"), confirmLabel: t("Discard changes"), cancelLabel: t("Keep editing"), confirmIcon: "trash", danger: true });
     leaveGuard.quiet = () => isNew || !dirty();
     show(main,
       ...(frame ?? [breadcrumb([t("Plugins"), "/plugins"], [blockTitle(block), isNew ? "/plugins" : settingsLink(block)], [isNew ? t("Add") : t("Settings")]),
@@ -7385,8 +8014,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const editor = el("details", { class: "more budget-editor" },
       el("summary", { text: t("Edit the budgets") }),
       el("div", { class: "fields" }, limits.map(([key, label]) => el("label", { class: "field" }, el("span", { class: "field-title", text: label }), inputs[key]))),
-      el("div", { class: "actions" }, budgetMessage, el("button", { actionIcon: "check", class: "primary", text: t("Save the budgets"), onclick: async () => {
-        if (dirty() && !await HomeswiftCommon.confirmDialog(t("The form below has other unsaved changes: save them with the budgets?"))) return;
+      el("div", { class: "actions" }, budgetMessage, el("button", { actionIcon: "check", text: t("Save the budgets"), onclick: async () => {
+        if (dirty() && !await HomeswiftCommon.confirmDialog(t("The form below has other unsaved changes: save them with the budgets?"), { title: t("Save the other changes too?"), confirmLabel: t("Save both") })) return;
         const budget = {};
         for (const [key] of limits) if (inputs[key].value !== "" && Number(inputs[key].value) > 0) budget[key] = Number(inputs[key].value);
         const value = formValue();
@@ -7424,7 +8053,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   async function assistantPage(main, subnav) {
     const plugins = await api("/api/plugins");
     const entry = plugins.blocks.find((one) => one.platform === "HomeswiftAiKit");
-    const head = pageHead(t("Settings"), t("The Assistant: its provider, model and key, whether the provider answers, what it costs, and its budgets."));
+    const head = pageHead(t("Assistant"), t("The Assistant: its provider, model and key, whether the provider answers, what it costs, and its budgets."));
     if (!entry) {
       show(main, head, subnav, el("section", { class: "card assistant-welcome" },
         el("span", { class: "tile tone-ai", "aria-hidden": "true" }, sparkle()),
@@ -7452,7 +8081,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const card = el("details", { class: "card describe-setup hidden" });
     api("/api/assistant").then((state) => { if (state && state.enabled) card.classList.remove("hidden"); }).catch(() => {});
     const request = el("textarea", { class: "short", rows: 3, placeholder: t("What should {plugin} do? For example: \"add my second light at 192.168.1.40, and poll every 5 seconds\".", { plugin: pluginName }), "aria-label": t("Your setup, in your words") });
-    const ask = el("button", { actionIcon: "sparkle", class: "primary", text: t("Suggest") });
+    // One primary per view: the form's Save. The Assistant's buttons here are plain ones.
+    const ask = el("button", { actionIcon: "sparkle", text: t("Suggest") });
     const result = el("div", { class: "describe-result" });
     ask.addEventListener("click", async () => {
       if (!request.value.trim()) { request.focus(); return; }
@@ -7470,7 +8100,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
           changed ? el("pre", { class: "diff" }, lines.map((line) => el("span", { class: `diff-${line.kind}`, text: `${line.kind === "add" ? "+ " : line.kind === "remove" ? "- " : "  "}${line.text}\n` })))
             : el("p", { class: "muted", text: t("No change to the block.") }),
           changed ? el("div", { class: "actions" },
-            el("button", { actionIcon: "check", class: "primary", text: t("Use it"), onclick: () => { use(after); result.replaceChildren(el("p", { class: "ok", text: t("In the form: review it, then Save.") })); } }),
+            el("button", { actionIcon: "check", text: t("Use it"), onclick: () => { use(after); result.replaceChildren(el("p", { class: "ok", text: t("In the form: review it, then Save.") })); } }),
             el("button", { actionIcon: "close", text: t("Discard"), onclick: () => result.replaceChildren() })) : null,
           el("p", { class: "muted", text: t("Written by {model}. Passwords and tokens never reach it; check addresses and names before saving.", { model: reply.model }) })].filter(Boolean));
       } catch (e) {
@@ -7635,14 +8265,29 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     if (!apps || (!apps.mcp && !apps.apps.length)) return null;
     const when = (iso) => iso ? HomeswiftI18n.formatDate(new Date(iso), { dateStyle: "medium", timeStyle: "short" }) : t("Never");
     const scopes = { read: t("Read"), control: t("Control"), admin: t("Admin") };
+    // An app that signed in again leaves its earlier grant behind (three identical Admin rows for one claude.ai): the
+    // older ones, and any grant unused for two months, say so, so they can go.
+    const lastUsed = (app) => app.lastUsed ? Date.parse(app.lastUsed) : 0;
+    const newest = new Map();
+    for (const app of apps.apps) {
+      const key = `${app.client}\u0000${app.redirect ?? ""}`;
+      if (!newest.has(key) || lastUsed(app) > lastUsed(newest.get(key))) newest.set(key, app);
+    }
+    const staleNote = (app) => {
+      const latest = newest.get(`${app.client}\u0000${app.redirect ?? ""}`);
+      if (latest && latest !== app) return t("An older grant: {client} connected again since. Disconnect this one.", { client: app.client });
+      if (Date.now() - lastUsed(app) > 60 * 86_400_000) return app.lastUsed ? t("Not used for over two months.") : t("Never used.");
+      return null;
+    };
     const rows = apps.apps.map((app) => el("div", { class: "server-head connected-app" },
       tile("key", app.scope === "admin" ? "orange" : "teal"),
       el("div", { class: "who" }, el("strong", { text: app.client }),
-        el("div", { class: "muted", text: app.redirect ? t("{address} · last used {when}", { address: app.redirect, when: when(app.lastUsed) }) : t("Last used {when}", { when: when(app.lastUsed) }) })),
+        el("div", { class: "muted", text: app.redirect ? t("{address} · last used {when}", { address: app.redirect, when: when(app.lastUsed) }) : t("Last used {when}", { when: when(app.lastUsed) }) }),
+        staleNote(app) ? el("div", { class: "warning connected-app-stale", text: staleNote(app) }) : null),
       el("span", { class: app.scope === "admin" ? "pill status admin" : "pill status standby", text: scopes[app.scope] || app.scope }),
       menuButton(t("Actions for {name}", { name: app.client }), () => [
         { label: t("Disconnect"), icon: "trash", danger: true, onSelect: async () => {
-          if (!await HomeswiftCommon.confirmDialog(t("Disconnect {name}? It is refused at once and must sign in again.", { name: app.client }))) return;
+          if (!await HomeswiftCommon.confirmDialog(t("Disconnect {name}? It is refused at once and must sign in again.", { name: app.client }), { title: t("Disconnect {name}?", { name: app.client }), confirmLabel: t("Disconnect"), confirmIcon: "close", danger: true })) return;
           try { await api(`/api/account/apps/${encodeURIComponent(app.id)}`, { method: "DELETE" }); route(); } catch (e) { HomeswiftCommon.showAlert(e.message); }
         } },
       ])));
@@ -7822,11 +8467,11 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const lastAdmin = user.admin && admins < 2;
       const actions = menuButton(t("Actions for {name}", { name: user.name }), () => [
         { label: t("Edit"), icon: "edit", onSelect: () => openForm(user, actions) },
-        user.you ? { label: t("Your account"), icon: "user", href: "/account" } : null,
+        user.you ? { label: t("Account"), icon: "user", href: "/account" } : null,
         lastAdmin ? null : { label: user.you ? t("Remove your account") : t("Remove"), icon: "trash", danger: true, onSelect: async () => {
           const names = { name: user.name, username: user.username };
           if (!await HomeswiftCommon.confirmDialog(user.you ? t("Remove {name} ({username})? They are signed out at once. That is you: this browser is signed out too.", names)
-            : t("Remove {name} ({username})? They are signed out at once.", names))) return;
+            : t("Remove {name} ({username})? They are signed out at once.", names), { title: t("Remove {name}?", { name: user.name }), confirmLabel: t("Remove"), confirmIcon: "trash", danger: true })) return;
           try { await api(`/api/users/${encodeURIComponent(user.username)}`, { method: "DELETE" }); if (user.you) await loadAuth(); else route(); } catch (e) { HomeswiftCommon.showAlert(e.message); }
         } },
       ]);
@@ -7916,7 +8561,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
           el("span", { class: expired ? "pill status bad" : "muted", text: expired ? t("Expired") : "" }),
           menuButton(t("Actions for the token {name}", { name: token.name }), () => [
             { label: t("Revoke"), icon: "trash", danger: true, onSelect: async () => {
-              if (!await HomeswiftCommon.confirmDialog(t("Revoke the token “{name}”? Scripts using it are refused at once.", { name: token.name }))) return;
+              if (!await HomeswiftCommon.confirmDialog(t("Revoke the token “{name}”? Scripts using it are refused at once.", { name: token.name }), { title: t("Revoke the token?"), confirmLabel: t("Revoke"), confirmIcon: "trash", danger: true })) return;
               try { await api(`/api/tokens/${encodeURIComponent(token.id)}`, { method: "DELETE" }); route(); } catch (e) { HomeswiftCommon.showAlert(e.message); }
             } },
           ])));
@@ -8080,7 +8725,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
             t("How the log, the History and other moments show. Tariffs, Automations and schedules are always set in Home Time."))));
     }
     draw();
-    show(main, pageHead(t("Appearance"), t("How the web UI looks for you, on every browser you sign in to.")), body, message);
+    show(main, pageHead(t("Appearance"), t("How the web UI looks for you, on every browser you sign in to. Each choice applies and is saved as you make it; Your house waits for its Save.")), body, message);
   };
 
   /// An image as base64 JPEG, at most 2560 pixels on its long side: a photo from a phone is several MB.
@@ -8221,7 +8866,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     // The card's glass would hold a fixed bar inside it: on a phone the bar goes after the card.
     const placeBar = () => { if (phone.matches) card.after(bar); else card.prepend(bar); };
     show(main,
-      pageHead(t("Settings"), t("The whole config.json. Saving validates it, keeps a backup of the previous file (the last 20 under backups/), and applies it at once.")),
+      pageHead(t("Config"), t("The whole config.json. Saving validates it, keeps a backup of the previous file (the last 20 under backups/), and applies it at once.")),
       subnav, card);
     placeBar();
     phone.addEventListener("change", placeBar, { signal: HomeswiftCommon.viewSignal() });
@@ -8244,16 +8889,23 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   /// What the data is about, one menu: everything (`everything` names it); the bridges, every bridge's own lines
   /// (`allBridges`) or one's; or one accessory, grouped by plugin. Values: "", "bridge:all", "bridge:<device ID>",
   /// "accessory:<id>". `changed` runs on a choice; `source()` reads it as a kind and a value.
+  /// An accessory's name in a list, with its room (else its model) when another accessory has the same name: two
+  /// "Motion sensor" rows tell apart.
+  function distinctName(accessory, accessories) {
+    const twin = accessories.some((other) => other !== accessory && other.name === accessory.name);
+    const extra = twin ? accessory.room || accessory.model : null;
+    return extra ? `${accessory.name} · ${extra}` : accessory.name;
+  }
   function sourceFilter(accessories, bridges, initial, { label, everything, allBridges = false, plugins = [], changed }) {
     const option = (value, text) => el("option", { value, text, selected: value === initial });
     const picker = el("select", { class: `popup ${initial ? "chosen" : ""}`, "aria-label": label },
       option("", everything),
       bridges.length ? el("optgroup", { label: t("Bridges") }, allBridges ? option("bridge:all", t("Bridges only")) : null,
-        bridges.map((bridge) => option(`bridge:${bridge.deviceId}`, bridge.external ? t("{name} · its own server", { name: bridge.name }) : bridge.childBridge ? t("{name} · child bridge", { name: bridge.name }) : bridge.name))) : null,
+        bridges.map((bridge) => option(`bridge:${bridge.deviceId}`, bridge.external ? t("{name} · paired on its own", { name: bridge.name }) : bridge.childBridge ? t("{name} · child bridge", { name: bridge.name }) : bridge.name))) : null,
       // A plugin's own lines: its pairing, its devices and clouds, its errors (the lines it writes, labelled with its name).
       plugins.length ? el("optgroup", { label: t("Plugins") }, plugins.map((plugin) => option(`plugin:${plugin.name}`, plugin.name))) : null,
       groupByPlugin(accessories).map(([name, list]) => el("optgroup", { label: name },
-        list.map((accessory) => option(`accessory:${accessory.id}`, accessory.name)))));
+        list.map((accessory) => option(`accessory:${accessory.id}`, distinctName(accessory, accessories))))));
     picker.addEventListener("change", () => { picker.classList.toggle("chosen", Boolean(picker.value)); changed(); });
     return {
       picker,
@@ -8367,6 +9019,10 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         button.disabled = count === 0 && level !== "trace" && level !== logState.level;
         button.title = button.disabled ? t("No log lines match the current search.") : "";
       }
+      // All differs from Info only by the debug and trace lines: while there are none it is the same list, and goes.
+      const all = levels.children[levelChoices.findIndex(([level]) => level === "trace")];
+      const info = levels.children[levelChoices.findIndex(([level]) => level === "info")];
+      if (all && info) all.hidden = logState.level !== "trace" && all.querySelector(".log-level-count")?.textContent === info.querySelector(".log-level-count")?.textContent;
     };
     logState.updateCounts = updateLevelCounts;
     logState.reload = load;
@@ -8383,7 +9039,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       if (!keep) logState.window = windowSize();
       const from = Math.max(0, shown.length - logState.window);
       earlierLines.textContent = tn("Show {n} earlier line", "Show {n} earlier lines", Math.min(from, windowSize()));
-      output.replaceChildren(...(shown.length ? [from ? earlierLines : null, ...shown.slice(from).map(lineNode)].filter(Boolean)
+      output.replaceChildren(...(shown.length ? [from ? earlierLines : null, ...foldedNodes(shown.slice(from))].filter(Boolean)
         : [el("p", { class: "muted empty-log", text: t("No line matches.") })]));
       count.textContent = logState.capped ? tn("{shown} of {n} line (the latest of the range)", "{shown} of {n} lines (the latest of the range)", logState.lines.length, { shown: shown.length })
         : tn("{shown} of {n} line", "{shown} of {n} lines", logState.lines.length, { shown: shown.length });
@@ -8424,8 +9080,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
 
     // A time range (HomeswiftCommon.rangeControl): the latest lines from memory, or a span from the log the bridge keeps on disk
     // (rotated, a week at most). A span that ends now keeps following; one in the past stays as it is.
-    const range = HomeswiftCommon.rangeControl(params, { presets: [["latest", t("Latest lines")], ["1h", t("1 hour")], ["6h", t("6 hours")], ["24h", t("24 hours")],
-      ["today", t("Today")], ["yesterday", t("Yesterday")], ["7d", t("7 days")]], fallback: "latest", earliestDays: 7, changed: () => { histogram.pick(null); load(); } });
+    const range = HomeswiftCommon.rangeControl(params, { presets: HomeswiftCommon.rangePresets({ before: [["latest", t("Latest lines")]] }), fallback: "latest", earliestDays: 7, changed: () => { histogram.pick(null); load(); } });
     // The range at a glance (HomeswiftCommon.timeHistogram): each hour's lines at the levels shown, errors at their foot.
     // A span picked on it is what is read from the log on disk and shown; Whole range goes back.
     let counted = { levels: [], hours: [], from: null, to: null };
@@ -8526,8 +9181,11 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     // read them, after the latest lines moved on. Off, only the lines in memory have them. Shown when the bridge
     // keeps a log on disk.
     const saveDetails = el("input", { type: "checkbox" });
-    const saveToggle = el("label", { class: "toggle compact hidden save-payloads", title: t("Keep each line's JSON payload in the log on disk, secrets masked, so you and the Assistant can read it later. Off: only the latest lines, in memory, have it.") },
-      el("span", { class: "switch" }, saveDetails, el("span")), el("span", { text: t("Save payloads") }));
+    // A setting of the bridge, not a way of looking at the log: under the log, marked so, with what it does in view.
+    const saveToggle = el("div", { class: "card log-setting hidden", role: "group", "aria-label": t("Log setting") },
+      el("label", { class: "toggle" }, el("span", { class: "switch" }, saveDetails, el("span")),
+        el("span", {}, el("span", { class: "field-title" }, t("Save payloads"), " ", el("span", { class: "pill", text: t("Setting") })),
+          el("span", { class: "help", text: t("Keep each line's JSON payload in the log on disk, secrets masked, so you and the Assistant can read it later. Off: only the latest lines, in memory, have it.") }))));
     api("/api/logs/settings").then((settings) => {
       if (!settings.available) return;
       saveDetails.checked = settings.saveDetails;
@@ -8577,16 +9235,14 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const chosen = range.span();
       const query = new URLSearchParams();
       if (chosen) { query.set("from", chosen[0].toISOString()); if (chosen[1]) query.set("to", chosen[1].toISOString()); }
-      // A phone keeps its bar short: the count, Copy and Save payloads are here rather than in it.
-      const saving = phone.matches && !saveToggle.classList.contains("hidden");
+      // A phone keeps its bar short: the count and Copy are here rather than in it.
       return [
         phone.matches ? { heading: count.textContent, live: count } : null,
         phone.matches ? { label: t("Copy the lines shown"), icon: "copy", onSelect: () => copyLines().catch((e) => HomeswiftCommon.showAlert(e.message)) } : null,
-        saving ? { label: t("Save payloads"), icon: "archive", toggle: true, checkbox: true, checked: saveDetails.checked, onSelect: () => { saveDetails.checked = !saveDetails.checked; saveDetails.dispatchEvent(new Event("change")); } } : null,
         phone.matches ? { separator: true } : null,
         { label: chosen ? t("Download this range") : t("Download the whole log"), icon: "download", href: `/api/logs/download${query.size ? `?${query}` : ""}` },
         { label: t("Empty the log…"), icon: "trash", danger: true, onSelect: async () => {
-          if (!await HomeswiftCommon.confirmDialog(t("Empty the log? Every line goes, in memory and the files kept on disk (up to a week). This cannot be undone."))) return;
+          if (!await HomeswiftCommon.confirmDialog(t("Empty the log? Every line goes, in memory and the files kept on disk (up to a week). This cannot be undone."), { title: t("Empty the log?"), confirmLabel: t("Empty the log"), confirmIcon: "trash", danger: true })) return;
           try { await api("/api/logs/truncate", { method: "POST", body: {} }); await load(); } catch (e) { HomeswiftCommon.showAlert(e.message); }
         } },
       ];
@@ -8622,12 +9278,27 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       setFollowing: (on) => { follow.checked = on; follow.dispatchEvent(new Event("change")); } });
     followUI.button.classList.add("log-follow-button");
     follow.addEventListener("change", followUI.paint);
+    // A phone reading back through the log (scrolling up, away from the newest) tucks the tab bar away and lowers the
+    // page's bar into its place, as the Accessories wall does going down: more lines in sight. Back at the newest, or
+    // scrolling down, they return.
+    if (phone.matches) {
+      const root = document.documentElement, signal = HomeswiftCommon.viewSignal();
+      let last = scrollY;
+      addEventListener("scroll", () => {
+        const y = scrollY;
+        if (Math.abs(y - last) < 8) return;
+        const busy = document.activeElement?.closest?.(".phone-bar, .tabbar") || document.querySelector("dialog[open], .mobile-nav-panel:not([hidden])");
+        root.classList.toggle("chrome-tucked", y < last && !followUI.atEnd() && !busy);
+        last = y;
+      }, { passive: true, signal });
+      signal.addEventListener("abort", () => root.classList.remove("chrome-tucked"), { once: true });
+    }
     logState.showLatest = followUI.showLatest;
     actions.classList.add("bar-button");
     doctor.button.classList.add("bar-button");
     const bar = el("div", { class: "editor-bar log-action-bar phone-bar" }, count, el("span", { class: "spacer" }), filters.button, followUI.button, doctor.button, copy,
       el("label", { class: "toggle compact log-follow" }, el("span", { class: "switch" }, follow, el("span")), el("span", { text: t("Follow") })),
-      saveToggle, actions);
+      actions);
     const card = el("div", { class: "card log-card" }, panel, bar, histogramHead, followUI.latest, output);
     for (const [control, kind] of [[levels, "click"], [range.control, "change"], [histogram.element, "change"], [sources.picker, "change"], [clear, "click"]]) control.addEventListener(kind, () => setTimeout(showFilterCount));
     // The text filter stays in reach: in the phone's bar, beside the levels elsewhere.
@@ -8640,7 +9311,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     show(main,
       pageHead(t("Logs"), t("This homeswift's log, live, and up to a week back.")),
       card,
-      doctor.card);
+      doctor.card,
+      saveToggle);
     await load();
   };
 
@@ -8691,13 +9363,30 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   }
   /// A line; one whose JSON payload was taken out (its text shows `{…} 1.4 KB`) has a JSON button that shows the
   /// payload under it, formatted. It stays open while the filters draw the lines again.
-  function lineNode(line) {
+  /// Whether two lines say the same thing (the same source, level and words, no payload): a run of them is one line
+  /// that counts them, so a message repeated every few seconds does not push the others out of the window.
+  const sameLine = (a, b) => a && b && !a.details && !b.details && a.label === b.label && a.level === b.level && a.text === b.text;
+  /// The lines' nodes, each run of the same line folded into its last.
+  function foldedNodes(lines) {
+    const runs = [];
+    for (const line of lines) if (sameLine(runs.at(-1)?.at(-1), line)) runs.at(-1).push(line); else runs.push([line]);
+    return runs.map((run) => lineNode(run.at(-1), run));
+  }
+  /// A run's count beside its words, its first and last time in the title.
+  function repeatBadge(run) {
+    const first = run[0], last = run.at(-1);
+    const when = (line) => isNaN(line.date) ? line.time : timeFormat.format(line.date);
+    return el("span", { class: "log-repeats", text: t("×{n}", { n: run.length }), title: t("{n} times, from {from} to {to}", { n: run.length, from: when(first), to: when(last) }) });
+  }
+  function lineNode(line, run = [line]) {
     const time = isNaN(line.date) ? line.time : timeFormat.format(line.date);
     const text = el("span", { class: "text", text: line.text });
     const node = el("div", { class: `log-line ${line.level}` },
       el("time", { text: time, title: line.time, dateTime: line.time }),
       el("span", { class: "label", text: line.label, title: line.label }),
       text);
+    node.logRun = run;
+    if (run.length > 1) text.prepend(repeatBadge(run), " ");
     if (!line.details) return node;
     const toggle = el("button", { type: "button", class: "log-details-toggle", actionIcon: "code", text: "JSON", title: t("Show the payload") });
     const show = () => {
@@ -8730,7 +9419,10 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     // Follow only when the reader is at the bottom: scrolling up to read stops it without a click.
     const atBottom = logState.atEnd();
     $(".empty-log", output)?.remove();
-    output.append(lineNode(line));
+    // The same line again: the last one drawn counts it, rather than a copy under it.
+    const lastNode = output.lastElementChild;
+    if (lastNode?.logRun && sameLine(lastNode.logRun.at(-1), line)) lastNode.replaceWith(lineNode(line, [...lastNode.logRun, line]));
+    else output.append(lineNode(line));
     // The page stays the size of its window: the oldest drawn go once newer ones come (Show earlier draws them again).
     const drawn = output.querySelectorAll(":scope > .log-line");
     for (let extra = drawn.length - Math.min(logState.window ?? logState.cap, logState.cap), index = 0; index < extra; index++) drawn[index].remove();
@@ -8771,7 +9463,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     main.classList.add("dash-grid", "energy-page");
     // Edit, as on Status: the units moved, removed and added back, saved for this user (`energyPage`).
     const footer = el("footer", { class: "page-foot status-footer" },
-      el("button", { type: "button", class: "link", "aria-label": t("Edit the Energy page"), onclick: () => editor.enter() },
+      el("button", { type: "button", class: "link", "aria-label": t("Edit the Energy page"), "aria-keyshortcuts": "E", onclick: () => editor.enter() },
         HomeswiftCommon.icon("edit"), el("span", { text: t("Edit") })), assistantBesideEdit());
     show(main, head, nav, footer);
     const sections = new Map();
@@ -8812,12 +9504,61 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   views.import = (main) => window.HomeswiftImport.view(main);
   views.setup = (main) => window.HomeswiftSetup.view(main);
   views.welcome = (main) => window.HomeswiftImport.welcome(main);
+  /// An address no view answers (a mistyped link, an old bookmark): said so, with the way back, rather than Status shown
+  /// under it as if it were the page asked for.
+  const notFound = async (main) => show(main, pageHead(t("Page not found")),
+    el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("search")),
+      el("p", { class: "muted", text: t("Nothing here answers {path}. The link may be old or mistyped.", { path: location.pathname }) }),
+      el("a", { class: "button primary", href: "/status", actionIcon: "house", text: t("Go to Status") })));
   window.HomeswiftHome?.install({
     views, api, show, pageHead, breadcrumb, accessoryCard, navigate, route: () => route(), isAdmin, onReturn, openSheet,
     enumLabels: HomeswiftWidgets.enumLabels, labelFor: HomeswiftWidgets.labelFor, withSlugs,
   });
   // The Settings pages (admin.js) draw with the same helpers.
-  window.HomeswiftApp = { accessoryFilterKeys, accessoriesBar, api, navigate, route, isAdmin, finder, uniqueName, pageHead, breadcrumb, show, openSheet, savedText, waitForRestart, updateCard, updatePhase, restartBridge, formatDuration, setLeaveGuard: (guard) => { leaveGuard = guard; }, onReturn, assistantPage, configPage };
+  window.HomeswiftApp = { accessoryFilterKeys, failingNow, accessoriesBar, api, navigate, route, isAdmin, finder, uniqueName, pageHead, breadcrumb, show, openSheet, savedText, waitForRestart, updateCard, updatePhase, restartBridge, formatDuration, setLeaveGuard: (guard) => { leaveGuard = guard; }, onReturn, assistantPage, configPage };
+
+  // ---- Keyboard shortcuts ----------------------------------------------------
+  // Besides Cmd+K (the Assistant, chat.js): "/" to the page's search, E to its Edit (Done again, on the wall), "?" for
+  // the list. Single keys only outside a field, a dialog or a menu, and never with a modifier.
+  const shortcuts = () => [
+    [navigator.platform.startsWith("Mac") ? "⌘ K" : "Ctrl K", t("Open or close the Assistant")],
+    ["/", t("Search this page")],
+    ["E", t("Edit this page, or finish editing")],
+    ["Esc", t("Close a sheet, a menu or the edit mode")],
+    ["?", t("Show these shortcuts")],
+  ];
+  function showShortcuts() {
+    if (document.querySelector(".shortcuts-dialog")) return;
+    const dialog = el("dialog", { class: "admin-dialog card message-dialog shortcuts-dialog", "aria-labelledby": "shortcuts-title" },
+      el("form", { method: "dialog" },
+        el("h2", { id: "shortcuts-title", text: t("Keyboard shortcuts") }),
+        el("dl", { class: "shortcut-list" }, shortcuts().flatMap(([key, what]) => [el("dt", {}, el("kbd", { text: key })), el("dd", { text: what })])),
+        el("div", { class: "actions" }, el("button", { type: "submit", class: "primary", actionIcon: "check", text: t("OK") }))));
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+  const shortcutTarget = (node) => node && !node.disabled && node.checkVisibility?.() !== false && node.getClientRects().length > 0;
+  document.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || !(auth && auth.authenticated)) return;
+    const target = event.target;
+    if (target.closest?.("input, textarea, select, [contenteditable], dialog[open], [role='menu']") || document.querySelector("dialog[open]")) return;
+    if (event.key === "/" && !event.shiftKey) {
+      const search = [...document.querySelectorAll('#view input[type="search"]')].find(shortcutTarget);
+      if (!search) return;
+      event.preventDefault();
+      search.focus();
+      search.select();
+    } else if (event.key === "?" || (event.key === "/" && event.shiftKey)) {
+      event.preventDefault();
+      showShortcuts();
+    } else if (event.key.toLowerCase() === "e" && !event.shiftKey) {
+      const edit = [...document.querySelectorAll('[aria-keyshortcuts="E"]')].find(shortcutTarget);
+      if (!edit) return;
+      event.preventDefault();
+      edit.click();
+    }
+  });
 
   loadAuth().catch((e) => { $("#auth").classList.remove("hidden"); $("#auth-error").textContent = e.message; });
 })();
@@ -9087,8 +9828,17 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       : t("{client} asks to use your bridge. This web UI has no sign-in, so it acts as its administrator.", { client: request.client }));
     const fieldset = $("#scopes");
     fieldset.querySelectorAll(".scope").forEach((node) => node.remove());
+    // Chosen at first: Control when offered (an app asks for the most it might need, and its user rarely means to hand
+    // it config.json), else the least it may have. The app's own wish is said, not ticked.
+    const preselected = request.choices.includes("control") ? "control" : request.choices[0];
+    $("#scope-note")?.remove();
+    if (request.suggested && request.suggested !== preselected && scopes[request.suggested]) {
+      const note = Object.assign(document.createElement("p"), { id: "scope-note", className: "muted scope-note",
+        textContent: t("{client} asked for {scope}. Choose it only if you mean it to have that much.", { client: request.client, scope: scopes[request.suggested][0] }) });
+      fieldset.after(note);
+    }
     for (const name of request.choices) {
-      const input = Object.assign(document.createElement("input"), { type: "radio", name: "scope", value: name, checked: name === request.suggested });
+      const input = Object.assign(document.createElement("input"), { type: "radio", name: "scope", value: name, checked: name === preselected });
       const label = document.createElement("label");
       label.className = "scope";
       const title = document.createElement("strong");
@@ -9239,10 +9989,20 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     return !shown && automation.lastRun?.reason ? `${text} · ${HomeswiftI18n.message(automation.lastRun.reason)}` : text;
   }
 
+  /// The steps its last run could not do, each with what went wrong, in the error tone: "with errors" alone sends the
+  /// person to the log to find which.
+  function failedSteps(automation, record = automation.lastRun) {
+    const failed = (record?.steps ?? []).filter((step) => !step.ok && !step.skipped);
+    if (!failed.length || !record || (automation.lastSkipped && automation.lastSkipped.at > record.at)) return null;
+    return el("ul", { class: "automation-failed-steps" }, failed.map((step) =>
+      el("li", {}, HomeswiftCommon.icon("warning"), el("span", { text: step.note ? t("Step {n}: {problem}", { n: step.step, problem: HomeswiftI18n.message(step.note) }) : t("Step {n} failed", { n: step.step }) }))));
+  }
+
   function card(automation, names, admin) {
     const { describeTrigger, triggerIcons } = home();
     const first = automation.triggers[0];
     const status = el("p", { class: "muted automation-last-run", text: lastRun(automation) });
+    let failures = failedSteps(automation);
     const enabled = el("input", { type: "checkbox", role: "switch", checked: automation.enabled, disabled: !admin, "aria-label": t("{name}: on", { name: automation.name }) });
     enabled.addEventListener("change", async () => {
       try { await api(`/api/automations/${encodeURIComponent(automation.id)}`, { method: "PUT", body: { name: automation.name, enabled: enabled.checked } }); }
@@ -9251,7 +10011,13 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const run = el("button", { type: "button", actionIcon: "play", text: t("Run now"), onclick: async () => {
       await HomeswiftCommon.busyButton(run, async () => {
         const answer = await api(`/api/automations/${encodeURIComponent(automation.id)}/run`, { method: "POST", body: {} });
-        if (answer.lastRun) status.textContent = lastRun({ ...automation, lastRun: answer.lastRun, lastSkipped: null });
+        if (answer.lastRun) {
+          status.textContent = lastRun({ ...automation, lastRun: answer.lastRun, lastSkipped: null });
+          const next = failedSteps({ ...automation, lastSkipped: null }, answer.lastRun);
+          if (failures) failures.replaceWith(next ?? document.createTextNode(""));
+          else if (next) status.after(next);
+          failures = next;
+        }
       }, { report: (e) => HomeswiftCommon.showAlert(e.message) });
     } });
     return el("article", { class: "card automation-card" },
@@ -9264,7 +10030,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
             automation.homeKit ? t("In the Home app") : null].filter(Boolean).join(" · ") })),
         el("label", { class: "toggle compact" }, el("span", { class: "switch" }, enabled, el("span")))),
       automation.security ? el("p", { class: "muted note" }, HomeswiftCommon.icon("lock"), el("span", { text: t("It watches or names a lock, a door or an alarm: those are never changed by it.") })) : null,
-      status,
+      status, failures,
       el("div", { class: "actions start" }, run, admin ? el("a", { class: "button", href: `/automations/${encodeURIComponent(automation.id)}`, actionIcon: "edit", text: t("Edit") }) : null));
   }
 
@@ -9353,7 +10119,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const snapshot = () => { try { return JSON.stringify(read()); } catch { return null; } };
     const initial = isNew && fromDraft ? null : snapshot();
     let saved = false;
-    app().setLeaveGuard(async () => saved || snapshot() === initial || HomeswiftCommon.confirmDialog(t("Leave without saving the automation?")));
+    app().setLeaveGuard(async () => saved || snapshot() === initial || HomeswiftCommon.confirmDialog(t("Leave without saving the automation?"), { title: t("Unsaved changes"), confirmLabel: t("Discard changes"), cancelLabel: t("Keep editing"), confirmIcon: "trash", danger: true }));
     const form = el("form", { class: "automation-editor", onsubmit: async (event) => {
       event.preventDefault();
       await HomeswiftCommon.busyButton(save, async () => {
@@ -9365,9 +10131,11 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     } },
       fromDraft ? el("p", { class: `card note ${fromDraft.problem ? "error" : ""}`, text: fromDraft.problem ? t("The Assistant's draft needs a change before it saves: {problem}", { problem: fromDraft.problem })
         : t("The Assistant's draft: check each part, then save it.") }) : null,
-      el("div", { class: "card form-card" }, el("div", { class: "fields" }, field(t("Name"), name), field(t("Mode"), mode)),
+      el("div", { class: "card form-card" }, el("div", { class: "fields" }, field(t("Name"), name)),
         toggle(enabled, t("On"), t("Off, its triggers do nothing; Run now still runs it.")),
         toggle(homeKit, t("A switch in the Home app"), t("On the Homeswift Scenes accessory: the switch turns the automation on and off."))),
+      // Its last run where it is edited, with the steps that failed: the fix happens here.
+      isNew ? null : el("div", { class: "card automation-editor-last-run" }, el("p", { class: "muted automation-last-run", text: lastRun(automation) }), failedSteps(automation)),
       section(t("Triggers"), "play", [t("Any of these starts it. {place}", { place }), setLocation && " ", setLocation, homeTimeNote && " ", homeTimeNote], triggerList,
         el("button", { actionIcon: "plus", type: "button", text: t("Add a trigger"), onclick: () => addTrigger() })),
       section(t("Conditions"), "shield", t("A trigger's run goes ahead only when all of these hold. Run now ignores them."), conditionList,
@@ -9375,6 +10143,17 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       section(t("Steps"), "workflow", t("Run in order. Locks, garage doors and alarms are left out: the last run says so."),
         toggle(parallel, t("Run the steps at the same time"), t("The steps between two waits start together rather than one after the other. A wait still holds back the steps after it.")), stepList,
         el("button", { actionIcon: "plus", type: "button", text: t("Add a step"), onclick: () => addStep() })),
+      // What happens when a trigger fires during a run: the default (Restart) suits nearly every automation, so the
+      // choice waits under Advanced, after what the automation does. Open when it is not the default.
+      (() => {
+        const advanced = el("details", { class: "card automation-advanced" },
+          el("summary", {}, HomeswiftCommon.icon("sliders"), el("span", { class: "field-title", text: t("Advanced") }),
+            el("span", { class: "muted", text: modes().find(([value]) => value === mode.value)?.[1] ?? "" }), HomeswiftCommon.icon("down")),
+          el("div", { class: "fields" }, field(t("When a trigger fires during a run"), mode)));
+        advanced.open = mode.value !== "restart";
+        mode.addEventListener("change", () => { advanced.querySelector("summary > .muted").textContent = modes().find(([value]) => value === mode.value)?.[1] ?? ""; });
+        return advanced;
+      })(),
       el("div", { class: "save-bar" }, save, el("a", { class: "button", actionIcon: "close", href: "/automations", text: t("Cancel") }),
         isNew ? null : el("span", { class: "spacer" }),
         isNew ? null : el("button", { actionIcon: "trash", type: "button", class: "danger", text: t("Delete"), onclick: async () => {
@@ -9425,7 +10204,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
           const pick = {};
           const operator = el("select", { "aria-label": t("Comparison") }, operators.map(([value, text]) => el("option", { value, text })));
           operator.value = shown.operator || "eq";
-          const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, service: shown.service, characteristic: shown.characteristic, value: shown.value, list: readable });
+          const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, service: shown.service, characteristic: shown.characteristic, value: shown.value, list: readable, tree: true });
           const minutes = el("input", { type: "number", min: 1, max: 1440, step: 1, value: Math.max(1, Math.round((shown.seconds ?? 3600) / 60)), "aria-label": t("At most (minutes)") });
           body.replaceChildren(field(t("Accessory"), accessory), field(t("Control"), kind), field(t("Comparison"), operator), field(t("Value"), holder), field(t("At most (minutes)"), minutes));
           row.readBody = () => ({ ...pick.read(), operator: operator.value, value: pick.value.read(), seconds: Math.max(1, Math.round(Number(minutes.value) || 1)) * 60 });
@@ -9494,7 +10273,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
           row.readBody = () => ({ scene: scene.value });
         } else if (shown.type === "set") {
           const pick = {};
-          const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, service: shown.service, characteristic: shown.characteristic, value: shown.value, list: writable });
+          const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, service: shown.service, characteristic: shown.characteristic, value: shown.value, list: writable, tree: true });
           fields.replaceChildren(field(t("Accessory"), accessory), field(t("Control"), kind), field(t("Value"), holder));
           row.readBody = () => ({ ...pick.read(), value: pick.value.read() });
         } else {
@@ -10339,7 +11118,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
 
 """#),
         "charts.js": WebFile(contentType: "text/javascript; charset=utf-8", body: #"""
-// Line charts over time (and stacked bars, a bar per day) for the Status page: memory, CPU, request durations, energy. One axis each (below zero too,
+// Line charts over time (and stacked bars, a bar per day or per month) for the Status page: memory, CPU, request durations, energy. One axis each (below zero too,
 // with a zero line, for a power that flows both ways), 2px lines, an area wash
 // under a single series, a legend once there are two, hairline grid. A crosshair snaps to the nearest point and a
 // tooltip lists every series there, on hover and with the arrow keys once the chart has focus. Points further apart
@@ -10627,7 +11406,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   /// `legend` (`{ label, tone }`) names the colours when segments share one (an entity above and below the line).
   /// `hourly` says to a screen reader that a bar is an hour, not a day.
   /// `band` ({ low, high } or null) shades the range a usual bar falls in, behind the bars; `update(bars, band)` moves it.
-  function stackedBars(container, { title, segments, bars, format, unit = () => 1, legend: keys = segments, hourly = false, band = null }) {
+  function stackedBars(container, { title, segments, bars, format, unit = () => 1, legend: keys = segments, hourly = false, monthly = false, band = null }) {
     const frame = html("div", "chart-frame");
     const tooltip = html("div", "chart-tooltip hidden");
     tooltip.setAttribute("role", "status");
@@ -10664,7 +11443,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const slot = plotWidth / Math.max(bars.length, 1), barWidth = slot < 6 ? slot : Math.min(24, slot * 0.6);
       const x = (index) => left + slot * index + slot / 2;
 
-      const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, class: "chart", role: "img", "aria-label": hourly ? t("{title}, a bar per hour", { title }) : t("{title}, a bar per day", { title }) });
+      const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, class: "chart", role: "img", "aria-label": hourly ? t("{title}, a bar per hour", { title }) : monthly ? t("{title}, a bar per month", { title }) : t("{title}, a bar per day", { title }) });
       root.setAttribute("tabindex", "0");
       ticks.forEach((value, index) => {
         const at = y(value);
@@ -11380,8 +12159,10 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     panel.log.querySelector(".chat-welcome")?.remove();
     const node = itemNode(item);
     const old = nodes[index];
-    if (old) old.replaceWith(node); else panel.log.append(node);
+    if (old) old.replaceWith(node); else appendNode(node);
     nodes[index] = node;
+    const group = node.parentElement?.closest(".chat-steps");
+    if (group) paintSteps(group);
     renderControls();
     if (scroll) scrollToEnd();
   }
@@ -11398,6 +12179,28 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       scrollToEnd();
     });
     pendingText.add(index);
+  }
+
+  /// The tool steps between two messages, folded into one line ("11 steps · 1 failed") that opens to the list: the
+  /// answer, not the steps, is what a person reads first. While one runs, the line says which.
+  function appendNode(node) {
+    if (!node.classList.contains("chat-step")) { panel.log.append(node); return; }
+    let group = panel.log.lastElementChild?.classList.contains("chat-steps") ? panel.log.lastElementChild : null;
+    if (!group) {
+      group = el("details", { class: "chat-steps" }, el("summary", {}, el("span", { class: "chat-steps-text" })));
+      panel.log.append(group);
+    }
+    group.append(node);
+  }
+  function paintSteps(group) {
+    const steps = [...group.querySelectorAll(":scope > .chat-step")];
+    const failed = steps.filter((step) => step.classList.contains("failed") || step.classList.contains("declined")).length;
+    const running = steps.findLast((step) => step.classList.contains("running"));
+    const text = running ? t("Working: {step}", { step: running.querySelector(".chat-step-title")?.textContent ?? "" })
+      : [tn("{n} step", "{n} steps", steps.length), failed ? tn("{n} step failed", "{n} steps failed", failed) : null].filter(Boolean).join(" · ");
+    group.querySelector(".chat-steps-text").textContent = text;
+    group.classList.toggle("has-failed", failed > 0);
+    group.classList.toggle("running", Boolean(running));
   }
 
   function itemNode(item) {
@@ -12418,9 +13221,15 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const liveHeadings = [];   // the headings following a node's text (`live`), let go when the menu closes
     const refreshDisabled = [], refreshChecked = [];
     const searchable = [];
-    const given = items.filter(Boolean);
+    // `items` on an item: a submenu, opened in the menu's place with Back on top (an accessory's Advanced).
+    // It opens more choices, not a dialog: a chevron says so, not an ellipsis.
+    const given = items.filter(Boolean).map((item) => !item.items ? item : { ...item, submenu: true, onSelect: () => setTimeout(() => menu(trigger, [
+      { label: t("Back"), icon: "back", onSelect: () => setTimeout(() => menu(trigger, items, { keyboard })) },
+      { separator: true }, ...item.items.filter(Boolean)], { keyboard })) });
     const nodes = given.map((item) => {
       if (item.separator) return el("hr", { class: "menu-separator", role: "separator" });
+      // A heading over the items after it, up to the next separator (the Filters menu's Bridges, Device types…).
+      if (item.section) return el("div", { class: "menu-group-heading", role: "presentation", text: item.section });
       if (item.choices) {
         const choices = item.choices.map((choice) => {
           const button = el("button", { type: "button", role: "menuitemradio", class: "menu-choice-badge", tabIndex: -1,
@@ -12460,9 +13269,10 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       // `count` may be a function too, asked again with `checked` (a filter's count follows the others chosen).
       const countNow = () => typeof item.count === "function" ? item.count() : item.count;
       const count = item.count === undefined ? null : el("span", { class: "menu-item-count", text: String(countNow()) });
+      const chevron = item.submenu ? el("span", { class: "menu-chevron", "aria-hidden": "true" }, icon("forward")) : null;
       const node = item.href
-        ? el("a", { role, href: item.href, class: item.danger ? "danger" : item.accent ? "accent" : "", tabIndex: -1 }, glyph, el("span", { class: "menu-item-label", text: item.label }), count, tick)
-        : el("button", { type: "button", role, class: item.danger ? "danger" : item.accent ? "accent" : "", tabIndex: -1, "aria-checked": choice ? String(checkedNow()) : null }, glyph, el("span", { class: "menu-item-label", text: item.label }), count, tick);
+        ? el("a", { role, href: item.href, class: item.danger ? "danger" : item.accent ? "accent" : "", tabIndex: -1 }, glyph, el("span", { class: "menu-item-label", text: item.label }), count, tick, chevron)
+        : el("button", { type: "button", role, class: item.danger ? "danger" : item.accent ? "accent" : "", tabIndex: -1, "aria-checked": choice ? String(checkedNow()) : null }, glyph, el("span", { class: "menu-item-label", text: item.label }), count, tick, chevron);
       if (item.clearFilters) node.classList.add("clear-filters-menu");
       // A Group's member, under its row.
       if (item.nested) node.classList.add("menu-nested");
@@ -12812,7 +13622,11 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const duration = reduce() ? 140 : 220;
       dialog.classList.add("leaving");
       const motion = reduce() ? [{ opacity: 1 }, { opacity: 0 }] : [{ transform: from === "none" ? "none" : from }, { transform: to }];
-      const done = () => dialog.close();
+      // Closed when the motion ends, or soon after it should have: a hidden tab or a stalled animation never
+      // resolves `finished`, and the sheet would stay open and stuck.
+      let closed = false;
+      const done = () => { if (!closed) { closed = true; dialog.close(); } };
+      setTimeout(done, duration + 200);
       try {
         dialog.animate(motion, { duration, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" }).finished.then(done, done);
       } catch { done(); }
@@ -13567,7 +14381,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   const sections = [["/status", t("Status"), "bridge"], ["/energy", t("Energy"), "bolt"], ["/accessories", t("Accessories"), "bulb"], ["/automations", t("Automations"), "workflow"], ["/logbook", t("Logbook"), "history"], ["/plugins", t("Plugins"), "plugin"], ["/logs", t("Logs"), "logs"], ["/settings", t("Settings"), "gear"]];
 
   /// The sections a phone's tab bar shows as tabs; the others are under More.
-  const tabSections = new Set(["/status", "/accessories", "/automations"]);
+  /// Energy is one once the home has energy to show (app.js hides its link otherwise): it is read daily, not set up.
+  const tabSections = new Set(["/status", "/energy", "/accessories", "/automations"]);
 
   /// The sections at the bottom of a phone's screen, within the thumb's reach, as iOS puts them: an icon and
   /// a label each, the current one in the accent. `parent` is what hides it with the app (the sign-in screen has
@@ -13808,7 +14623,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       for (const [control] of controls) control.dispatchEvent(new Event(control.type === "search" ? "input" : "change"));
       update();
     } });
-    const update = () => { button.disabled = !active() && controls.every(([control, initial]) => value(control) === initial); };
+    // Out of sight while there is nothing to clear: a disabled button at the defaults read as a filter left on.
+    const update = () => { button.hidden = !active() && controls.every(([control, initial]) => value(control) === initial); };
     for (const [control] of controls) for (const event of ["input", "change"]) control.addEventListener(event, update);
     for (const [control, event] of events) control.addEventListener(event, update);
     update();
@@ -13823,7 +14639,15 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   /// (that many hours or days back) and `all` (`[null, null]`). `span()` is `[from, to]`, `to` null when it ends now, or
   /// null for `latest`; `address(query)` keeps a choice other than `fallback` under `names` (`since`, `from`, `to`);
   /// `chosen()` says one is; `reset()` goes back to `fallback` without `changed`. The control sends `change` when its choice changes, for Clear filters.
-  function rangeControl(params, { presets, fallback, names = { since: "since", from: "from", to: "to" }, earliestDays = 8, changed }) {
+  /// The time ranges every page offers, in one order and the same words (Status's Activity and Energy, the Logs, the
+  /// Logbook, the Audit log): 1 hour, 6 hours, 24 hours, Today, Yesterday, 7 days, and Custom… after them
+  /// (`rangeControl`'s own). `before` and `after` add a page's own, where it needs one: the Logs' Latest lines first,
+  /// the Logbook's Everything kept last.
+  const rangePresets = ({ before = [], after = [] } = {}) => [...before,
+    ["1h", t("1 hour")], ["6h", t("6 hours")], ["24h", t("24 hours")], ["today", t("Today")], ["yesterday", t("Yesterday")], ["7d", t("7 days")],
+    ...after];
+
+  function rangeControl(params, { presets = rangePresets(), fallback, names = { since: "since", from: "from", to: "to" }, earliestDays = 8, changed }) {
     // The address keeps the wall clock where the pages show times (YYYY-MM-DDTHH:mm, `isoMinute`).
     const parse = (text) => parseDay(text);
     const asked = params.get(names.since);
@@ -14424,8 +15248,11 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   let dialogQueue = Promise.resolve();
   let dialogSequence = 0;
   /// `toggle`, for a confirmation: a switch under the message, off to begin with (`{ label, help }`); the answer is then
-  /// false, or `{ checked }`.
-  function messageDialog(message, { kind = "alert", value = "", toggle = null } = {}) {
+  /// false, or `{ checked }`. A confirmation names its question (`title`) and its two answers (`confirmLabel`, the verb
+  /// that happens, and `cancelLabel`); `danger` paints the answer red for what cannot be taken back, and `typed`, when
+  /// given, must be typed before it works.
+  function messageDialog(message, { kind = "alert", value = "", toggle = null, title = null, confirmLabel = null, cancelLabel = null,
+    confirmIcon = "check", danger = false, typed = null } = {}) {
     const show = () => new Promise((resolve) => {
       const previousFocus = document.activeElement;
       const id = `message-dialog-${++dialogSequence}`;
@@ -14433,14 +15260,20 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const box = toggle ? el("input", { type: "checkbox" }) : null;
       const choice = box ? el("label", { class: "toggle" }, el("span", { class: "switch" }, box, el("span")),
         el("span", {}, el("span", { class: "field-title", text: toggle.label }), toggle.help ? el("span", { class: "muted help", text: toggle.help }) : null)) : null;
-      const cancel = kind !== "alert" ? el("button", { type: "button", actionIcon: "close", text: t("Cancel"), onclick: () => dialog.close("cancel") }) : null;
-      const ok = el("button", { type: "submit", class: "primary", actionIcon: "check", text: kind === "confirm" ? t("Continue") : t("OK") });
+      const cancel = kind !== "alert" ? el("button", { type: "button", actionIcon: "close", text: cancelLabel ?? t("Cancel"), onclick: () => dialog.close("cancel") }) : null;
+      const ok = el("button", { type: "submit", class: danger ? "danger" : "primary", actionIcon: confirmIcon, disabled: Boolean(typed),
+        text: confirmLabel ?? (kind === "confirm" ? t("Continue") : t("OK")) });
+      // The sentence around the word to type, in the page's language: the word goes where {text} stands.
+      const [typeBefore, typeAfter = ""] = t("Type {text} to confirm").split("{text}");
+      const word = typed ? el("input", { type: "text", autocomplete: "off", spellcheck: false, "aria-label": t("Type {text} to confirm", { text: typed }),
+        oninput: () => { ok.disabled = word.value.trim() !== typed; } }) : null;
       const form = el("form", { method: "dialog" },
-        el("h2", { id: `${id}-title`, text: kind === "alert" ? t("Message") : kind === "prompt" ? t("Enter a value") : t("Confirm") }),
+        el("h2", { id: `${id}-title`, text: title ?? (kind === "alert" ? t("Message") : kind === "prompt" ? t("Enter a value") : t("Confirm")) }),
         el("p", { id: `${id}-body`, class: "dialog-message", text: String(message) }), input, choice,
+        word ? el("label", { class: "field" }, el("span", { class: "field-title" }, typeBefore, el("strong", { class: "mono", text: typed }), typeAfter), word) : null,
         el("div", { class: "actions" }, cancel, ok));
       const dialog = el("dialog", { class: "admin-dialog card message-dialog", "aria-labelledby": `${id}-title`, "aria-describedby": `${id}-body` }, form);
-      form.addEventListener("submit", (event) => { event.preventDefault(); dialog.close("ok"); });
+      form.addEventListener("submit", (event) => { event.preventDefault(); if (!ok.disabled) dialog.close("ok"); });
       dialog.addEventListener("close", () => {
         const result = dialog.returnValue === "ok";
         const answer = input ? (result ? input.value : null) : box ? (result && { checked: box.checked }) : result;
@@ -14450,7 +15283,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       }, { once: true });
       document.body.append(dialog);
       dialog.showModal();
-      (input || cancel || ok).focus();
+      (input || word || cancel || ok).focus();
       input?.select();
     });
     const result = dialogQueue.then(show);
@@ -14631,7 +15464,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     foldOnLeave, showAlert, gatewayError, plainMessage, confirmDialog, promptDialog, busyButton, fold, scaledCanvas, pictureDataURL, choosePictureFile, byteSize, kWh, cubicMetres, money, statusLine, say, field, isoDay, parseDay, homeTimeTitle, homeTimeNote, homeTimeNoteText, lastChange: () => lastChange,
     openSheet, confirmAction, waveform, base64, openMicrophone, talkWorklet, listenTo, levelOf, microphoneRefusal,
     phone, viewSignal, nextView, filtersToggle, followControls, assistantButton, menuOpen: () => Boolean(openMenu),
-    $, el, icon, decorateAction, subnav, tile, clearFilters, rangeControl, timeHistogram, fact, markdown, sparkle, api, menu, menuButton, dragToDismiss, copyText, jsonHighlight, jsonView, jsonEditor, jsonCheck, sections, tabBar, setPaused, slug, withSlugs, jsonDiff,
+    $, el, icon, decorateAction, subnav, tile, clearFilters, rangePresets, rangeControl, timeHistogram, fact, markdown, sparkle, api, menu, menuButton, dragToDismiss, copyText, jsonHighlight, jsonView, jsonEditor, jsonCheck, sections, tabBar, setPaused, slug, withSlugs, jsonDiff,
     assistantRequest, applyPreferences, loadPreferences, preferences: () => preferences, temperature, formatTemperature, ago,
   };
 })();
@@ -14768,7 +15601,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   const supplies = (f, has) => [["solar", f.sh], ["battery", f.bh], ["grid", f.gh]].filter(([role]) => has(role));
 
   /// The card. `format` has `watts`, `kWh` and `percent`. `update(report)` takes the Energy section's report: its roles,
-  /// its power points and levels, today, and the day's sunrise and sunset. With `details`, today's biggest users and the
+  /// its power points and levels, today, and the day's sunrise and sunset. With `details`, today's measured devices and the
   /// day's band under it.
   function card(format, { details: withDetails = false } = {}) {
     const saved = remembered();
@@ -14799,15 +15632,15 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const note = el("div", { class: "muted" });
     const scene = el("div", { class: "energy-house-scene" });
     // Values: the figures on the picture, on or off, kept in this browser; on the house alone.
-    // Round, the icon alone (a pulse: the live figures); its name for whoever cannot see it.
-    const valuesButton = el("button", { type: "button", class: "energy-values-toggle", "aria-label": t("Values"), title: t("Show the figures on the picture"),
+    // A pill: the icon (a pulse: the live figures) and its name, which says what it switches.
+    const valuesButton = el("button", { type: "button", class: "energy-values-toggle", title: t("Show the figures on the picture"),
       "aria-pressed": String(state.values), onclick: () => {
         state.values = !state.values;
         remember({ values: state.values });
         valuesButton.setAttribute("aria-pressed", String(state.values));
         valuesButton.classList.toggle("on", state.values);
         draw();
-      } }, HomeswiftCommon.icon("pulse"));
+      } }, HomeswiftCommon.icon("pulse"), el("span", { text: t("Values") }));
     valuesButton.classList.toggle("on", state.values);
     const frame = el("div", { class: "energy-house" }, scene, valuesButton);
     const readings = el("div", { class: "energy-house-readings" });
@@ -14820,7 +15653,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       readings, supply);
     const devices = el("div", { class: "energy-devices", hidden: true });
     const day = el("div", { class: "energy-day", hidden: true });
-    // Today's biggest users and the day's band, under the card in the version with details.
+    // Today's measured devices and the day's band, under the card in the version with details.
     const more = el("div", { class: "energy-more" }, devices, day);
     // Nothing to show (no home use, no meters, no reading today): no space kept for it.
     const fold = () => { more.hidden = devices.hidden && day.hidden; };
@@ -14930,15 +15763,18 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         found = await api(`/api/metrics/consumption?${new URLSearchParams({ hours: ((Date.now() - midnight) / 36e5).toFixed(3), kind: "electricity",
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })}`);
       } catch { devices.hidden = true; return; }
-      const top = (found.meters ?? []).filter((one) => !one.role && (one.kind ?? "electricity") === "electricity" && one.consumption > 0)
-        .sort((a, b) => b.consumption - a.consumption).slice(0, 6);
+      const measured = (found.meters ?? []).filter((one) => !one.role && (one.kind ?? "electricity") === "electricity" && one.consumption > 0);
+      const top = [...measured].sort((a, b) => b.consumption - a.consumption).slice(0, 6);
       const home = report.days[0]?.home ?? null;
-      const key = JSON.stringify([top.map((one) => [one.name, one.label, format.kWh(one.consumption)]), home && Math.round(home * 10)]);
+      // The rest of the home's use, which no meter measures on its own: beside the devices, so a device at a fraction
+      // of a percent does not read as a big user.
+      const rest = home > 0 ? Math.max(0, home - measured.reduce((sum, one) => sum + one.consumption, 0)) : null;
+      const key = JSON.stringify([top.map((one) => [one.name, one.label, format.kWh(one.consumption)]), home && Math.round(home * 10), rest && Math.round(rest * 10)]);
       devices.hidden = !top.length;
       if (!top.length || key === devicesShown) return;
       devicesShown = key;
       const most = top[0].consumption;
-      devices.replaceChildren(el("strong", { class: "energy-devices-title", text: t("Today's biggest users") }),
+      devices.replaceChildren(el("strong", { class: "energy-devices-title", text: t("Measured devices today") }),
         el("ul", {}, top.map((one) => {
           const name = one.label ? `${one.name} · ${one.label}` : one.name;
           const share = home > 0 ? Math.min(100, one.consumption / home * 100) : null;
@@ -14947,7 +15783,9 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
             el("b", { text: format.kWh(one.consumption) }),
             el("i", { class: "energy-device-bar", style: `--share: ${(one.consumption / most * 100).toFixed(1)}%`, "aria-hidden": "true" }),
             share != null ? el("small", { text: t("{share} of the home", { share: format.percent(share) }) }) : null);
-        })));
+        }), rest > 0 ? el("li", { class: "energy-device-rest" }, el("span", { class: "energy-device-icon", "aria-hidden": "true" }, icon("outlet")),
+          el("span", { class: "energy-device-name", text: t("Unmetered") }), el("b", { text: format.kWh(rest) }),
+          el("small", { text: t("{share} of the home", { share: format.percent(Math.min(100, rest / home * 100)) }) })) : null));
     }
 
     // The day's phases ------------------------------------------------------------------------------------------------------
@@ -18716,7 +19554,30 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
           list.append(row);
         };
         for (const item of Array.isArray(current) ? current : []) addRow(item);
-        const element = el("fieldset", {}, el("legend", { text: title }), help, list,
+        // A long list (a bridge's 256 lights) opens on its first ten, with a search over the names and Show all: the
+        // whole list made the page many screens long before the next setting.
+        let finder = null, showAll = null;
+        if (rows.length > 12) {
+          const limit = 10;
+          let expanded = false;
+          finder = el("input", { type: "search", class: "search entry-search", placeholder: t("Search"), "aria-label": t("Search {list}", { list: title }) });
+          const showAllText = el("span");
+          showAll = el("button", { type: "button", class: "link entry-show-all", onclick: () => { expanded = true; apply(); } }, HomeswiftCommon.icon("down"), showAllText);
+          const apply = () => {
+            const query = HomeswiftCommon.fold(finder.value.trim());
+            let matching = 0;
+            for (const entry of rows) {
+              const match = !query || HomeswiftCommon.fold(entry.node.querySelector("summary")?.textContent ?? entry.node.textContent).includes(query);
+              if (match) matching++;
+              entry.node.hidden = !match || (!expanded && !query && matching > limit);
+            }
+            showAll.hidden = expanded || Boolean(query) || matching <= limit;
+            showAllText.textContent = t("Show all {n}", { n: matching });
+          };
+          finder.addEventListener("input", apply);
+          apply();
+        }
+        const element = el("fieldset", {}, el("legend", { text: title }), help, finder, list, showAll,
           el("button", { actionIcon: "plus", text: noun ? t("Add {item}", { item: inSentence(noun) }) : t("Add"), onclick: () => addRow(undefined) }));
         return { element, get: () => { const v = rows.map((r) => r.get()).filter((x) => x !== undefined); return v.length ? v : undefined; } };
       }
@@ -19663,7 +20524,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         "history.js": WebFile(contentType: "text/javascript; charset=utf-8", body: #"""
 // The History and the Logbook (GLOSSARY.md): an accessory's History tab, on its sheet beside its controls (a chart per
 // characteristic over 24 hours, a week or a year), and the /logbook page, what changed in the home and who changed it,
-// filtered by room, accessory and Change Source.
+// filtered by room, accessory and who changed it.
 (() => {
   "use strict";
 
@@ -19853,7 +20714,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     }
   }
   /// The Logbook's time ranges (HomeswiftCommon.rangeControl): hours or days back, Everything kept, or Custom… for any days kept.
-  const rangeChoices = [["24h", t("24 hours")], ["3d", t("3 days")], ["7d", t("7 days")], ["all", t("Everything kept")]];
+  // The shared ranges (HomeswiftCommon.rangePresets), and Everything kept, the Logbook's own.
+  const rangeChoices = HomeswiftCommon.rangePresets({ after: [["all", t("Everything kept")]] });
 
   async function logbookView(main) {
     const params = new URLSearchParams(location.search);
@@ -19869,7 +20731,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const room = select("room", t("Room"), [["", t("All rooms")], ...rooms.map((name) => [name, name])], params.get("room") ?? "");
     const accessory = select("accessory", t("Accessory"), [["", t("All accessories")],
       ...[...accessories].sort((a, b) => a.name.localeCompare(b.name, HomeswiftI18n.locale)).map((one) => [one.id, one.name])], params.get("accessory") ?? "");
-    const source = select("source", t("Change Source"), sourceKinds, params.get("source") ?? "");
+    const source = select("source", t("Who changed it"), sourceKinds, params.get("source") ?? "");
     const controls = [room, accessory, source];
     /// The days the Logbook keeps: the first Custom… day offered, from the first read.
     let kept = 30;
@@ -19894,7 +20756,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const panel = el("div", { class: "log-filter-panel logbook-toolbar" },
       el("div", { class: "log-scope-row" },
         el("div", { class: "log-time" }, timeHead, range.control, histogram.chip),
-        ...[[t("Room"), room], [t("Accessory"), accessory], [t("Change Source"), source]].map(([label, control]) =>
+        ...[[t("Room"), room], [t("Accessory"), accessory], [t("Who changed it"), source]].map(([label, control]) =>
           el("label", {}, el("span", { text: label }), control))));
     // A phone (as the Logs page and the Audit log): one bar above the tab bar, a search through the entries shown, Filters
     // (the panel as a sheet over the bar, its badge counting the filters that are not the defaults) and the Assistant.
@@ -20136,13 +20998,15 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     }
 
     /// The day's header: its date, and its entries' count (or how many of them are read so far).
+    /// How many entries rows stand for: a folded row (the same write repeated) counts each one.
+    const entryCount = (rows) => [...rows].reduce((n, row) => n + Number(row.dataset.count ?? 1), 0);
     function summaryText(key, rows, byDay) {
       const all = byDay.get(key);
       return all && all > rows ? t("{shown} of {total}", { shown: rows, total: all }) : tn("{n} entry", "{n} entries", rows);
     }
     function daySection(key, date, rows, byDay) {
       const section = el("details", { class: "logbook-day", "data-day": key },
-        el("summary", {}, el("span", { text: dayFormat.format(date) }), el("span", { class: "logbook-day-total", text: summaryText(key, rows.length, byDay) })),
+        el("summary", {}, el("span", { text: dayFormat.format(date) }), el("span", { class: "logbook-day-total", text: summaryText(key, entryCount(rows), byDay) })),
         el("ul", { class: "logbook-list" }, rows));
       section.open = true;
       return section;
@@ -20151,16 +21015,24 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const timeFormat = HomeswiftI18n.dateTimeFormat({ hour: "2-digit", minute: "2-digit", hour12: false });
     const exactFormat = HomeswiftI18n.dateTimeFormat({ hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
-    /// `entries` (newest first), grouped by day in the list's order: newest first, or on a phone oldest first.
+    /// `entries` (newest first), grouped by day in the list's order: newest first, or on a phone oldest first. Entries
+    /// in a row that say the same thing (the same value written again and again to the same accessory, by the same
+    /// source: a program that sends it every minute), each within 15 minutes of the one before, fold into one row that
+    /// counts them.
     function byDay(entries) {
       const newestLast = phone.matches;
       const groups = [];
+      const same = (a, b) => a.accessory === b.accessory && a.characteristic === b.characteristic && Boolean(a.write) === Boolean(b.write)
+        && JSON.stringify(a.value) === JSON.stringify(b.value) && a.source.kind === b.source.kind && a.source.name === b.source.name;
       for (const entry of newestLast ? [...entries].reverse() : entries) {
         const date = new Date(entry.time), key = dayKey(date);
-        if (groups.at(-1)?.key !== key) groups.push({ key, date, rows: [] });
-        groups.at(-1).rows.push(row(entry, date));
+        if (groups.at(-1)?.key !== key) groups.push({ key, date, runs: [] });
+        const runs = groups.at(-1).runs;
+        // A run goes on while the repeats come close together: the same write twelve hours apart is two events.
+        const close = runs.length && Math.abs(Date.parse(runs.at(-1).at(-1).time) - date.getTime()) <= 15 * 60_000;
+        if (close && same(runs.at(-1)[0], entry)) runs.at(-1).push(entry); else runs.push([entry]);
       }
-      return groups;
+      return groups.map(({ key, date, runs }) => ({ key, date, rows: runs.map((run) => row(run[0], new Date(run[0].time), run)) }));
     }
 
     function draw(mode) {
@@ -20195,7 +21067,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         if (section) {
           const ul = section.querySelector(".logbook-list");
           if (older !== newestLast) ul.append(...rows); else ul.prepend(...rows);
-          section.querySelector(".logbook-day-total").textContent = summaryText(key, ul.children.length, dayCounts);
+          section.querySelector(".logbook-day-total").textContent = summaryText(key, entryCount(ul.children), dayCounts);
         } else if (older !== newestLast) {
           // The foot: before Show all on a wider window; after the last day on a phone.
           if (newestLast) list.append(daySection(key, date, rows, dayCounts)); else earlierRow.before(daySection(key, date, rows, dayCounts));
@@ -20220,16 +21092,32 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       return kinds.get(key);
     }
 
-    function row(entry, date) {
+    /// What an entry says, as a sentence: a state in its own words ("No motion", "Locked"), a figure with what it
+    /// measures ("Brightness: 40%"), and a write as what was asked for.
+    function sentence(entry, series) {
+      const value = valueText(series, entry.value);
+      const worded = typeof entry.value === "boolean" || series.validValues != null || !/\d/.test(value);
+      if (!worded) return entry.write ? t("{characteristic} set to {value}", { characteristic: HomeswiftWidgets.characteristicName(entry.characteristic), value })
+        : t("{characteristic}: {value}", { characteristic: HomeswiftWidgets.characteristicName(entry.characteristic), value });
+      return entry.write || entry.characteristic.startsWith("Target") ? t("Asked for {value}", { value }) : value;
+    }
+
+    /// One row of the Logbook: an entry, or `run` (newest first in the list's order) of the same entry repeated.
+    function row(entry, date, run = [entry]) {
       const series = { characteristic: entry.characteristic, kind: typeof entry.value === "number" ? "number" : "state" };
       const characteristic = kindOf(entry);
       if (characteristic) Object.assign(series, { unit: characteristic.unit, minValue: characteristic.minValue, maxValue: characteristic.maxValue, validValues: characteristic.validValues });
-      const what = t("{characteristic}: {value}", { characteristic: HomeswiftWidgets.characteristicName(entry.characteristic), value: valueText(series, entry.value) });
-      return el("li", { class: "logbook-entry" },
-        el("time", { datetime: entry.time, title: exactFormat.format(date), text: timeFormat.format(date) }),
+      const what = sentence(entry, series);
+      const repeated = run.length > 1;
+      const span = repeated ? [new Date(run[0].time), new Date(run.at(-1).time)].sort((a, b) => a - b) : null;
+      const repeats = repeated ? el("span", { class: "pill logbook-repeats", title: t("{n} times, from {from} to {to}", { n: run.length, from: exactFormat.format(span[0]), to: exactFormat.format(span[1]) }),
+        text: t("×{n}", { n: run.length }) }) : null;
+      return el("li", { class: "logbook-entry", "data-count": run.length },
+        el("time", { datetime: entry.time, title: repeated ? t("{from} to {to}", { from: exactFormat.format(span[0]), to: exactFormat.format(span[1]) }) : exactFormat.format(date),
+          text: repeated ? t("{from}–{to}", { from: timeFormat.format(span[0]), to: timeFormat.format(span[1]) }) : timeFormat.format(date) }),
         el("span", { class: "tile", "aria-hidden": "true" }, HomeswiftCommon.icon(icons.get(entry.accessory) ?? "accessory")),
-        el("div", { class: "who" }, el("strong", { text: entry.name }), el("span", { class: "muted", text: [what, entry.room].filter(Boolean).join(" · ") })),
-        el("span", { class: `pill source source-${entry.source.kind}`, title: entry.source.kind === "homeApp" ? t("Pairing {id}", { id: entry.source.name }) : sourceText(entry.source) },
+        el("div", { class: "who" }, el("strong", { text: entry.name }, repeats), el("span", { class: "muted", text: [what, entry.room].filter(Boolean).join(" · ") })),
+        el("span", { class: `pill source source-${entry.source.kind}`, title: entry.source.kind === "homeApp" ? t("A device paired with the Home app ({id})", { id: entry.source.name }) : sourceText(entry.source) },
           HomeswiftCommon.icon(sourceIcons[entry.source.kind] ?? "accessory"), el("span", { text: sourceText(entry.source) })));
     }
     reload();
@@ -20391,7 +21279,10 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       ]);
       const favourites = list.filter((a) => a.favourite && !a.hidden);
       if (!favourites.length && !scenes.length) {
-        if (standalone) section.append(el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("star")), el("p", { class: "muted", text: t("Nothing here yet. On the Accessories page, a card's menu adds it to the Quick Controls; scenes you make show here too.") })));
+        const hint = t("Nothing here yet. On the Accessories page, a card's menu adds it to the Quick Controls; scenes you make show here too.");
+        if (standalone) section.append(el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("star")), el("p", { class: "muted", text: hint })));
+        // On the Status page it takes no place, except while its sections are arranged: then it says how it fills.
+        else section.append(el("div", { class: "card quick-empty-hint" }, el("h2", { text: t("Quick controls") }), el("p", { class: "muted", text: hint })));
         return;
       }
       section.classList.add("card");
@@ -20525,7 +21416,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
 
   function sceneButton(scene) {
     const picture = sceneImage(scene, "quick-scene-image");
-    const button = el("button", { type: "button", class: `scene-run${picture ? " pictured" : ""}`, title: t("Run {name}", { name: scene.name }) }, picture, el("span", { class: "quick-scene-label" }, HomeswiftCommon.icon("play"), el("span", { text: scene.name })));
+    const button = el("button", { type: "button", class: `scene-run${picture ? " pictured" : ""}`, title: t("Run {name}", { name: scene.name }) }, picture, el("span", { class: "quick-scene-label" }, HomeswiftCommon.icon(scene.security ? "lock" : "play"), el("span", { text: scene.name })));
     button.addEventListener("click", () => runScene(scene, button));
     return button;
   }
@@ -20546,7 +21437,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const picture = compact ? null : sceneImage(scene, "quick-scene-image");
     const button = el("button", { type: "button", ...attributes, class: `scene-run hub-scene${className ? ` ${className}` : ""}${compact ? " compact" : ""}${picture ? " pictured" : ""}${active ? " active" : ""}` },
       picture,
-      el("span", { class: "quick-scene-label" }, HomeswiftCommon.icon("play"),
+      // A lock where the play glyph stands: this one opens, unlocks or disarms, and asks first.
+      el("span", { class: "quick-scene-label" }, HomeswiftCommon.icon(scene.security ? "lock" : "play"),
         el("span", {}, el("span", { text: label }), detail ? el("span", { class: "scene-source", text: detail }) : null)),
       active ? el("span", { class: "pill scene-active", text: t("Scene active") }) : extra);
     if (!picture && !compact && paintColours(button, scene)) button.classList.add("coloured");
@@ -20777,7 +21669,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   /// redraws its tiles unless `redraw` is false (a group's Stop redraws once, after all of them).
   async function stopScene(scene, button, { redraw = true } = {}) {
     const confirmSecurity = Boolean(scene.security || scene.stopSecurity);
-    if (confirmSecurity && !await HomeswiftCommon.confirmDialog(t("Restore the previous state of this scene’s locks, doors or alarms?"))) return;
+    if (confirmSecurity && !await HomeswiftCommon.confirmDialog(t("Restore the previous state of this scene’s locks, doors or alarms?"), { title: t("Restore locks and doors?"), confirmLabel: t("Restore them"), confirmIcon: "lock" })) return;
     if (button) button.disabled = true;
     try {
       const result = await app.api(`/api/scenes/${encodeURIComponent(scene.id)}/stop`, { method: "POST", body: { confirmSecurity } });
@@ -20814,8 +21706,10 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   async function runScene(scene, button) {
     let confirmSecurity = false;
     if (scene.security) {
-      const which = scene.actions.filter((a) => a.security).map((a) => `${a.name || a.id}: ${characteristicName(a.characteristic)}`).join(", ");
-      if (!await HomeswiftCommon.confirmDialog(t("{scene} changes a lock, a door or an alarm ({which}). Run it?", { scene: scene.name, which }))) return;
+      // A hub's scene (an Apple Home one) says it does, not which: its own words then.
+      const which = (scene.actions ?? []).filter((a) => a.security).map((a) => `${a.name || a.id}: ${characteristicName(a.characteristic)}`).join(", ");
+      if (!await HomeswiftCommon.confirmDialog(which ? t("{scene} changes a lock, a door or an alarm ({which}). Run it?", { scene: scene.name, which })
+        : t("{scene} opens, unlocks or disarms something in the home. Run it?", { scene: scene.name }), { title: t("Run {scene}?", { scene: scene.name }), confirmLabel: t("Run it"), confirmIcon: "lock" })) return;
       confirmSecurity = true;
     }
     button?.classList.add("busy");
@@ -21056,10 +21950,21 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     return t("{n} s", { n: seconds });
   }
   /// A characteristic's name in the page's language, as the rows under All controls give it ("On" is Power here).
-  const characteristicName = (type) => type === "On" ? t("Power")
-    : window.HomeswiftWidgets?.characteristicName && type ? HomeswiftWidgets.characteristicName(type) : type;
+  // A scene or an automation names a control as its owner would, not as HomeKit's definitions do.
+  const friendlyControls = {
+    On: t("Power"), Active: t("Power"),
+    "Target Heater-Cooler State": t("Mode"), "Target Heating Cooling State": t("Mode"), "Target Air Purifier State": t("Mode"),
+    "Rotation Speed": t("Fan speed"), "Swing Mode": t("Swing"), "Target Fan State": t("Fan mode"), "Rotation Direction": t("Direction"),
+    "Cooling Threshold Temperature": t("Cool to"), "Heating Threshold Temperature": t("Heat to"), "Target Temperature": t("Target temperature"),
+    "Target Position": t("Position"), "Lock Physical Controls": t("Child lock"),
+  };
+  // A control renamed Power reads Off and On, not HomeKit's Inactive and Active.
+  const friendlyValues = { Active: [t("Off"), t("On")] };
+  const valueLabel = (type, value) => friendlyValues[type]?.[Number(value)] ?? app.labelFor(type, value);
+  const characteristicName = (type) => friendlyControls[type]
+    ?? (window.HomeswiftWidgets?.characteristicName && type ? HomeswiftWidgets.characteristicName(type) : type);
   /// A trigger's value as the controls word it: Motion, Unsecured, On rather than true or 0.
-  const worded = (trigger) => window.HomeswiftWidgets?.valueText ? HomeswiftWidgets.valueText({ type: trigger.characteristic, value: trigger.value }) : String(trigger.value);
+  const worded = (trigger) => friendlyValues[trigger.characteristic] ? valueLabel(trigger.characteristic, trigger.value) : window.HomeswiftWidgets?.valueText ? HomeswiftWidgets.valueText({ type: trigger.characteristic, value: trigger.value }) : String(trigger.value);
   function describeTrigger(trigger, names) {
     const text = (() => {
       switch (trigger.type) {
@@ -21110,8 +22015,15 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       return t("Skipped {date}: {reason}", { date: dateTimeFormat.format(new Date(scene.lastSkipped.at)), reason: HomeswiftI18n.message(scene.lastSkipped.reason) });
     }
     if (!scene.lastRun) return t("Never run");
-    const vars = { date: dateTimeFormat.format(new Date(scene.lastRun.at)), trigger: scene.lastRun.trigger };
+    const vars = { date: dateTimeFormat.format(new Date(scene.lastRun.at)), trigger: triggerWords(scene.lastRun.trigger) };
     return scene.lastRun.ok ? t("Last run {date} ({trigger})", vars) : t("Last run {date} ({trigger}), with errors", vars);
+  }
+  /// What ran it, in words: the record keeps the trigger's kind (`manual`, `characteristic`…), which nobody reads.
+  function triggerWords(kind) {
+    return ({ manual: t("by hand"), homeKit: t("from the Home app"), automation: t("by an automation"), time: t("at its time"),
+      sun: t("at sunrise or sunset"), cron: t("on its schedule"), characteristic: t("when an accessory changed"),
+      stays: t("when an accessory stayed that way"), threshold: t("when a value crossed its limit"), presence: t("when someone came or left"),
+      press: t("at a button press") })[kind] ?? kind;
   }
   /// What a trigger shows as: a clock for a time or a cron, the sun, a sensor for an accessory's value.
   const triggerIcons = { time: "history", cron: "history", sun: "sun", characteristic: "sensor", stays: "sensor", threshold: "sensor", presence: "user", press: "switch" };
@@ -21126,7 +22038,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       el("span", { text: action.missing ? t("{name} (gone)", { name: action.name || action.recall }) : action.name || action.recall }),
       el("span", { class: "value", text: t("Hub scene") })) : el("div", { class: "control" },
       el("span", { text: action.missing ? t("{name} (gone)", { name: action.name || action.id }) : action.name || action.id }),
-      el("span", { class: "value", text: `${characteristicName(action.characteristic)} → ${typeof action.value === "boolean" && !app.enumLabels[action.characteristic] ? (action.value ? t("On") : t("Off")) : app.labelFor(action.characteristic, action.value)}` })));
+      el("span", { class: "value", text: `${characteristicName(action.characteristic)} → ${typeof action.value === "boolean" && !app.enumLabels[action.characteristic] ? (action.value ? t("On") : t("Off")) : valueLabel(action.characteristic, action.value)}` })));
     app.openSheet((done) => el("div", { class: "account-form scene-details" },
       el("h2", { id, text: scene.name }),
       el("p", { class: "muted", text: sceneSummary(scene, names) }),
@@ -21172,7 +22084,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   }
 
   async function scenesView(main) {
-    const [data, accessories] = await Promise.all([app.api("/api/scenes"), app.api("/api/accessories")]);
+    const [data, accessories, homeRooms] = await Promise.all([app.api("/api/scenes"), app.api("/api/accessories"),
+      app.api("/api/rooms").then((answer) => answer.rooms.map((room) => room.name)).catch(() => [])]);
     const names = new Map(accessories.map((a) => [a.id, displayName(a)]));
     const own = data.scenes.map((scene) => ({ scene, node: ownSceneTile(scene, names) }));
     const sceneCount = el("span", { class: "pill", text: String(own.length) });
@@ -21186,11 +22099,22 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       try { localStorage.setItem(scenePlaceKey, name); } catch {}
       filter();
     };
-    const placeChips = roomChipGroup(places, place, choosePlace, { all: t("All rooms"), className: "scene-places" });
+    // Many rooms on a wide screen: one picker rather than a row of chips before any scene. The home's rooms first, then
+    // the hubs' own names for theirs (zones, a hub's room not in the Home app), labelled as such.
+    const picker = places.length > 6 && !HomeswiftCommon.phone.matches;
+    const placeChips = picker ? (() => {
+      const ours = places.filter((name) => homeRooms.includes(name)), theirs = places.filter((name) => !homeRooms.includes(name));
+      const option = (name) => el("option", { value: name, text: name });
+      const select = el("select", { class: `popup scene-place-picker ${place ? "chosen" : ""}`, "aria-label": t("Room") }, el("option", { value: "", text: t("All rooms") }),
+        ours.length && theirs.length ? [el("optgroup", { label: t("Rooms") }, ours.map(option)), el("optgroup", { label: t("From the hubs") }, theirs.map(option))] : places.map(option));
+      select.value = place;
+      select.addEventListener("change", () => { select.classList.toggle("chosen", Boolean(select.value)); choosePlace(select.value); });
+      return { node: select, press: (name) => { select.value = name; select.classList.toggle("chosen", Boolean(name)); } };
+    })() : roomChipGroup(places, place, choosePlace, { all: t("All rooms"), className: "scene-places" });
     const search = el("input", { type: "search", class: "search", placeholder: t("Search scenes"), "aria-label": t("Search scenes") });
     // Back to every scene: the search, the room (remembered, so the page can open narrowed) and the source.
     const clear = HomeswiftCommon.clearFilters([[search, ""], ...(hubScenes.source ? [[hubScenes.source, ""]] : [])], {
-      active: () => place !== "", reset: () => { placeChips.press(""); choosePlace(""); }, events: [[placeChips.node, "click"]] });
+      active: () => place !== "", reset: () => { placeChips.press(""); choosePlace(""); }, events: [[placeChips.node, picker ? "change" : "click"]] });
     const ownSection = el("section", { class: "own-scenes" },
       el("div", { class: "section-head" }, el("h2", { text: t("Your scenes") }), sceneCount),
       el("div", { class: "quick-scenes scene-moods" }, own.map(({ node }) => node)));
@@ -21215,7 +22139,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     // A phone (as the Plugins page): one glass bar above the tab bar, the search, Filters (the rooms in a sheet over the
     // bar, a badge while one is chosen), a round New scene and the Assistant; the row leaves the page's top for it.
     const phone = HomeswiftCommon.phone;
-    const roomsSheet = places.length > 1 ? HomeswiftCommon.filtersToggle(placeChips.node) : null;
+    const roomsSheet = places.length > 1 && !picker ? HomeswiftCommon.filtersToggle(placeChips.node) : null;
     const paintRooms = () => roomsSheet?.count(place ? 1 : 0);
     // A room chosen closes the sheet.
     placeChips.node.addEventListener("click", () => { paintRooms(); setTimeout(() => roomsSheet?.open(false)); });
@@ -21290,8 +22214,15 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const words = characteristic?.type === "Condition" && characteristic.format === "string" ? window.HomeswiftWidgets?.weatherConditions?.() : null;
     let input;
     if (characteristic?.format === "bool") {
-      input = el("input", { type: "checkbox", role: "switch", checked: Boolean(value ?? characteristic.value), "aria-label": characteristicName(characteristic.type) });
-      input.read = () => input.checked;
+      // Its two values side by side, named as the characteristic names them (On / Off, Motion / No motion): a lone
+      // switch did not say which one the trigger waits for.
+      let chosen = Boolean(value ?? characteristic.value);
+      const named = (state) => { const label = valueLabel(characteristic.type, state); return label === String(state) ? (state ? t("On") : t("Off")) : label; };
+      input = el("span", { class: "group value-choice", role: "radiogroup", "aria-label": characteristicName(characteristic.type) });
+      const paint = () => input.replaceChildren(...[true, false].map((state) => el("button", { type: "button", role: "radio", class: chosen === state ? "on" : "",
+        "aria-checked": String(chosen === state), actionIcon: state ? "check" : "close", text: named(state), onclick: () => { chosen = state; paint(); input.dispatchEvent(new Event("change", { bubbles: true })); } })));
+      paint();
+      input.read = () => chosen;
     } else if (words) {
       const saved = value ?? characteristic.value;
       const choices = typeof saved === "string" && saved && !words.some(([word]) => word === saved) ? [...words, [saved, saved]] : words;
@@ -21300,7 +22231,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       input.read = () => input.value;
     } else if (characteristic && (characteristic.validValues || labels)) {
       const values = characteristic.validValues || labels.map((_, index) => index);
-      input = el("select", {}, values.map((v) => el("option", { value: v, text: app.labelFor(characteristic.type, v) })));
+      input = el("select", {}, values.map((v) => el("option", { value: v, text: valueLabel(characteristic.type, v) })));
       input.value = String(value ?? values[0]);
       input.read = () => Number(input.value);
     } else if (characteristic && characteristic.format !== "string") {
@@ -21354,9 +22285,13 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const byID = new Map(options.map((a) => [a.id, a]));
     const groups = options.filter((a) => a.isGroup);
     const inGroup = new Set(groups.flatMap((g) => g.members.filter((id) => byID.has(id))));
-    const roomOf = (a) => a.isGroup ? byID.get(a.members.find((id) => byID.has(id)))?.room ?? null : a.room ?? null;
+    // Under its room, else its plugin (a home with no rooms yet still reads in sections), else No room: rooms first,
+    // then plugins, each A to Z.
+    const firstMember = (a) => a.isGroup ? byID.get(a.members.find((id) => byID.has(id))) : a;
+    const roomOf = (a) => firstMember(a)?.room ? `1\u0000${firstMember(a).room}` : firstMember(a)?.platformName ? `2\u0000${firstMember(a).platformName}` : null;
     const byName = (a, b) => displayName(a).localeCompare(displayName(b), undefined, { numeric: true });
     const rooms = [...new Set(options.map(roomOf))].sort((a, b) => (a == null) - (b == null) || String(a).localeCompare(String(b)));
+    const heading = (key) => key ? key.split("\u0000")[1] : t("No room");
     // In tree order: each room's accessories and Groups by name, a Group's members right after it.
     const rows = rooms.flatMap((room) => options.filter((a) => roomOf(a) === room && !inGroup.has(a.id)).sort(byName).flatMap((a) => a.isGroup
       ? [{ a, room }, ...a.members.map((id) => byID.get(id)).filter(Boolean).sort(byName).map((member) => ({ a: member, room, of: a }))]
@@ -21368,13 +22303,17 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       button.textContent = chosen ? displayName(chosen) : value ? t("{name} (gone)", { name: value }) : "";
     };
     const icon = (a) => a.isGroup ? "group" : window.HomeswiftWidgets?.accessoryIcon?.(a) ?? "accessory";
-    button.addEventListener("click", () => HomeswiftCommon.menu(button, rows.map(({ a, room, of }) => ({
-      label: displayName(a), group: room ?? t("No room"), filter: treeKind(a.isGroup ? byID.get(a.members.find((id) => byID.has(id))) ?? a : a),
-      icon: icon(a), nested: Boolean(of), checked: a.id === value,
+    // `trigger`: what the menu opens from, the button itself or another (a scene's "Add an accessory as it is now…",
+    // which shows no choice: `current` null).
+    const open = (trigger, keyboard = false) => HomeswiftCommon.menu(trigger, rows.map(({ a, room, of }) => ({
+      label: displayName(a), group: heading(room), filter: treeKind(a.isGroup ? byID.get(a.members.find((id) => byID.has(id))) ?? a : a),
+      icon: icon(a), nested: Boolean(of), checked: current !== null && a.id === value,
       // A Group is found by its members' names, a member by its Group's.
       search: a.isGroup ? a.members.map((id) => byID.get(id)).filter(Boolean).map(displayName).join(" ") : of ? displayName(of) : undefined,
-      onSelect: () => { value = a.id; draw(); button.dispatchEvent(new Event("change")); },
-    })), { search: t("Search") }));
+      onSelect: () => { value = a.id; current = a.id; draw(); button.dispatchEvent(new Event("change")); },
+    })), { search: t("Search"), keyboard });
+    button.addEventListener("click", (event) => open(button, event.detail === 0));
+    button.menuFrom = open;
     Object.defineProperty(button, "value", { get: () => value, set: (id) => { value = id; draw(); } });
     draw();
     return button;
@@ -21385,7 +22324,12 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   /// (`accessoryTree`), else the Groups are listed apart, after the accessories.
   function characteristicPicker(accessories, pick, { id, service, characteristic, value, withValue = true, list = writable, tree = false }) {
     const options = accessories.filter((a) => list(a).length);
-    const option = (a) => el("option", { value: a.id, text: displayName(a) });
+    // Two accessories of one name tell apart by their room (else their model).
+    const option = (a) => {
+      const twin = options.some((b) => b !== a && displayName(b) === displayName(a));
+      const extra = twin ? a.room || a.model : null;
+      return el("option", { value: a.id, text: extra ? `${displayName(a)} · ${extra}` : displayName(a) });
+    };
     const singles = options.filter((a) => !a.isGroup), groups = options.filter((a) => a.isGroup);
     const label = groups.length ? t("Accessory or group") : t("Accessory");
     const accessory = tree ? accessoryTree([...singles, ...groups.map((g) => ({ ...g, members: g.members.filter((m) => singles.some((a) => a.id === m)) }))], id, label)
@@ -21470,15 +22414,18 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const type = el("select", { "aria-label": t("Trigger") },
       el("option", { value: "time", text: t("At a time") }), el("option", { value: "sun", text: t("Sunrise or sunset") }),
       el("option", { value: "characteristic", text: t("When an accessory changes") }), el("option", { value: "stays", text: t("When a value stays for a while") }),
-      el("option", { value: "threshold", text: t("When a number crosses a threshold") }), el("option", { value: "cron", text: t("Cron") }));
+      el("option", { value: "threshold", text: t("When a number crosses a threshold") }),
+      // A cron expression is for those who write them: apart, under Advanced, not a peer of At a time.
+      el("optgroup", { label: t("Advanced") }, el("option", { value: "cron", text: t("A cron schedule") })));
+    const advancedKinds = type.querySelector("optgroup");
     // Presence's Persons and Anyone Home, when the bridge has them (or the trigger names one already).
     const people = accessories.filter((one) => one.platform === "Presence")
       .sort((a, b) => (a.id === anyoneHome) - (b.id === anyoneHome) || displayName(a).localeCompare(displayName(b)));
-    if (people.length || trigger.type === "presence") type.insertBefore(el("option", { value: "presence", text: t("When someone comes home or leaves") }), type.querySelector('[value="cron"]'));
+    if (people.length || trigger.type === "presence") type.insertBefore(el("option", { value: "presence", text: t("When someone comes home or leaves") }), advancedKinds);
     // Accessories with buttons (a remote's, a wall switch's): their Stateless Programmable Switches.
     const isButton = (service) => service.type === "StatelessProgrammableSwitch";
     const withButtons = accessories.filter((one) => one.services?.some(isButton)).sort((a, b) => displayName(a).localeCompare(displayName(b)));
-    if (withButtons.length || trigger.type === "press") type.insertBefore(el("option", { value: "press", text: t("When a button is pressed") }), type.querySelector('[value="cron"]'));
+    if (withButtons.length || trigger.type === "press") type.insertBefore(el("option", { value: "press", text: t("When a button is pressed") }), advancedKinds);
     type.value = trigger.type;
     // Whether the trigger counts, in the row's head with its kind: apart from a Value switch in its fields.
     const enabled = el("input", { type: "checkbox", role: "switch", checked: trigger.enabled !== false });
@@ -21502,7 +22449,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         const pick = {};
         const operator = el("select", { "aria-label": t("Condition") }, el("option", { value: "changes", text: t("changes") }), operators.map(([value, text]) => el("option", { value, text })));
         operator.value = shown.operator || "changes";
-        const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, characteristic: shown.characteristic, value: shown.value, list: readable });
+        const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, characteristic: shown.characteristic, value: shown.value, list: readable, tree: true });
         holder.classList.toggle("hidden", operator.value === "changes");
         operator.addEventListener("change", () => holder.classList.toggle("hidden", operator.value === "changes"));
         body.replaceChildren(field(t("Accessory"), accessory), field(t("Control"), kind), field(t("Comparison"), operator), field(t("Value"), holder));
@@ -21511,7 +22458,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         const pick = {};
         const operator = el("select", { "aria-label": t("Comparison") }, operators.map(([value, text]) => el("option", { value, text })));
         operator.value = shown.operator || "eq";
-        const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, characteristic: shown.characteristic, value: shown.value, list: readable });
+        const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, characteristic: shown.characteristic, value: shown.value, list: readable, tree: true });
         // The duration in the unit it was saved in: 90 seconds stays 90 seconds.
         const seconds = shown.forSeconds ?? 300;
         const size = seconds % 3600 === 0 ? 3600 : seconds % 60 === 0 ? 60 : 1;
@@ -21525,7 +22472,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         const numeric = (accessory) => readable(accessory).filter((c) => ["float", "int", "uint8", "uint16", "uint32", "uint64"].includes(c.format) && !c.validValues);
         const direction = el("select", { "aria-label": t("Direction") }, el("option", { value: "above", text: t("rises above") }), el("option", { value: "below", text: t("falls below") }));
         direction.value = shown.direction || "above";
-        const [accessory, kind] = characteristicPicker(accessories, pick, { id: shown.id, characteristic: shown.characteristic, withValue: false, list: numeric });
+        const [accessory, kind] = characteristicPicker(accessories, pick, { id: shown.id, characteristic: shown.characteristic, withValue: false, list: numeric, tree: true });
         const value = el("input", { type: "number", step: "any", value: shown.value ?? 0, "aria-label": t("Value") });
         body.replaceChildren(field(t("Accessory"), accessory), field(t("Control"), kind), field(t("Direction"), direction), field(t("Value"), value));
         row.readBody = () => ({ ...pick.read(), direction: direction.value, value: Number(value.value) });
@@ -21592,7 +22539,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         const pick = {};
         const operator = el("select", { "aria-label": t("Comparison") }, operators.map(([value, text]) => el("option", { value, text })));
         operator.value = c.operator || "eq";
-        const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: c.id, characteristic: c.characteristic, value: c.value, list: readable });
+        const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: c.id, characteristic: c.characteristic, value: c.value, list: readable, tree: true });
         body.replaceChildren(field(t("Accessory"), accessory), field(t("Control"), kind), field(t("Comparison"), operator), field(t("Value"), holder));
         row.readBody = () => ({ ...pick.read(), operator: operator.value, value: pick.value.read() });
       }
@@ -21632,7 +22579,10 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       artworkButtons.push([item.id, button]); return button;
     };
     const clearArtwork = el("button", { type: "button", actionIcon: "close", text: t("No image"), onclick: () => selectArtwork(null) });
-    const artworkPicker = el("details", { class: "artwork-picker" }, el("summary", { text: t("Scene image") }), clearArtwork,
+    // Folded, its summary showing the image chosen: the gallery of 140 opened before the actions, and was most of
+    // the editor.
+    const artworkPicker = el("details", { class: "artwork-picker" },
+      el("summary", {}, artworkPreview, el("span", { class: "field-title", text: t("Scene image") }), HomeswiftCommon.icon("down")), clearArtwork,
       themedArtwork(data.artworks || [], themes, makeArtworkButton));
     const actions = new Set();
     const actionList = el("div", { class: "editor-list" });
@@ -21670,17 +22620,20 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     const addAction = (action = {}) => {
       if (action.recall) return addRecall(action.recall);
       const pick = {};
-      const [accessory, control, value] = characteristicPicker(choices, pick, { id: action.id, service: action.service, characteristic: action.characteristic, value: action.value, list: colorControls });
+      // A searchable tree of rooms (else plugins): a list of 140 accessories in one select was no way to find a light.
+      const [accessory, control, value] = characteristicPicker(choices, pick, { id: action.id, service: action.service, characteristic: action.characteristic, value: action.value, list: colorControls, tree: true });
       control.setAttribute("aria-label", t("Control"));
       const fields = rowShell(field(t("Accessory"), accessory), field(t("Control"), control), field(t("Value"), value));
       const summary = el("summary", { class: "scene-action-summary" });
       const row = el("details", { class: "scene-action", open: !action.id || actions.size === 0 }, summary, fields);
       const describe = () => summary.replaceChildren(
         HomeswiftCommon.icon("sliders"),
-        el("span", {}, el("strong", { text: accessory.selectedOptions[0]?.textContent || action.id || "" }),
+        el("span", {}, el("strong", { text: accessory.textContent || action.id || "" }),
           el("small", { text: control.selectedOptions[0]?.textContent || action.characteristic || "" })),
         HomeswiftCommon.icon("down"));
       fields.addEventListener("change", describe);
+      // The tree's choice is made in a menu outside the form: its change does not bubble, so it is passed on.
+      accessory.addEventListener("change", () => { describe(); row.dispatchEvent(new Event("change", { bubbles: true })); });
       describe();
       row.read = () => {
         const target = pick.read(), value = pick.value.read();
@@ -21701,16 +22654,26 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         addAction({ ...action, characteristic: "Light color", value: { hue: action.characteristic === "Hue" ? action.value : scene.actions[other].value, saturation: action.characteristic === "Saturation" ? action.value : scene.actions[other].value } });
       } else addAction(action);
     });
-    if (isNew && choices.length) addAction();
+    // A new scene starts empty: an action filled in for it (the first accessory's first control) was saved with a name
+    // alone, and switched something off. What it has none of says how to start.
+    const emptyActions = el("p", { class: "muted scene-actions-empty", text: t("No action yet. Add one, or add an accessory as it is now: its lights, levels and modes become the scene's.") });
+    const paintEmpty = () => { emptyActions.hidden = actions.size > 0; };
+    new MutationObserver(paintEmpty).observe(actionList, { childList: true });
+    paintEmpty();
 
-    // A whole accessory's current state at once, as save_scene captures it.
-    const capture = el("select", { "aria-label": t("Add the current state of an accessory") }, el("option", { value: "", text: t("Add an accessory as it is now…") }),
-      choices.filter((a) => writable(a).length).map((a) => el("option", { value: a.id, text: displayName(a) })));
-    capture.addEventListener("change", () => {
-      const accessory = choices.find((a) => a.id === capture.value);
-      capture.value = "";
-      if (!accessory) return;
-      for (const c of writable(accessory)) if (!c.security && c.value !== null && c.value !== undefined) addAction({ id: accessory.id, characteristic: c.type, value: c.value });
+    // A whole accessory's current state at once, as save_scene captures it: picked in the same searchable tree.
+    const captureChoices = choices.filter((a) => writable(a).length);
+    const capture = el("button", { type: "button", actionIcon: "download", "aria-haspopup": "menu", text: t("Add an accessory as it is now…"), hidden: !captureChoices.length });
+    capture.addEventListener("click", (event) => {
+      const tree = accessoryTree(captureChoices, null, t("Add the current state of an accessory"));
+      // The tree's own menu, opened from this button: its choice adds the accessory's state.
+      tree.addEventListener("change", () => {
+        const accessory = choices.find((a) => a.id === tree.value);
+        if (!accessory) return;
+        for (const c of writable(accessory)) if (!c.security && c.value !== null && c.value !== undefined) addAction({ id: accessory.id, characteristic: c.type, value: c.value });
+        capture.closest("form")?.dispatchEvent(new Event("change"));
+      });
+      tree.menuFrom(capture, event.detail === 0);
     });
 
     const canvas = el("div", { class: "scene-flow-canvas" });
@@ -21795,7 +22758,19 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       };
       return { content: el("div", {}, field(t("Animation"), style), settings), read };
     })();
-    const node = (title, glyph, tone, description, rows, content) => {
+    // A scene of values reads as a list: the actions, then an optional animation, folded. The workflow canvas (Start,
+    // Actions, Animation, Finish) is for a scene that has an animation, where the order of the steps is the point.
+    const useFlow = Boolean(scene.animation);
+    const linear = el("div", { class: "scene-steps" });
+    const node = (title, glyph, tone, description, rows, content, { optional = false } = {}) => {
+      if (!useFlow) {
+        const head = [HomeswiftCommon.icon(glyph), el("h2", { text: title })];
+        linear.append(optional
+          ? el("details", { class: "scene-step optional" }, el("summary", {}, ...head, el("span", { class: "muted", text: t("Optional") }), HomeswiftCommon.icon("down")),
+            el("p", { class: "muted", text: description }), content)
+          : el("section", { class: "scene-step" }, el("div", { class: "scene-step-head" }, ...head), el("p", { class: "muted", text: description }), content));
+        return;
+      }
       const count = el("span", { class: "scene-flow-count", text: String(rows.size) });
       const summary = el("span", { class: "scene-flow-summary" });
       const card = el("button", { type: "button", class: `scene-flow-step ${tone}`, "aria-expanded": "false", onclick: () => openStep(entry) },
@@ -21817,9 +22792,9 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       canvas.append(el("div", { class: "scene-flow-connector", "aria-hidden": "true" }, HomeswiftCommon.icon("down")), card);
     };
     node(t("Actions"), "bulb", "action", t("The values to set, in this order."), actions,
-      [actionList, el("button", { actionIcon: "plus", type: "button", text: t("Add an action"), onclick: () => addAction() }), recallPicker, capture]);
+      [emptyActions, actionList, el("div", { class: "scene-action-adders" }, el("button", { actionIcon: "plus", type: "button", text: t("Add an action"), onclick: () => addAction() }), capture, recallPicker)]);
     node(t("Animation"), "sparkle", "action", t("Plays on the chosen lights after the actions: each brand's own effect where its lights have it (Hue, Govee, IKEA, Ambilight), Homeswift's elsewhere. Stopping the scene puts the lights back."), animationRows,
-      animation.content);
+      animation.content, { optional: true });
     canvas.append(el("div", { class: "scene-flow-connector", "aria-hidden": "true" }, HomeswiftCommon.icon("down")),
       el("div", { class: "scene-flow-terminal finish" }, HomeswiftCommon.icon("check"), el("span", { text: t("Finish") })));
     let zoom = 1;
@@ -21885,8 +22860,9 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       } catch (e) { say(line, e.message, "error"); }
       save.disabled = false;
     } },
-      field(t("Name"), name), homeKitRow, artworkPreview, artworkPicker,
-      flow,
+      // Name, then what the scene does (actions, an optional animation), then how it shows: the Home app switch and
+      // its image, folded.
+      field(t("Name"), name), useFlow ? flow : linear, homeKitRow, artworkPicker,
       el("div", { class: "save-bar" }, save, keepOn, el("a", { class: "button", actionIcon: "close", href: "/scenes", text: t("Cancel") }),
         isNew ? null : el("span", { class: "spacer" }),
         isNew ? null : el("button", { actionIcon: "trash", type: "button", class: "danger", text: t("Delete"), onclick: async () => {
@@ -21901,7 +22877,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     // Leaving with changes not saved asks first; so does closing the tab. Only while this editor is the page shown.
     initial = snapshot();
     if (document.body.contains(main)) {
-      const guard = async () => unchanged() || await HomeswiftCommon.confirmDialog(t("Leave without saving your changes?"));
+      const guard = async () => unchanged() || await HomeswiftCommon.confirmDialog(t("Leave without saving your changes?"), { title: t("Unsaved changes"), confirmLabel: t("Discard changes"), cancelLabel: t("Keep editing"), confirmIcon: "trash", danger: true });
       guard.quiet = unchanged;
       window.HomeswiftApp?.setLeaveGuard(guard);
     }
@@ -22018,8 +22994,9 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
           el("label", { class: "switch" }, enabled, el("span"))),
         el("p", { class: "muted note", text: help }),
         setup ?? browserPanel(settings),
+        // One action: a labelled button, not a ⋯ menu of one item.
         el("div", { class: "card-foot" },
-          menuButton(t("Actions for {name}", { name: title }), () => [{ label: t("Send a test"), icon: "bell", onSelect: () => test(channel) }])));
+          el("button", { type: "button", class: "small", actionIcon: "bell", text: t("Send a test"), onclick: () => test(channel) })));
       return card;
     });
     const digestTime = el("input", { type: "time", value: settings.dailyDigestTime, "aria-label": t("Daily digest time"), title: HomeswiftCommon.homeTimeTitle() });
@@ -22029,7 +23006,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       box.dataset.event = event.name;
       const row = el("label", { class: "notification-event" },
         el("span", { class: "who" }, el("span", { text: label }),
-          event.name === "dailyDigest" && !settings.assistant ? el("span", { class: "help", text: t("Needs the Assistant (a HomeswiftAiKit block).") }) : null),
+          event.name === "dailyDigest" && !settings.assistant ? el("span", { class: "help" }, t("Needs the Assistant."), " ",
+            el("a", { href: "/settings/assistant", text: t("Set up the Assistant") })) : null),
         el("span", { class: "switch" }, box, el("span")));
       if (event.name !== "dailyDigest") return [row];
       // Its time right under it, in Home Time, offered while it is on.
@@ -22040,14 +23018,34 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       sync();
       return [row, when];
     };
-    const known = new Set(eventGroups.flatMap(([, names]) => names));
-    const groups = [...eventGroups, [t("Other"), settings.events.map((event) => event.name).filter((name) => !known.has(name))]]
+    // Security first: a door or gate left open, a jammed lock, the alarm going off.
+    const viewGroups = [[t("Security"), ["doorLeftOpen", "lockJammed", "alarmTriggered"]], ...eventGroups];
+    const known = new Set(viewGroups.flatMap(([, names]) => names));
+    const groups = [...viewGroups, [t("Other"), settings.events.map((event) => event.name).filter((name) => !known.has(name))]]
       .map(([title, names]) => [title, names.map((name) => settings.events.find((event) => event.name === name)).filter(Boolean)])
       .filter(([, list]) => list.length)
       .map(([title, list]) => el("div", { class: "notification-group", role: "group", "aria-label": title },
         el("h3", { class: "notification-group-title", text: title }), list.flatMap(eventRow)));
     // Where a notification's tap and buttons lead, when the web UI's own address is not the one a phone reaches.
-    const address = el("input", { type: "url", value: settings.address || "", placeholder: settings.defaultAddress || "https://home.example.com", "aria-label": t("Address in notifications") });
+    // An address a phone cannot reach (link-local, loopback) is no default: the page's own address, as this browser
+    // reached it, is offered instead, and one typed is pointed out.
+    const unreachable = (url) => /^\w+:\/\/(169\.254\.|127\.|localhost\b|\[?fe80:)/i.test(url ?? "");
+    const fallback = unreachable(settings.defaultAddress) || !settings.defaultAddress ? (unreachable(location.origin) ? null : location.origin) : null;
+    const address = el("input", { type: "url", value: settings.address || "", placeholder: fallback || settings.defaultAddress || "https://home.example.com", "aria-label": t("Address in notifications") });
+    const addressNote = el("div", { class: "notification-address-note", role: "status" });
+    const checkAddress = () => {
+      const effective = address.value.trim() || settings.defaultAddress || "";
+      const bad = unreachable(effective);
+      addressNote.replaceChildren(...(bad ? [el("p", { class: "warning", text: address.value.trim()
+        ? t("{address} is an address only this machine or its own cable reaches: a phone's tap would lead nowhere.", { address: effective })
+        : t("Empty, the links lead to {address}, which a phone cannot reach.", { address: effective }) }),
+      fallback ? el("button", { type: "button", class: "link", actionIcon: "link", text: t("Use {address}", { address: fallback }), onclick: () => {
+        address.value = fallback;
+        address.dispatchEvent(new Event("input", { bubbles: true }));
+      } }) : null] : []));
+    };
+    address.addEventListener("input", checkAddress);
+    checkAddress();
     const save = el("button", { actionIcon: "check", class: "primary", text: t("Save"), disabled: true });
     /// What Save sends; it throws for a webhook header without a name, or one named twice.
     const collect = () => {
@@ -22075,7 +23073,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       catch (e) { say(line, e.message, "error"); save.disabled = false; }
     });
     app.show(main,
-      app.pageHead(subnav ? t("Settings") : t("Notifications"), t("Choose where alerts arrive and which events matter to you.")), subnav,
+      app.pageHead(t("Notifications"), t("Choose where alerts arrive and which events matter to you.")), subnav,
       el("div", { class: "notification-layout" },
         el("section", { class: "notification-delivery", "aria-label": t("Delivery channels") },
           el("div", { class: "section-head" }, el("h2", { text: t("Delivery channels") })),
@@ -22085,7 +23083,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
           el("div", { class: "card notification-events" },
           el("div", { class: "notification-event-list" }, groups),
           el("div", { class: "notification-digest" }, field(t("Address in notifications"), address,
-            t("What a tap and an automation's buttons open: the web UI as your phone reaches it. Empty: {address}.", { address: settings.defaultAddress || t("this machine's address") }))),
+            t("What a tap and an automation's buttons open: the web UI as your phone reaches it. Empty: {address}.", { address: settings.defaultAddress || t("this machine's address") })), addressNote),
           el("p", { class: "muted notification-limit", text: t("The same event about the same thing goes out once per 15 minutes at most, and 12 notifications an hour at most.") })))),
       el("div", { class: "save-bar notification-save" }, line,
         el("button", { actionIcon: "send", class: "notification-test-all", title: t("Send a test to every channel that is on"), text: t("Send a test to every channel that is on"), onclick: () => test() }), save));
@@ -22093,7 +23091,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     main.addEventListener("input", changed);
     main.addEventListener("change", changed);
     main.addEventListener("click", (event) => { if (event.target.closest(".webhook-header-row button, .webhook-headers > button")) queueMicrotask(changed); });
-    app.setLeaveGuard?.(async () => snapshot() === saved || HomeswiftCommon.confirmDialog(t("Leave without saving the notification settings?")));
+    app.setLeaveGuard?.(async () => snapshot() === saved || HomeswiftCommon.confirmDialog(t("Leave without saving the notification settings?"), { title: t("Unsaved changes"), confirmLabel: t("Discard changes"), cancelLabel: t("Keep editing"), confirmIcon: "trash", danger: true }));
   }
 
   /// This browser's subscription and the others'.
@@ -22319,7 +23317,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
           return { room, box };
         });
         const remove = el("button", { type: "button", class: "icon-button", "aria-label": t("Remove {zone}", { zone: zone.name }), title: t("Remove {zone}", { zone: zone.name }),
-          onclick: async () => { if (await HomeswiftCommon.confirmDialog(t("Remove the zone {zone}? Its rooms stay.", { zone: zone.name }))) change({ zone: zone.id, delete: true }); } },
+          onclick: async () => { if (await HomeswiftCommon.confirmDialog(t("Remove the zone {zone}? Its rooms stay.", { zone: zone.name }), { title: t("Remove the zone?"), confirmLabel: t("Remove"), confirmIcon: "trash", danger: true })) change({ zone: zone.id, delete: true }); } },
         HomeswiftCommon.icon("trash"));
         return el("fieldset", { class: "home-link-zone" },
           el("legend", { class: "home-link-zone-head" }, name, remove),
@@ -22466,6 +23464,8 @@ window.HomeswiftHouseEditor = function ({ preferences, api, scaledImage, saved }
   return el("section", { class: "card custom-house-card" },
     el("h2", { class: "appearance-card-title" }, icon("house"), el("span", { text: t("Your house") })),
     el("p", { class: "muted", text: t("Use your own photo and place the energy connections. Your photo stays private to your account.") }),
+    // The page's other choices apply as they are made; this card's wait for its Save, which says so.
+    el("p", { class: "commit-note", text: t("Kept only when you save this card.") }),
     drop, picker, field("House name", name), field("House details", description),
     el("p", { class: "muted", text: t("Choose a marker, then tap its position on your photo.") }), controls, stage, positions,
     el("p", { class: "muted", text: t("Mark Home where the energy paths should meet. Only connected energy sources appear in the live view.") }),
@@ -22476,6 +23476,284 @@ window.HomeswiftHouseEditor = function ({ preferences, api, scaledImage, saved }
         "i18n-es.js": WebFile(contentType: "text/javascript; charset=utf-8", body: #"""
 // The web UI in Spanish (Spain): English text → translation (docs/translations.md). Loaded by i18n.js.
 HomeswiftI18n.add("es", {
+  "Save the location": "Guardar la ubicación",
+  "Currency code": "Código de moneda",
+  "Other… takes any three-letter ISO code.": "Otro… admite cualquier código ISO de tres letras.",
+  "Restart needed": "Requiere reinicio",
+  "Save (restart needed)": "Guardar (requiere reinicio)",
+  "These settings are the bridge's HomeKit identity: homeswift restarts to apply them, and every connection drops for a few seconds.": "Estos ajustes son la identidad HomeKit del puente: homeswift se reinicia para aplicarlos y todas las conexiones se cortan unos segundos.",
+  "How the Home app sees this bridge": "Cómo ve la app Casa este puente",
+  "Waiting to be added: its setup code is above": "Esperando a que lo añadas: su código de configuración está arriba",
+  "Waiting to be added: its setup code is on Child bridges": "Esperando a que lo añadas: su código de configuración está en Puentes secundarios",
+  "Danger zone": "Zona de peligro",
+  "The Home app forgets {name} with its accessories, rooms, scenes and automations. Add it again with its setup code.": "La app Casa olvida {name} con sus accesorios, habitaciones, escenas y automatizaciones. Vuelve a añadirlo con su código de configuración.",
+  "Reset every cache": "Restablecer todas las cachés",
+  "Accessories leave HomeKit while the plugins add them again; their ids stay, so rooms and automations come back.": "Los accesorios salen de HomeKit mientras los plugins los vuelven a añadir; sus identificadores se mantienen, así que las habitaciones y automatizaciones vuelven.",
+  "Plugins that each run as a HomeKit bridge of their own, inside this process: one can restart without the others.": "Plugins que funcionan cada uno como un puente HomeKit propio, dentro de este proceso: uno puede reiniciarse sin los demás.",
+  "It replaces config.json (which is kept as a backup first) and applies at once, as a save does: plugins reload, and a change to the Bridge settings restarts homeswift.": "Sustituye config.json (del que antes se guarda una copia) y se aplica al momento, como al guardar: los plugins se recargan y un cambio en los ajustes del puente reinicia homeswift.",
+  "The audit log is off, so changes are not recorded.": "El registro de auditoría está desactivado: los cambios no se registran.",
+  "Show in config.json": "Mostrar en config.json",
+  "Looked for devices": "Buscó dispositivos",
+  "Stopped setting up a device": "Dejó de configurar un dispositivo",
+  "Set up a device": "Configuró un dispositivo",
+  "Paused: resume to look for devices": "En pausa: reanúdalo para buscar dispositivos",
+  "Its accessories stay in the Home app, showing No Response, until it runs again.": "Sus accesorios siguen en la app Casa, mostrando Sin respuesta, hasta que vuelva a funcionar.",
+  "Resume the {name} plugin": "Reanudar el plugin {name}",
+  "Resume the {name} plugin ({n} accessory)": "Reanudar el plugin {name} ({n} accesorio)",
+  "Resume the {name} plugin ({n} accessories)": "Reanudar el plugin {name} ({n} accesorios)",
+  "Accessory settings…": "Ajustes del accesorio…",
+  "{name} plugin settings": "Ajustes del plugin {name}",
+  "Open full settings": "Abrir todos los ajustes",
+  "Removing it takes it out of config.json; its accessories leave the Home app.": "Eliminarlo lo quita de config.json; sus accesorios salen de la app Casa.",
+  "Log setting": "Ajuste del registro",
+  "Setting": "Ajuste",
+  "Needs the Assistant.": "Necesita el Asistente.",
+  "Set up the Assistant": "Configurar el Asistente",
+  "Security": "Seguridad",
+  "A door or gate was left open": "Una puerta o una cancela se quedó abierta",
+  "A lock is jammed": "Una cerradura está atascada",
+  "The alarm went off": "La alarma ha saltado",
+  "Fan speed": "Velocidad del ventilador",
+  "Fan mode": "Modo del ventilador",
+  "A cron schedule": "Una programación cron",
+  "No action yet. Add one, or add an accessory as it is now: its lights, levels and modes become the scene's.": "Aún no hay ninguna acción. Añade una, o añade un accesorio tal como está ahora: sus luces, niveles y modos pasan a ser los de la escena.",
+  "When a trigger fires during a run": "Cuando un desencadenante se activa durante una ejecución",
+  "Lower the heating target, now {value}": "Bajar la temperatura de calefacción, ahora {value}",
+  "Raise the heating target, now {value}": "Subir la temperatura de calefacción, ahora {value}",
+  "Lower the cooling target, now {value}": "Bajar la temperatura de refrigeración, ahora {value}",
+  "Raise the cooling target, now {value}": "Subir la temperatura de refrigeración, ahora {value}",
+  "Lower the target, now {value}": "Bajar la temperatura objetivo, ahora {value}",
+  "Raise the target, now {value}": "Subir la temperatura objetivo, ahora {value}",
+  "Who changed it": "Quién lo cambió",
+  "Select": "Seleccionar",
+  "Done selecting": "Terminar la selección",
+  "Choose several accessories to size, hide or move at once": "Elige varios accesorios para cambiar su tamaño, ocultarlos o moverlos de una vez",
+  "Selected accessories": "Accesorios seleccionados",
+  "{n} accessory selected": "{n} accesorio seleccionado",
+  "{n} accessories selected": "{n} accesorios seleccionados",
+  "Choose the accessories to change": "Elige los accesorios que quieres cambiar",
+  "Readable by anyone who can read the file: the vault seals them on disk.": "Cualquiera que pueda leer el archivo puede leerlos: la bóveda los sella en el disco.",
+  "Move them to the vault": "Moverlos a la bóveda",
+  "{name} is not in the Home app yet": "{name} aún no está en la app Casa",
+  "{n} bridge is not in the Home app yet": "{n} puente aún no está en la app Casa",
+  "{n} bridges are not in the Home app yet": "{n} puentes aún no están en la app Casa",
+  "No plugin records the whole home's energy yet: what each meter measured in this period is under Consumption by device.": "Ningún plugin registra todavía la energía de toda la casa: lo que midió cada contador en este periodo está en Consumo por dispositivo.",
+  "Put the sizes and order back as they were": "Dejar los tamaños y el orden como estaban",
+  "Page not found": "Página no encontrada",
+  "Nothing here answers {path}. The link may be old or mistyped.": "Nada aquí responde a {path}. Puede que el enlace sea antiguo o esté mal escrito.",
+  "Go to Status": "Ir a Estado",
+  "Keyboard shortcuts": "Atajos de teclado",
+  "Open or close the Assistant": "Abrir o cerrar el Asistente",
+  "Search this page": "Buscar en esta página",
+  "Edit this page, or finish editing": "Editar esta página, o terminar de editar",
+  "Close a sheet, a menu or the edit mode": "Cerrar una ficha, un menú o el modo de edición",
+  "Show these shortcuts": "Mostrar estos atajos",
+  "Running; one bridge waits to be added in the Home app": "En marcha; un puente espera a que lo añadas en la app Casa",
+  "Running; {n} bridges wait to be added in the Home app": "En marcha; {n} puentes esperan a que los añadas en la app Casa",
+  "Who the Home app knows each bridge by": "Cómo conoce la app Casa a cada puente",
+  "{n} bridge waits for the Home app": "{n} puente espera a la app Casa",
+  "{n} bridges wait for the Home app": "{n} puentes esperan a la app Casa",
+  "{n} bridge, paired": "{n} puente, vinculado",
+  "{n} bridges, all paired": "{n} puentes, todos vinculados",
+  "Put several accessories in one tile": "Reunir varios accesorios en un solo mosaico",
+  "{characteristic} set to {value}": "{characteristic} ajustado a {value}",
+  "Asked for {value}": "Pedido: {value}",
+  "{n} times, from {from} to {to}": "{n} veces, de {from} a {to}",
+  "{from} to {to}": "De {from} a {to}",
+  "{from}–{to}": "{from}–{to}",
+  "A device paired with the Home app ({id})": "Un dispositivo vinculado a la app Casa ({id})",
+  "An older grant: {client} connected again since. Disconnect this one.": "Una autorización anterior: {client} se ha vuelto a conectar desde entonces. Desconecta esta.",
+  "Not used for over two months.": "Sin usar desde hace más de dos meses.",
+  "Never used.": "Nunca usada.",
+  "How the web UI looks for you, on every browser you sign in to. Each choice applies and is saved as you make it; Your house waits for its Save.": "Cómo se ve la interfaz web para ti, en cada navegador en el que inicies sesión. Cada elección se aplica y se guarda al hacerla; Tu casa espera a su botón Guardar.",
+  "Kept only when you save this card.": "Solo se conserva cuando guardas esta tarjeta.",
+  "Settings page: {page}. Show the others": "Página de ajustes: {page}. Mostrar las demás",
+  "{n} pages": "{n} páginas",
+  "Energy prices": "Precios de la energía",
+  "{n} server waits for the Home app": "{n} servidor espera a la app Casa",
+  "{n} servers wait for the Home app": "{n} servidores esperan a la app Casa",
+  "{n} server, paired": "{n} servidor, vinculado",
+  "{n} servers, all paired": "{n} servidores, todos vinculados",
+  "{n} stale accessory": "{n} accesorio obsoleto",
+  "{n} stale accessories": "{n} accesorios obsoletos",
+  "{n} accessory, all current": "{n} accesorio, al día",
+  "{n} accessories, all current": "{n} accesorios, todos al día",
+  "Its name and setup code, where the home is, the network, its pairings with the Home app and the accessories it keeps.": "Su nombre y código de configuración, dónde está la casa, la red, sus vinculaciones con la app Casa y los accesorios que guarda.",
+  "What the home pays for electricity, and gas or water once a meter measures them: the costs on the Status and Energy pages come from them.": "Lo que la casa paga por la electricidad, y por el gas o el agua cuando un contador los mide: de aquí salen los costes de las páginas Estado y Energía.",
+  "Link-local: no network gave this interface an address": "Enlace local: ninguna red ha dado una dirección a esta interfaz",
+  "Most likely a container network (Docker)": "Probablemente una red de contenedores (Docker)",
+  "A VPN (Tailscale and others use these)": "Una VPN (Tailscale y otras usan estas direcciones)",
+  "Not a home network address": "No es una dirección de la red de casa",
+  "Home network": "Red de casa",
+  "None found": "No se ha encontrado ninguna",
+  "{n} other interface": "{n} interfaz más",
+  "{n} other interfaces": "{n} interfaces más",
+  "This version, the latest release, and installing it.": "Esta versión, la última publicada y su instalación.",
+  "{date} ({distance})": "{date} ({distance})",
+  "No setting names it": "Ningún ajuste la nombra",
+  "Last read {date}": "Leída el {date}",
+  "Not read since it was saved": "Sin leer desde que se guardó",
+  "Restarted the bridge": "Reinició el puente",
+  "Changed the bridge's settings": "Cambió los ajustes del puente",
+  "Changed the energy prices": "Cambió los precios de la energía",
+  "Set where the home is": "Indicó dónde está la casa",
+  "Changed an accessory's settings": "Cambió los ajustes de un accesorio",
+  "Saved config.json": "Guardó config.json",
+  "Restored config.json": "Restauró config.json",
+  "Changed the notifications": "Cambió las notificaciones",
+  "Sent a test notification": "Envió una notificación de prueba",
+  "Restored a backup": "Restauró una copia de seguridad",
+  "Made a backup": "Hizo una copia de seguridad",
+  "Deleted a backup": "Eliminó una copia de seguridad",
+  "Added a secret to the vault": "Añadió un secreto a la bóveda",
+  "Replaced a secret in the vault": "Reemplazó un secreto de la bóveda",
+  "Deleted a secret from the vault": "Eliminó un secreto de la bóveda",
+  "Reset every accessory cache": "Restableció todas las cachés de accesorios",
+  "Removed an accessory from the cache": "Quitó un accesorio de la caché",
+  "Reset a bridge's pairings": "Restableció las vinculaciones de un puente",
+  "Restarted a child bridge": "Reinició un puente secundario",
+  "Stopped a child bridge": "Detuvo un puente secundario",
+  "Started a child bridge": "Inició un puente secundario",
+  "Installed an update": "Instaló una actualización",
+  "Checked for updates": "Buscó actualizaciones",
+  "Changed automatic update checks": "Cambió la búsqueda automática de actualizaciones",
+  "Imported a configuration": "Importó una configuración",
+  "Controlled an accessory": "Controló un accesorio",
+  "Identified an accessory": "Identificó un accesorio",
+  "Ran a scene": "Ejecutó una escena",
+  "Saved a scene": "Guardó una escena",
+  "Deleted a scene": "Eliminó una escena",
+  "Ran an automation": "Ejecutó una automatización",
+  "Saved an automation": "Guardó una automatización",
+  "Deleted an automation": "Eliminó una automatización",
+  "Arranged the widgets": "Ordenó los widgets",
+  "Paused or resumed a plugin": "Pausó o reanudó un plugin",
+  "Changed a plugin": "Cambió un plugin",
+  "Removed a plugin": "Eliminó un plugin",
+  "Changed the users": "Cambió los usuarios",
+  "Changed their own account": "Cambió su propia cuenta",
+  "Changed an app's access": "Cambió el acceso de una app",
+  "Changed Matter": "Cambió Matter",
+  "Talked through a camera": "Habló a través de una cámara",
+  "Did {what}": "Hizo {what}",
+  "Changed {what}": "Cambió {what}",
+  "Removed {what}": "Eliminó {what}",
+  "Read {what}": "Leyó {what}",
+  "{plugin}: no accessory responds": "{plugin}: ningún accesorio responde",
+  "{plugin}: needs signing in again": "{plugin}: hay que volver a iniciar sesión",
+  "{plugin}: errors in its log": "{plugin}: errores en su registro",
+  "Bridge running": "Puente en marcha",
+  "No child bridges yet. Configure a plugin below to give it its own bridge.": "Aún no hay puentes secundarios. Configura un plugin más abajo para darle su propio puente.",
+  "{n} plugin on the main bridge": "{n} plugin en el puente principal",
+  "{n} plugins on the main bridge": "{n} plugins en el puente principal",
+  "{address} is an address only this machine or its own cable reaches: a phone's tap would lead nowhere.": "{address} es una dirección que solo alcanza esta máquina o su propio cable: un toque en el teléfono no llevaría a ninguna parte.",
+  "Empty, the links lead to {address}, which a phone cannot reach.": "Vacío, los enlaces llevan a {address}, que un teléfono no puede alcanzar.",
+  "Use {address}": "Usar {address}",
+  "Its {n} button or wheel does nothing yet": "Su {n} botón o rueda aún no hace nada",
+  "Its {n} buttons and wheels do nothing yet": "Sus {n} botones y ruedas aún no hacen nada",
+  "{n} more does nothing yet": "{n} más aún no hace nada",
+  "{n} more do nothing yet": "{n} más aún no hacen nada",
+  "{client} asked for {scope}. Choose it only if you mean it to have that much.": "{client} ha pedido {scope}. Elígelo solo si de verdad quieres darle tanto.",
+  "The house, today's measured devices and what powered the home": "La casa, los dispositivos medidos hoy y lo que alimentó la casa",
+  "Measured devices today": "Dispositivos medidos hoy",
+  "Home use at the grid's price: {cost}": "Consumo de la casa al precio de la red: {cost}",
+  "Measured devices at the grid's price: {cost}": "Dispositivos medidos al precio de la red: {cost}",
+  "Grid bill: {cost}": "Factura de la red: {cost}",
+  "Every hour of use priced at the grid's tariff, whatever powered it. The grid bill counts only what the grid supplied, less what the export earned.": "Cada hora de consumo al precio de la red, sea cual sea la fuente. La factura de la red solo cuenta lo que la red suministró, menos lo que la exportación te pagó.",
+  "{share} of what's measured": "{share} de lo medido",
+  "{n} imported history": "{n} historial importado",
+  "{n} imported histories": "{n} historiales importados",
+  "Grid bill": "Factura de la red",
+  "Grid import less export, energy only": "Importación de la red menos exportación, solo energía",
+  "The devices' consumption could not be loaded.": "No se pudo cargar el consumo de los dispositivos.",
+  "Sources, as the Overview counts them: {figures}": "Fuentes, contadas como en el Resumen: {figures}",
+  "Sources, as their own meters count them: {figures}": "Fuentes, contadas por sus propios medidores: {figures}",
+  "This week's hours could not be loaded.": "No se pudieron cargar las horas de esta semana.",
+  "The energy log could not be loaded.": "No se pudo cargar el registro de energía.",
+  "Set its energy role…": "Definir su papel en la energía…",
+  "See what stays on": "Ver lo que se queda encendido",
+  "See them": "Verlos",
+  "{n} device run": "{n} periodo de funcionamiento",
+  "{n} device runs": "{n} periodos de funcionamiento",
+  "{title}, a bar per month": "{title}, una barra por mes",
+  "{n} accessory not responding": "{n} accesorio no responde",
+  "{n} accessories not responding": "{n} accesorios no responden",
+  "{n} accessory is not responding": "{n} accesorio no responde",
+  "{n} accessories are not responding": "{n} accesorios no responden",
+  "A large part of the home: its controls in the Home app do nothing until they answer.": "Una gran parte de la casa: sus controles en la app Casa no hacen nada hasta que respondan.",
+  "Their controls in the Home app do nothing until they answer.": "Sus controles en la app Casa no hacen nada hasta que respondan.",
+  "Show them": "Verlos",
+  "And {n} more plugin": "Y {n} plugin más",
+  "And {n} more plugins": "Y {n} plugins más",
+  "Errors in its log": "Errores en su registro",
+  "Latest error, {time}": "Último error, {time}",
+  "{n} error since {since}": "{n} error desde las {since}",
+  "{n} errors since {since}": "{n} errores desde las {since}",
+  "Once so far": "Solo una vez por ahora",
+  "The device presented a new certificate, as it does after a reset or a replacement. If you did either, set it up again to trust it.": "El dispositivo presentó un certificado nuevo, como pasa tras un restablecimiento o una sustitución. Si hiciste una de las dos cosas, vuelve a configurarlo para confiar en él.",
+  "Show its errors": "Ver sus errores",
+  "by hand": "a mano",
+  "from the Home app": "desde la app Casa",
+  "by an automation": "por una automatización",
+  "at its time": "a su hora",
+  "at sunrise or sunset": "al amanecer o al atardecer",
+  "on its schedule": "según su horario",
+  "when an accessory changed": "cuando cambió un accesorio",
+  "when an accessory stayed that way": "cuando un accesorio siguió así",
+  "when a value crossed its limit": "cuando un valor cruzó su límite",
+  "when someone came or left": "cuando alguien llegó o se fue",
+  "at a button press": "al pulsar un botón",
+  "Step {n}: {problem}": "Paso {n}: {problem}",
+  "Step {n} failed": "El paso {n} falló",
+  "Open {name}": "Abrir {name}",
+  "The range and the bridge for the charts under it": "El periodo y el puente de los gráficos de debajo",
+  "All bridges": "Todos los puentes",
+  "{count} on one bridge, as the Home app sees them. Changes here reach your devices.": "{count} en un puente, como los ve la app Casa. Los cambios que hagas aquí llegan a tus dispositivos.",
+  "{count} on {servers} bridges, as the Home app sees them. Changes here reach your devices.": "{count} en {servers} puentes, como los ve la app Casa. Los cambios que hagas aquí llegan a tus dispositivos.",
+  "{name} · paired on its own": "{name} · emparejado por separado",
+  "Device types": "Tipos de dispositivo",
+  "Group the wall": "Agrupar el panel",
+  "Advanced": "Avanzado",
+  "Open or closed": "Abierto o cerrado",
+  "From the hubs": "De los hubs",
+  "Show all {n}": "Ver todo ({n})",
+  "Search {list}": "Buscar en {list}",
+  "{name}, {n} of {total}": "{name}, {n} de {total}",
+  "{name} · {n} of {total}": "{name} · {n} de {total}",
+  "Working: {step}": "Trabajando: {step}",
+  "{n} step failed": "{n} paso falló",
+  "{n} steps failed": "{n} pasos fallaron",
+  "Added to the Home app": "Añadido a la app Casa",
+  "Add Homeswift to the Home app": "Añade Homeswift a la app Casa",
+  "What changes in the Home app": "Qué cambia en la app Casa",
+  "The Home app sees Homeswift as a new bridge: its accessories arrive as new ones, without the rooms, names, scenes and automations Homebridge's had there. Run both bridges side by side until you have moved what you need, then remove Homebridge from the Home app.": "La app Casa ve Homeswift como un puente nuevo: sus accesorios llegan como nuevos, sin las habitaciones, nombres, escenas y automatizaciones que tenían los de Homebridge. Mantén los dos puentes a la vez hasta que hayas pasado lo que necesites y luego quita Homebridge de la app Casa.",
+  "Discard changes": "Descartar cambios",
+  "Keep editing": "Seguir editando",
+  "Restore locks and doors?": "¿Restaurar cerraduras y puertas?",
+  "Restore them": "Restaurarlas",
+  "Run {scene}?": "¿Ejecutar {scene}?",
+  "Run it": "Ejecutar",
+  "Set up the Assistant?": "¿Configurar el Asistente?",
+  "Set it up": "Configurar",
+  "Take {name} off Matter?": "¿Quitar {name} de Matter?",
+  "Remove {name}?": "¿Eliminar {name}?",
+  "Save the other changes too?": "¿Guardar también los demás cambios?",
+  "Save both": "Guardar ambos",
+  "Disconnect {name}?": "¿Desconectar {name}?",
+  "Revoke the token?": "¿Revocar el token?",
+  "Empty the log?": "¿Vaciar el registro?",
+  "Empty the log": "Vaciar el registro",
+  "Remove the zone?": "¿Eliminar la zona?",
+  "Turn off {output}?": "¿Apagar {output}?",
+  "Change {name}?": "¿Cambiar {name}?",
+  "Set it": "Aplicar",
+  "Its accessory leaves the Home app, with its room, scenes and automations there. config.json is backed up first.": "Su accesorio sale de la app Casa, con su habitación, escenas y automatizaciones. Antes se hace una copia de config.json.",
+  "Its {n} accessories leave the Home app, with their rooms, scenes and automations there. config.json is backed up first.": "Sus {n} accesorios salen de la app Casa, con sus habitaciones, escenas y automatizaciones. Antes se hace una copia de config.json.",
+  "It leaves config.json, which is backed up first.": "Sale de config.json, del que antes se hace una copia.",
+  "Every widget placed by hand on this wall goes back into order, for everyone who uses it.": "Cada widget colocado a mano en este muro vuelve a su orden, para todos los que lo usan.",
+  "Pack the widgets together?": "¿Agrupar los widgets?",
+  "Pack them": "Agrupar",
+  "{scene} opens, unlocks or disarms something in the home. Run it?": "{scene} abre, desbloquea o desarma algo en la casa. ¿Ejecutarla?",
   "Seconds": "Segundos",
   "Turn off {output} on {name}? Connected devices will lose power.": "¿Apagar {output} de {name}? Los dispositivos conectados perderán la alimentación.",
   "Only the lights are grouped. Other controls remain available in the group menu. In Apple Home, choose “Show as Separate Tiles” for each device if the group does not appear.": "Solo se agrupan las luces. Los demás controles siguen disponibles en el menú del grupo. En Casa, elige « Mostrar como mosaicos separados » para cada dispositivo si el grupo no aparece.",
@@ -23851,7 +25129,6 @@ HomeswiftI18n.add("es", {
   "Low": "Baja",
   "Low [strength]": "Bajo",
   "Low to medium": "De bajo a medio",
-  "Lower {setting}": "Bajar {setting}",
   "Lowest {min} · highest {max} · average {average}": "Mínimo {min} · máximo {max} · media {average}",
   "MAC Retransmission Maximum": "Máximo de retransmisiones MAC",
   "Machine up": "Equipo activo",
@@ -24134,7 +25411,6 @@ HomeswiftI18n.add("es", {
   "QR code for an authenticator app": "Código QR para una app de autenticación",
   "Quick controls": "Controles rápidos",
   "Rainbow wave": "Ola arcoíris",
-  "Raise {setting}": "Subir {setting}",
   "Rang {when}": "Ha sonado {when}",
   "Read": "Lectura",
   "Reading {n} line…": "Leyendo {n} línea…",
@@ -24192,8 +25468,8 @@ HomeswiftI18n.add("es", {
   "resetting the caches needs confirm: true": "restablecer las cachés requiere confirm: true",
   "Restart": "Reiniciar",
   "Restart {name}?": "¿Reiniciar {name}?",
-  "Restart Homeswift?": "¿Reiniciar Homeswift?",
-  "Your accessories will disconnect briefly. This page will reconnect automatically when Homeswift is ready.": "Tus accesorios se desconectarán brevemente. Esta página se reconectará automáticamente cuando Homeswift esté listo.",
+  "Restart homeswift?": "¿Reiniciar homeswift?",
+  "Your accessories will disconnect briefly. This page will reconnect automatically when homeswift is ready.": "Tus accesorios se desconectarán brevemente. Esta página se reconectará automáticamente cuando homeswift esté listo.",
   "Restart homeswift now? Every connection drops for a few seconds.": "¿Reiniciar homeswift ahora? Todas las conexiones se cortan unos segundos.",
   "Restart homeswift to apply the rest: {0}.": "Reinicia homeswift para aplicar el resto: {0}.",
   "Restart homeswift to apply the restore: it is applied before anything else at the next start.": "Reinicia homeswift para aplicar la restauración: se aplica antes que nada en el próximo arranque.",
@@ -26288,6 +27564,284 @@ HomeswiftI18n.add("es", {
         "i18n-fr.js": WebFile(contentType: "text/javascript; charset=utf-8", body: #"""
 // The web UI in French: English text → translation (docs/translations.md). Loaded by i18n.js.
 HomeswiftI18n.add("fr", {
+  "Save the location": "Enregistrer l'emplacement",
+  "Currency code": "Code de devise",
+  "Other… takes any three-letter ISO code.": "Autre… accepte n'importe quel code ISO à trois lettres.",
+  "Restart needed": "Redémarrage requis",
+  "Save (restart needed)": "Enregistrer (redémarrage requis)",
+  "These settings are the bridge's HomeKit identity: homeswift restarts to apply them, and every connection drops for a few seconds.": "Ces réglages sont l'identité HomeKit du pont : homeswift redémarre pour les appliquer, et chaque connexion est coupée quelques secondes.",
+  "How the Home app sees this bridge": "Comment l'app Maison voit ce pont",
+  "Waiting to be added: its setup code is above": "En attente d'ajout : son code de configuration est plus haut",
+  "Waiting to be added: its setup code is on Child bridges": "En attente d'ajout : son code de configuration est dans Ponts enfants",
+  "Danger zone": "Zone de danger",
+  "The Home app forgets {name} with its accessories, rooms, scenes and automations. Add it again with its setup code.": "L'app Maison oublie {name} avec ses accessoires, pièces, scènes et automatisations. Ajoutez-le de nouveau avec son code de configuration.",
+  "Reset every cache": "Réinitialiser tous les caches",
+  "Accessories leave HomeKit while the plugins add them again; their ids stay, so rooms and automations come back.": "Les accessoires quittent HomeKit le temps que les plugins les ajoutent de nouveau ; leurs identifiants restent, donc pièces et automatisations reviennent.",
+  "Plugins that each run as a HomeKit bridge of their own, inside this process: one can restart without the others.": "Des plugins qui tournent chacun comme un pont HomeKit à part, dans ce processus : l'un peut redémarrer sans les autres.",
+  "It replaces config.json (which is kept as a backup first) and applies at once, as a save does: plugins reload, and a change to the Bridge settings restarts homeswift.": "Il remplace config.json (sauvegardé d'abord) et s'applique aussitôt, comme un enregistrement : les plugins se rechargent, et un changement des réglages du pont redémarre homeswift.",
+  "The audit log is off, so changes are not recorded.": "Le journal d'audit est désactivé : les modifications ne sont pas enregistrées.",
+  "Show in config.json": "Afficher dans config.json",
+  "Looked for devices": "A cherché des appareils",
+  "Stopped setting up a device": "A arrêté de configurer un appareil",
+  "Set up a device": "A configuré un appareil",
+  "Paused: resume to look for devices": "En pause : reprenez-le pour chercher des appareils",
+  "Its accessories stay in the Home app, showing No Response, until it runs again.": "Ses accessoires restent dans l'app Maison, en affichant Pas de réponse, jusqu'à ce qu'il tourne de nouveau.",
+  "Resume the {name} plugin": "Reprendre le plugin {name}",
+  "Resume the {name} plugin ({n} accessory)": "Reprendre le plugin {name} ({n} accessoire)",
+  "Resume the {name} plugin ({n} accessories)": "Reprendre le plugin {name} ({n} accessoires)",
+  "Accessory settings…": "Réglages de l'accessoire…",
+  "{name} plugin settings": "Réglages du plugin {name}",
+  "Open full settings": "Ouvrir tous les réglages",
+  "Removing it takes it out of config.json; its accessories leave the Home app.": "Le supprimer le retire de config.json ; ses accessoires quittent l'app Maison.",
+  "Log setting": "Réglage du journal",
+  "Setting": "Réglage",
+  "Needs the Assistant.": "Nécessite l'Assistant.",
+  "Set up the Assistant": "Configurer l'Assistant",
+  "Security": "Sécurité",
+  "A door or gate was left open": "Une porte ou un portail est resté ouvert",
+  "A lock is jammed": "Une serrure est bloquée",
+  "The alarm went off": "L'alarme s'est déclenchée",
+  "Fan speed": "Vitesse du ventilateur",
+  "Fan mode": "Mode du ventilateur",
+  "A cron schedule": "Un horaire cron",
+  "No action yet. Add one, or add an accessory as it is now: its lights, levels and modes become the scene's.": "Aucune action pour l'instant. Ajoutez-en une, ou ajoutez un accessoire tel qu'il est maintenant : ses lumières, niveaux et modes deviennent ceux de la scène.",
+  "When a trigger fires during a run": "Quand un déclencheur survient pendant une exécution",
+  "Lower the heating target, now {value}": "Baisser la consigne de chauffage, actuellement {value}",
+  "Raise the heating target, now {value}": "Augmenter la consigne de chauffage, actuellement {value}",
+  "Lower the cooling target, now {value}": "Baisser la consigne de refroidissement, actuellement {value}",
+  "Raise the cooling target, now {value}": "Augmenter la consigne de refroidissement, actuellement {value}",
+  "Lower the target, now {value}": "Baisser la consigne, actuellement {value}",
+  "Raise the target, now {value}": "Augmenter la consigne, actuellement {value}",
+  "Who changed it": "Qui l'a modifié",
+  "Select": "Sélectionner",
+  "Done selecting": "Terminer la sélection",
+  "Choose several accessories to size, hide or move at once": "Choisissez plusieurs accessoires à redimensionner, masquer ou déplacer en une fois",
+  "Selected accessories": "Accessoires sélectionnés",
+  "{n} accessory selected": "{n} accessoire sélectionné",
+  "{n} accessories selected": "{n} accessoires sélectionnés",
+  "Choose the accessories to change": "Choisissez les accessoires à modifier",
+  "Readable by anyone who can read the file: the vault seals them on disk.": "Lisibles par quiconque peut lire le fichier : le coffre les scelle sur le disque.",
+  "Move them to the vault": "Les déplacer dans le coffre",
+  "{name} is not in the Home app yet": "{name} n'est pas encore dans l'app Maison",
+  "{n} bridge is not in the Home app yet": "{n} pont n'est pas encore dans l'app Maison",
+  "{n} bridges are not in the Home app yet": "{n} ponts ne sont pas encore dans l'app Maison",
+  "No plugin records the whole home's energy yet: what each meter measured in this period is under Consumption by device.": "Aucun plugin n'enregistre encore l'énergie de toute la maison : ce que chaque compteur a mesuré sur cette période se trouve sous Consommation par appareil.",
+  "Put the sizes and order back as they were": "Remettre les tailles et l'ordre comme avant",
+  "Page not found": "Page introuvable",
+  "Nothing here answers {path}. The link may be old or mistyped.": "Rien ici ne répond à {path}. Le lien est peut-être ancien ou mal saisi.",
+  "Go to Status": "Aller à État",
+  "Keyboard shortcuts": "Raccourcis clavier",
+  "Open or close the Assistant": "Ouvrir ou fermer l'Assistant",
+  "Search this page": "Rechercher dans cette page",
+  "Edit this page, or finish editing": "Modifier cette page, ou terminer",
+  "Close a sheet, a menu or the edit mode": "Fermer une fiche, un menu ou le mode de modification",
+  "Show these shortcuts": "Afficher ces raccourcis",
+  "Running; one bridge waits to be added in the Home app": "En marche ; un pont attend d'être ajouté dans l'app Maison",
+  "Running; {n} bridges wait to be added in the Home app": "En marche ; {n} ponts attendent d'être ajoutés dans l'app Maison",
+  "Who the Home app knows each bridge by": "Sous quelle identité l'app Maison connaît chaque pont",
+  "{n} bridge waits for the Home app": "{n} pont attend l'app Maison",
+  "{n} bridges wait for the Home app": "{n} ponts attendent l'app Maison",
+  "{n} bridge, paired": "{n} pont, jumelé",
+  "{n} bridges, all paired": "{n} ponts, tous jumelés",
+  "Put several accessories in one tile": "Réunir plusieurs accessoires dans une seule tuile",
+  "{characteristic} set to {value}": "{characteristic} réglé sur {value}",
+  "Asked for {value}": "Demandé : {value}",
+  "{n} times, from {from} to {to}": "{n} fois, de {from} à {to}",
+  "{from} to {to}": "De {from} à {to}",
+  "{from}–{to}": "{from}–{to}",
+  "A device paired with the Home app ({id})": "Un appareil jumelé à l'app Maison ({id})",
+  "An older grant: {client} connected again since. Disconnect this one.": "Une autorisation plus ancienne : {client} s'est reconnecté depuis. Déconnectez celle-ci.",
+  "Not used for over two months.": "Inutilisée depuis plus de deux mois.",
+  "Never used.": "Jamais utilisée.",
+  "How the web UI looks for you, on every browser you sign in to. Each choice applies and is saved as you make it; Your house waits for its Save.": "L'apparence de l'interface web pour vous, dans chaque navigateur où vous vous connectez. Chaque choix s'applique et s'enregistre dès que vous le faites ; Votre maison attend son bouton Enregistrer.",
+  "Kept only when you save this card.": "Conservé seulement quand vous enregistrez cette carte.",
+  "Settings page: {page}. Show the others": "Page des réglages : {page}. Afficher les autres",
+  "{n} pages": "{n} pages",
+  "Energy prices": "Prix de l'énergie",
+  "{n} server waits for the Home app": "{n} serveur attend l'app Maison",
+  "{n} servers wait for the Home app": "{n} serveurs attendent l'app Maison",
+  "{n} server, paired": "{n} serveur, jumelé",
+  "{n} servers, all paired": "{n} serveurs, tous jumelés",
+  "{n} stale accessory": "{n} accessoire périmé",
+  "{n} stale accessories": "{n} accessoires périmés",
+  "{n} accessory, all current": "{n} accessoire, à jour",
+  "{n} accessories, all current": "{n} accessoires, tous à jour",
+  "Its name and setup code, where the home is, the network, its pairings with the Home app and the accessories it keeps.": "Son nom et son code de configuration, l'emplacement de la maison, le réseau, ses jumelages avec l'app Maison et les accessoires qu'il garde.",
+  "What the home pays for electricity, and gas or water once a meter measures them: the costs on the Status and Energy pages come from them.": "Ce que la maison paie l'électricité, et le gaz ou l'eau dès qu'un compteur les mesure : les coûts des pages État et Énergie en viennent.",
+  "Link-local: no network gave this interface an address": "Lien local : aucun réseau n'a donné d'adresse à cette interface",
+  "Most likely a container network (Docker)": "Sans doute un réseau de conteneurs (Docker)",
+  "A VPN (Tailscale and others use these)": "Un VPN (Tailscale et d'autres utilisent ces adresses)",
+  "Not a home network address": "Pas une adresse du réseau de la maison",
+  "Home network": "Réseau de la maison",
+  "None found": "Aucune trouvée",
+  "{n} other interface": "{n} autre interface",
+  "{n} other interfaces": "{n} autres interfaces",
+  "This version, the latest release, and installing it.": "Cette version, la dernière parue, et son installation.",
+  "{date} ({distance})": "{date} ({distance})",
+  "No setting names it": "Aucun réglage ne la nomme",
+  "Last read {date}": "Lue le {date}",
+  "Not read since it was saved": "Pas lue depuis son enregistrement",
+  "Restarted the bridge": "A redémarré le pont",
+  "Changed the bridge's settings": "A modifié les réglages du pont",
+  "Changed the energy prices": "A modifié les prix de l'énergie",
+  "Set where the home is": "A indiqué où se trouve la maison",
+  "Changed an accessory's settings": "A modifié les réglages d'un accessoire",
+  "Saved config.json": "A enregistré config.json",
+  "Restored config.json": "A restauré config.json",
+  "Changed the notifications": "A modifié les notifications",
+  "Sent a test notification": "A envoyé une notification de test",
+  "Restored a backup": "A restauré une sauvegarde",
+  "Made a backup": "A fait une sauvegarde",
+  "Deleted a backup": "A supprimé une sauvegarde",
+  "Added a secret to the vault": "A ajouté un secret au coffre",
+  "Replaced a secret in the vault": "A remplacé un secret du coffre",
+  "Deleted a secret from the vault": "A supprimé un secret du coffre",
+  "Reset every accessory cache": "A réinitialisé tous les caches d'accessoires",
+  "Removed an accessory from the cache": "A retiré un accessoire du cache",
+  "Reset a bridge's pairings": "A réinitialisé les jumelages d'un pont",
+  "Restarted a child bridge": "A redémarré un pont enfant",
+  "Stopped a child bridge": "A arrêté un pont enfant",
+  "Started a child bridge": "A démarré un pont enfant",
+  "Installed an update": "A installé une mise à jour",
+  "Checked for updates": "A cherché des mises à jour",
+  "Changed automatic update checks": "A modifié la recherche automatique de mises à jour",
+  "Imported a configuration": "A importé une configuration",
+  "Controlled an accessory": "A commandé un accessoire",
+  "Identified an accessory": "A identifié un accessoire",
+  "Ran a scene": "A lancé une scène",
+  "Saved a scene": "A enregistré une scène",
+  "Deleted a scene": "A supprimé une scène",
+  "Ran an automation": "A lancé une automatisation",
+  "Saved an automation": "A enregistré une automatisation",
+  "Deleted an automation": "A supprimé une automatisation",
+  "Arranged the widgets": "A disposé les widgets",
+  "Paused or resumed a plugin": "A mis en pause ou repris un plugin",
+  "Changed a plugin": "A modifié un plugin",
+  "Removed a plugin": "A supprimé un plugin",
+  "Changed the users": "A modifié les utilisateurs",
+  "Changed their own account": "A modifié son propre compte",
+  "Changed an app's access": "A modifié l'accès d'une app",
+  "Changed Matter": "A modifié Matter",
+  "Talked through a camera": "A parlé par une caméra",
+  "Did {what}": "A fait {what}",
+  "Changed {what}": "A modifié {what}",
+  "Removed {what}": "A supprimé {what}",
+  "Read {what}": "A lu {what}",
+  "{plugin}: no accessory responds": "{plugin} : aucun accessoire ne répond",
+  "{plugin}: needs signing in again": "{plugin} : reconnexion nécessaire",
+  "{plugin}: errors in its log": "{plugin} : erreurs dans son journal",
+  "Bridge running": "Pont en marche",
+  "No child bridges yet. Configure a plugin below to give it its own bridge.": "Aucun pont enfant pour l'instant. Configurez un plugin ci-dessous pour lui donner son propre pont.",
+  "{n} plugin on the main bridge": "{n} plugin sur le pont principal",
+  "{n} plugins on the main bridge": "{n} plugins sur le pont principal",
+  "{address} is an address only this machine or its own cable reaches: a phone's tap would lead nowhere.": "{address} est une adresse que seule cette machine ou son propre câble atteint : un toucher sur un téléphone ne mènerait nulle part.",
+  "Empty, the links lead to {address}, which a phone cannot reach.": "Vide, les liens mènent à {address}, qu'un téléphone ne peut pas atteindre.",
+  "Use {address}": "Utiliser {address}",
+  "Its {n} button or wheel does nothing yet": "Son {n} bouton ou molette ne fait encore rien",
+  "Its {n} buttons and wheels do nothing yet": "Ses {n} boutons et molettes ne font encore rien",
+  "{n} more does nothing yet": "{n} autre ne fait encore rien",
+  "{n} more do nothing yet": "{n} autres ne font encore rien",
+  "{client} asked for {scope}. Choose it only if you mean it to have that much.": "{client} a demandé {scope}. Ne le choisissez que si vous voulez vraiment lui donner autant.",
+  "The house, today's measured devices and what powered the home": "La maison, les appareils mesurés aujourd'hui et ce qui a alimenté la maison",
+  "Measured devices today": "Appareils mesurés aujourd'hui",
+  "Home use at the grid's price: {cost}": "Consommation de la maison au prix du réseau : {cost}",
+  "Measured devices at the grid's price: {cost}": "Appareils mesurés au prix du réseau : {cost}",
+  "Grid bill: {cost}": "Facture du réseau : {cost}",
+  "Every hour of use priced at the grid's tariff, whatever powered it. The grid bill counts only what the grid supplied, less what the export earned.": "Chaque heure de consommation au tarif du réseau, quelle que soit la source. La facture du réseau ne compte que ce que le réseau a fourni, moins ce que la revente a rapporté.",
+  "{share} of what's measured": "{share} de ce qui est mesuré",
+  "{n} imported history": "{n} historique importé",
+  "{n} imported histories": "{n} historiques importés",
+  "Grid bill": "Facture du réseau",
+  "Grid import less export, energy only": "Achat au réseau moins revente, énergie seule",
+  "The devices' consumption could not be loaded.": "La consommation des appareils n'a pas pu être chargée.",
+  "Sources, as the Overview counts them: {figures}": "Sources, comptées comme dans la Vue d'ensemble : {figures}",
+  "Sources, as their own meters count them: {figures}": "Sources, comptées par leurs propres compteurs : {figures}",
+  "This week's hours could not be loaded.": "Les heures de cette semaine n'ont pas pu être chargées.",
+  "The energy log could not be loaded.": "Le journal de l'énergie n'a pas pu être chargé.",
+  "Set its energy role…": "Définir son rôle dans l'énergie…",
+  "See what stays on": "Voir ce qui reste allumé",
+  "See them": "Les voir",
+  "{n} device run": "{n} période de fonctionnement",
+  "{n} device runs": "{n} périodes de fonctionnement",
+  "{title}, a bar per month": "{title}, une barre par mois",
+  "{n} accessory not responding": "{n} accessoire ne répond pas",
+  "{n} accessories not responding": "{n} accessoires ne répondent pas",
+  "{n} accessory is not responding": "{n} accessoire ne répond pas",
+  "{n} accessories are not responding": "{n} accessoires ne répondent pas",
+  "A large part of the home: its controls in the Home app do nothing until they answer.": "Une grande partie de la maison : ses commandes dans l'app Maison sont sans effet tant qu'ils ne répondent pas.",
+  "Their controls in the Home app do nothing until they answer.": "Leurs commandes dans l'app Maison sont sans effet tant qu'ils ne répondent pas.",
+  "Show them": "Les afficher",
+  "And {n} more plugin": "Et {n} autre plugin",
+  "And {n} more plugins": "Et {n} autres plugins",
+  "Errors in its log": "Erreurs dans son journal",
+  "Latest error, {time}": "Dernière erreur, {time}",
+  "{n} error since {since}": "{n} erreur depuis {since}",
+  "{n} errors since {since}": "{n} erreurs depuis {since}",
+  "Once so far": "Une seule fois pour l'instant",
+  "The device presented a new certificate, as it does after a reset or a replacement. If you did either, set it up again to trust it.": "L'appareil a présenté un nouveau certificat, comme après une réinitialisation ou un remplacement. Si c'est le cas, configurez-le de nouveau pour lui faire confiance.",
+  "Show its errors": "Afficher ses erreurs",
+  "by hand": "à la main",
+  "from the Home app": "depuis l'app Maison",
+  "by an automation": "par une automatisation",
+  "at its time": "à son heure",
+  "at sunrise or sunset": "au lever ou au coucher du soleil",
+  "on its schedule": "selon son planning",
+  "when an accessory changed": "quand un accessoire a changé",
+  "when an accessory stayed that way": "quand un accessoire est resté ainsi",
+  "when a value crossed its limit": "quand une valeur a franchi sa limite",
+  "when someone came or left": "quand quelqu'un est arrivé ou parti",
+  "at a button press": "à l'appui sur un bouton",
+  "Step {n}: {problem}": "Étape {n} : {problem}",
+  "Step {n} failed": "L'étape {n} a échoué",
+  "Open {name}": "Ouvrir {name}",
+  "The range and the bridge for the charts under it": "La période et le pont des graphiques en dessous",
+  "All bridges": "Tous les ponts",
+  "{count} on one bridge, as the Home app sees them. Changes here reach your devices.": "{count} sur un pont, tels que l'app Maison les voit. Les changements faits ici atteignent vos appareils.",
+  "{count} on {servers} bridges, as the Home app sees them. Changes here reach your devices.": "{count} sur {servers} ponts, tels que l'app Maison les voit. Les changements faits ici atteignent vos appareils.",
+  "{name} · paired on its own": "{name} · jumelé à part",
+  "Device types": "Types d'appareil",
+  "Group the wall": "Regrouper le mur",
+  "Advanced": "Avancé",
+  "Open or closed": "Ouvert ou fermé",
+  "From the hubs": "Depuis les hubs",
+  "Show all {n}": "Tout afficher ({n})",
+  "Search {list}": "Rechercher dans {list}",
+  "{name}, {n} of {total}": "{name}, {n} sur {total}",
+  "{name} · {n} of {total}": "{name} · {n} sur {total}",
+  "Working: {step}": "En cours : {step}",
+  "{n} step failed": "{n} étape a échoué",
+  "{n} steps failed": "{n} étapes ont échoué",
+  "Added to the Home app": "Ajouté à l'app Maison",
+  "Add Homeswift to the Home app": "Ajoutez Homeswift à l'app Maison",
+  "What changes in the Home app": "Ce qui change dans l'app Maison",
+  "The Home app sees Homeswift as a new bridge: its accessories arrive as new ones, without the rooms, names, scenes and automations Homebridge's had there. Run both bridges side by side until you have moved what you need, then remove Homebridge from the Home app.": "L'app Maison voit Homeswift comme un nouveau pont : ses accessoires arrivent comme de nouveaux accessoires, sans les pièces, noms, scènes et automatisations qu'avaient ceux de Homebridge. Faites tourner les deux ponts côte à côte le temps de reprendre ce dont vous avez besoin, puis retirez Homebridge de l'app Maison.",
+  "Discard changes": "Abandonner les modifications",
+  "Keep editing": "Continuer à modifier",
+  "Restore locks and doors?": "Rétablir les serrures et les portes ?",
+  "Restore them": "Les rétablir",
+  "Run {scene}?": "Lancer {scene} ?",
+  "Run it": "Lancer",
+  "Set up the Assistant?": "Configurer l’Assistant ?",
+  "Set it up": "Configurer",
+  "Take {name} off Matter?": "Retirer {name} de Matter ?",
+  "Remove {name}?": "Supprimer {name} ?",
+  "Save the other changes too?": "Enregistrer aussi les autres modifications ?",
+  "Save both": "Tout enregistrer",
+  "Disconnect {name}?": "Déconnecter {name} ?",
+  "Revoke the token?": "Révoquer le jeton ?",
+  "Empty the log?": "Vider le journal ?",
+  "Empty the log": "Vider le journal",
+  "Remove the zone?": "Supprimer la zone ?",
+  "Turn off {output}?": "Éteindre {output} ?",
+  "Change {name}?": "Modifier {name} ?",
+  "Set it": "Appliquer",
+  "Its accessory leaves the Home app, with its room, scenes and automations there. config.json is backed up first.": "Son accessoire quitte l’app Maison, avec sa pièce, ses scènes et ses automatisations. config.json est d’abord sauvegardé.",
+  "Its {n} accessories leave the Home app, with their rooms, scenes and automations there. config.json is backed up first.": "Ses {n} accessoires quittent l’app Maison, avec leurs pièces, scènes et automatisations. config.json est d’abord sauvegardé.",
+  "It leaves config.json, which is backed up first.": "Il quitte config.json, qui est d’abord sauvegardé.",
+  "Every widget placed by hand on this wall goes back into order, for everyone who uses it.": "Chaque widget placé à la main sur ce mur reprend sa place dans l’ordre, pour tous ceux qui l’utilisent.",
+  "Pack the widgets together?": "Regrouper les widgets ?",
+  "Pack them": "Regrouper",
+  "{scene} opens, unlocks or disarms something in the home. Run it?": "{scene} ouvre, déverrouille ou désarme quelque chose dans la maison. Le lancer ?",
   "Seconds": "Secondes",
   "Turn off {output} on {name}? Connected devices will lose power.": "Éteindre {output} sur {name} ? Les appareils connectés ne seront plus alimentés.",
   "Only the lights are grouped. Other controls remain available in the group menu. In Apple Home, choose “Show as Separate Tiles” for each device if the group does not appear.": "Seules les lumières sont regroupées. Les autres commandes restent accessibles dans le menu du groupe. Dans Maison, choisissez « Afficher en tant que vignettes séparées » pour chaque appareil si le groupe n’apparaît pas.",
@@ -27663,7 +29217,6 @@ HomeswiftI18n.add("fr", {
   "Low": "Faible",
   "Low [strength]": "Faible",
   "Low to medium": "Faible à moyen",
-  "Lower {setting}": "Baisser ({setting})",
   "Lowest {min} · highest {max} · average {average}": "Min. {min} · max. {max} · moyenne {average}",
   "MAC Retransmission Maximum": "Retransmissions MAC max.",
   "Machine up": "Machine en marche depuis",
@@ -27946,7 +29499,6 @@ HomeswiftI18n.add("fr", {
   "QR code for an authenticator app": "Code QR pour une app d'authentification",
   "Quick controls": "Commandes rapides",
   "Rainbow wave": "Vague arc-en-ciel",
-  "Raise {setting}": "Augmenter ({setting})",
   "Rang {when}": "A sonné {when}",
   "Read": "Lecture",
   "Reading {n} line…": "Lecture de {n} ligne…",
@@ -28004,8 +29556,8 @@ HomeswiftI18n.add("fr", {
   "resetting the caches needs confirm: true": "réinitialiser les caches nécessite confirm: true",
   "Restart": "Redémarrer",
   "Restart {name}?": "Redémarrer {name} ?",
-  "Restart Homeswift?": "Redémarrer Homeswift ?",
-  "Your accessories will disconnect briefly. This page will reconnect automatically when Homeswift is ready.": "Vos accessoires seront brièvement déconnectés. Cette page se reconnectera automatiquement dès que Homeswift sera prêt.",
+  "Restart homeswift?": "Redémarrer homeswift ?",
+  "Your accessories will disconnect briefly. This page will reconnect automatically when homeswift is ready.": "Vos accessoires seront brièvement déconnectés. Cette page se reconnectera automatiquement dès que homeswift sera prêt.",
   "Restart homeswift now? Every connection drops for a few seconds.": "Redémarrer homeswift maintenant ? Toutes les connexions sont coupées quelques secondes.",
   "Restart homeswift to apply the rest: {0}.": "Redémarrez homeswift pour appliquer le reste : {0}.",
   "Restart homeswift to apply the restore: it is applied before anything else at the next start.": "Redémarrez homeswift pour appliquer la restauration : elle passe avant tout le reste au prochain démarrage.",
@@ -30100,6 +31652,284 @@ HomeswiftI18n.add("fr", {
         "i18n-pt.js": WebFile(contentType: "text/javascript; charset=utf-8", body: #"""
 // The web UI in Portuguese (Portugal): English text → translation (docs/translations.md). Loaded by i18n.js.
 HomeswiftI18n.add("pt", {
+  "Save the location": "Guardar a localização",
+  "Currency code": "Código da moeda",
+  "Other… takes any three-letter ISO code.": "Outro… aceita qualquer código ISO de três letras.",
+  "Restart needed": "Requer reinício",
+  "Save (restart needed)": "Guardar (requer reinício)",
+  "These settings are the bridge's HomeKit identity: homeswift restarts to apply them, and every connection drops for a few seconds.": "Estas definições são a identidade HomeKit da ponte: o homeswift reinicia para as aplicar e todas as ligações caem durante alguns segundos.",
+  "How the Home app sees this bridge": "Como a app Casa vê esta ponte",
+  "Waiting to be added: its setup code is above": "A aguardar ser adicionada: o código de configuração está acima",
+  "Waiting to be added: its setup code is on Child bridges": "A aguardar ser adicionada: o código de configuração está em Pontes secundárias",
+  "Danger zone": "Zona de perigo",
+  "The Home app forgets {name} with its accessories, rooms, scenes and automations. Add it again with its setup code.": "A app Casa esquece {name} com os seus acessórios, divisões, cenários e automatizações. É necessário adicioná-la de novo com o código de configuração.",
+  "Reset every cache": "Repor todas as caches",
+  "Accessories leave HomeKit while the plugins add them again; their ids stay, so rooms and automations come back.": "Os acessórios saem do HomeKit enquanto os plugins os adicionam de novo; os identificadores mantêm-se, por isso as divisões e automatizações regressam.",
+  "Plugins that each run as a HomeKit bridge of their own, inside this process: one can restart without the others.": "Plugins que funcionam cada um como uma ponte HomeKit própria, dentro deste processo: um pode reiniciar sem os outros.",
+  "It replaces config.json (which is kept as a backup first) and applies at once, as a save does: plugins reload, and a change to the Bridge settings restarts homeswift.": "Substitui o config.json (do qual se guarda primeiro uma cópia) e aplica-se de imediato, como ao guardar: os plugins recarregam e uma alteração às definições da ponte reinicia o homeswift.",
+  "The audit log is off, so changes are not recorded.": "O registo de auditoria está desativado: as alterações não são registadas.",
+  "Show in config.json": "Mostrar no config.json",
+  "Looked for devices": "Procurou dispositivos",
+  "Stopped setting up a device": "Parou de configurar um dispositivo",
+  "Set up a device": "Configurou um dispositivo",
+  "Paused: resume to look for devices": "Em pausa: é necessário retomá-lo para procurar dispositivos",
+  "Its accessories stay in the Home app, showing No Response, until it runs again.": "Os seus acessórios ficam na app Casa, a mostrar Sem resposta, até voltar a funcionar.",
+  "Resume the {name} plugin": "Retomar o plugin {name}",
+  "Resume the {name} plugin ({n} accessory)": "Retomar o plugin {name} ({n} acessório)",
+  "Resume the {name} plugin ({n} accessories)": "Retomar o plugin {name} ({n} acessórios)",
+  "Accessory settings…": "Definições do acessório…",
+  "{name} plugin settings": "Definições do plugin {name}",
+  "Open full settings": "Abrir todas as definições",
+  "Removing it takes it out of config.json; its accessories leave the Home app.": "Removê-lo retira-o do config.json; os seus acessórios saem da app Casa.",
+  "Log setting": "Definição do registo",
+  "Setting": "Definição",
+  "Needs the Assistant.": "Requer o Assistente.",
+  "Set up the Assistant": "Configurar o Assistente",
+  "Security": "Segurança",
+  "A door or gate was left open": "Uma porta ou um portão ficou aberto",
+  "A lock is jammed": "Uma fechadura está encravada",
+  "The alarm went off": "O alarme disparou",
+  "Fan speed": "Velocidade da ventoinha",
+  "Fan mode": "Modo da ventoinha",
+  "A cron schedule": "Um horário cron",
+  "No action yet. Add one, or add an accessory as it is now: its lights, levels and modes become the scene's.": "Ainda não há nenhuma ação. Adicione uma, ou adicione um acessório tal como está agora: as luzes, os níveis e os modos passam a ser os da cena.",
+  "When a trigger fires during a run": "Quando um acionador dispara durante uma execução",
+  "Lower the heating target, now {value}": "Baixar a temperatura de aquecimento, agora {value}",
+  "Raise the heating target, now {value}": "Subir a temperatura de aquecimento, agora {value}",
+  "Lower the cooling target, now {value}": "Baixar a temperatura de arrefecimento, agora {value}",
+  "Raise the cooling target, now {value}": "Subir a temperatura de arrefecimento, agora {value}",
+  "Lower the target, now {value}": "Baixar a temperatura pretendida, agora {value}",
+  "Raise the target, now {value}": "Subir a temperatura pretendida, agora {value}",
+  "Who changed it": "Quem alterou",
+  "Select": "Selecionar",
+  "Done selecting": "Terminar a seleção",
+  "Choose several accessories to size, hide or move at once": "Escolha vários acessórios para redimensionar, ocultar ou mover de uma só vez",
+  "Selected accessories": "Acessórios selecionados",
+  "{n} accessory selected": "{n} acessório selecionado",
+  "{n} accessories selected": "{n} acessórios selecionados",
+  "Choose the accessories to change": "Escolha os acessórios a alterar",
+  "Readable by anyone who can read the file: the vault seals them on disk.": "Legíveis por quem consiga ler o ficheiro: o cofre sela-os no disco.",
+  "Move them to the vault": "Movê-los para o cofre",
+  "{name} is not in the Home app yet": "{name} ainda não está na app Casa",
+  "{n} bridge is not in the Home app yet": "{n} ponte ainda não está na app Casa",
+  "{n} bridges are not in the Home app yet": "{n} pontes ainda não estão na app Casa",
+  "No plugin records the whole home's energy yet: what each meter measured in this period is under Consumption by device.": "Nenhum plugin regista ainda a energia de toda a casa: o que cada contador mediu neste período está em Consumo por dispositivo.",
+  "Put the sizes and order back as they were": "Repor os tamanhos e a ordem como estavam",
+  "Page not found": "Página não encontrada",
+  "Nothing here answers {path}. The link may be old or mistyped.": "Nada aqui responde a {path}. A ligação pode ser antiga ou estar mal escrita.",
+  "Go to Status": "Ir para Estado",
+  "Keyboard shortcuts": "Atalhos de teclado",
+  "Open or close the Assistant": "Abrir ou fechar o Assistente",
+  "Search this page": "Pesquisar nesta página",
+  "Edit this page, or finish editing": "Editar esta página, ou terminar a edição",
+  "Close a sheet, a menu or the edit mode": "Fechar uma ficha, um menu ou o modo de edição",
+  "Show these shortcuts": "Mostrar estes atalhos",
+  "Running; one bridge waits to be added in the Home app": "Em execução; uma ponte aguarda ser adicionada na app Casa",
+  "Running; {n} bridges wait to be added in the Home app": "Em execução; {n} pontes aguardam ser adicionadas na app Casa",
+  "Who the Home app knows each bridge by": "Como a app Casa conhece cada ponte",
+  "{n} bridge waits for the Home app": "{n} ponte aguarda a app Casa",
+  "{n} bridges wait for the Home app": "{n} pontes aguardam a app Casa",
+  "{n} bridge, paired": "{n} ponte, emparelhada",
+  "{n} bridges, all paired": "{n} pontes, todas emparelhadas",
+  "Put several accessories in one tile": "Reunir vários acessórios num só mosaico",
+  "{characteristic} set to {value}": "{characteristic} definido para {value}",
+  "Asked for {value}": "Pedido: {value}",
+  "{n} times, from {from} to {to}": "{n} vezes, das {from} às {to}",
+  "{from} to {to}": "Das {from} às {to}",
+  "{from}–{to}": "{from}–{to}",
+  "A device paired with the Home app ({id})": "Um dispositivo emparelhado com a app Casa ({id})",
+  "An older grant: {client} connected again since. Disconnect this one.": "Uma autorização mais antiga: {client} voltou a ligar-se desde então. Convém desligar esta.",
+  "Not used for over two months.": "Sem utilização há mais de dois meses.",
+  "Never used.": "Nunca utilizada.",
+  "How the web UI looks for you, on every browser you sign in to. Each choice applies and is saved as you make it; Your house waits for its Save.": "O aspeto da interface web para cada utilizador, em todos os navegadores em que inicia sessão. Cada escolha aplica-se e fica guardada de imediato; A sua casa espera pelo botão Guardar.",
+  "Kept only when you save this card.": "Só fica guardado ao guardar este cartão.",
+  "Settings page: {page}. Show the others": "Página das definições: {page}. Mostrar as outras",
+  "{n} pages": "{n} páginas",
+  "Energy prices": "Preços da energia",
+  "{n} server waits for the Home app": "{n} servidor aguarda a app Casa",
+  "{n} servers wait for the Home app": "{n} servidores aguardam a app Casa",
+  "{n} server, paired": "{n} servidor, emparelhado",
+  "{n} servers, all paired": "{n} servidores, todos emparelhados",
+  "{n} stale accessory": "{n} acessório obsoleto",
+  "{n} stale accessories": "{n} acessórios obsoletos",
+  "{n} accessory, all current": "{n} acessório, atualizado",
+  "{n} accessories, all current": "{n} acessórios, todos atualizados",
+  "Its name and setup code, where the home is, the network, its pairings with the Home app and the accessories it keeps.": "O nome e o código de configuração, a localização da casa, a rede, os emparelhamentos com a app Casa e os acessórios que guarda.",
+  "What the home pays for electricity, and gas or water once a meter measures them: the costs on the Status and Energy pages come from them.": "O que a casa paga pela eletricidade, e pelo gás ou pela água quando um contador os mede: os custos das páginas Estado e Energia vêm daqui.",
+  "Link-local: no network gave this interface an address": "Ligação local: nenhuma rede atribuiu um endereço a esta interface",
+  "Most likely a container network (Docker)": "Provavelmente uma rede de contentores (Docker)",
+  "A VPN (Tailscale and others use these)": "Uma VPN (o Tailscale e outras usam estes endereços)",
+  "Not a home network address": "Não é um endereço da rede da casa",
+  "Home network": "Rede da casa",
+  "None found": "Nenhum encontrado",
+  "{n} other interface": "{n} outra interface",
+  "{n} other interfaces": "{n} outras interfaces",
+  "This version, the latest release, and installing it.": "Esta versão, a mais recente publicada e a sua instalação.",
+  "{date} ({distance})": "{date} ({distance})",
+  "No setting names it": "Nenhuma definição a refere",
+  "Last read {date}": "Lida em {date}",
+  "Not read since it was saved": "Não lida desde que foi guardada",
+  "Restarted the bridge": "Reiniciou a ponte",
+  "Changed the bridge's settings": "Alterou as definições da ponte",
+  "Changed the energy prices": "Alterou os preços da energia",
+  "Set where the home is": "Indicou onde fica a casa",
+  "Changed an accessory's settings": "Alterou as definições de um acessório",
+  "Saved config.json": "Guardou o config.json",
+  "Restored config.json": "Restaurou o config.json",
+  "Changed the notifications": "Alterou as notificações",
+  "Sent a test notification": "Enviou uma notificação de teste",
+  "Restored a backup": "Restaurou uma cópia de segurança",
+  "Made a backup": "Fez uma cópia de segurança",
+  "Deleted a backup": "Eliminou uma cópia de segurança",
+  "Added a secret to the vault": "Adicionou um segredo ao cofre",
+  "Replaced a secret in the vault": "Substituiu um segredo do cofre",
+  "Deleted a secret from the vault": "Eliminou um segredo do cofre",
+  "Reset every accessory cache": "Repôs todas as caches de acessórios",
+  "Removed an accessory from the cache": "Removeu um acessório da cache",
+  "Reset a bridge's pairings": "Repôs os emparelhamentos de uma ponte",
+  "Restarted a child bridge": "Reiniciou uma ponte secundária",
+  "Stopped a child bridge": "Parou uma ponte secundária",
+  "Started a child bridge": "Iniciou uma ponte secundária",
+  "Installed an update": "Instalou uma atualização",
+  "Checked for updates": "Procurou atualizações",
+  "Changed automatic update checks": "Alterou a procura automática de atualizações",
+  "Imported a configuration": "Importou uma configuração",
+  "Controlled an accessory": "Controlou um acessório",
+  "Identified an accessory": "Identificou um acessório",
+  "Ran a scene": "Executou uma cena",
+  "Saved a scene": "Guardou uma cena",
+  "Deleted a scene": "Eliminou uma cena",
+  "Ran an automation": "Executou uma automatização",
+  "Saved an automation": "Guardou uma automatização",
+  "Deleted an automation": "Eliminou uma automatização",
+  "Arranged the widgets": "Organizou os widgets",
+  "Paused or resumed a plugin": "Pausou ou retomou um plugin",
+  "Changed a plugin": "Alterou um plugin",
+  "Removed a plugin": "Removeu um plugin",
+  "Changed the users": "Alterou os utilizadores",
+  "Changed their own account": "Alterou a própria conta",
+  "Changed an app's access": "Alterou o acesso de uma app",
+  "Changed Matter": "Alterou o Matter",
+  "Talked through a camera": "Falou através de uma câmara",
+  "Did {what}": "Fez {what}",
+  "Changed {what}": "Alterou {what}",
+  "Removed {what}": "Removeu {what}",
+  "Read {what}": "Leu {what}",
+  "{plugin}: no accessory responds": "{plugin}: nenhum acessório responde",
+  "{plugin}: needs signing in again": "{plugin}: é preciso iniciar sessão de novo",
+  "{plugin}: errors in its log": "{plugin}: erros no registo",
+  "Bridge running": "Ponte em funcionamento",
+  "No child bridges yet. Configure a plugin below to give it its own bridge.": "Ainda não há pontes secundárias. Basta configurar um plugin abaixo para lhe dar uma ponte própria.",
+  "{n} plugin on the main bridge": "{n} plugin na ponte principal",
+  "{n} plugins on the main bridge": "{n} plugins na ponte principal",
+  "{address} is an address only this machine or its own cable reaches: a phone's tap would lead nowhere.": "{address} é um endereço que só esta máquina ou o seu próprio cabo alcança: um toque no telemóvel não levaria a lado nenhum.",
+  "Empty, the links lead to {address}, which a phone cannot reach.": "Vazio, as ligações levam a {address}, que um telemóvel não consegue alcançar.",
+  "Use {address}": "Usar {address}",
+  "Its {n} button or wheel does nothing yet": "O {n} botão ou roda ainda não faz nada",
+  "Its {n} buttons and wheels do nothing yet": "Os {n} botões e rodas ainda não fazem nada",
+  "{n} more does nothing yet": "Mais {n} ainda não faz nada",
+  "{n} more do nothing yet": "Mais {n} ainda não fazem nada",
+  "{client} asked for {scope}. Choose it only if you mean it to have that much.": "{client} pediu {scope}. Convém escolhê-lo apenas se for mesmo para lhe dar tanto.",
+  "The house, today's measured devices and what powered the home": "A casa, os dispositivos medidos hoje e o que alimentou a casa",
+  "Measured devices today": "Dispositivos medidos hoje",
+  "Home use at the grid's price: {cost}": "Consumo da casa ao preço da rede: {cost}",
+  "Measured devices at the grid's price: {cost}": "Dispositivos medidos ao preço da rede: {cost}",
+  "Grid bill: {cost}": "Fatura da rede: {cost}",
+  "Every hour of use priced at the grid's tariff, whatever powered it. The grid bill counts only what the grid supplied, less what the export earned.": "Cada hora de consumo à tarifa da rede, seja qual for a fonte. A fatura da rede conta apenas o que a rede forneceu, menos o que a exportação rendeu.",
+  "{share} of what's measured": "{share} do que é medido",
+  "{n} imported history": "{n} histórico importado",
+  "{n} imported histories": "{n} históricos importados",
+  "Grid bill": "Fatura da rede",
+  "Grid import less export, energy only": "Importação da rede menos exportação, só energia",
+  "The devices' consumption could not be loaded.": "Não foi possível carregar o consumo dos dispositivos.",
+  "Sources, as the Overview counts them: {figures}": "Fontes, contadas como na Visão geral: {figures}",
+  "Sources, as their own meters count them: {figures}": "Fontes, contadas pelos seus próprios medidores: {figures}",
+  "This week's hours could not be loaded.": "Não foi possível carregar as horas desta semana.",
+  "The energy log could not be loaded.": "Não foi possível carregar o registo de energia.",
+  "Set its energy role…": "Definir o seu papel na energia…",
+  "See what stays on": "Ver o que fica ligado",
+  "See them": "Ver os medidores",
+  "{n} device run": "{n} período de funcionamento",
+  "{n} device runs": "{n} períodos de funcionamento",
+  "{title}, a bar per month": "{title}, uma barra por mês",
+  "{n} accessory not responding": "{n} acessório não responde",
+  "{n} accessories not responding": "{n} acessórios não respondem",
+  "{n} accessory is not responding": "{n} acessório não está a responder",
+  "{n} accessories are not responding": "{n} acessórios não estão a responder",
+  "A large part of the home: its controls in the Home app do nothing until they answer.": "Uma grande parte da casa: os controlos na app Casa não fazem nada até responderem.",
+  "Their controls in the Home app do nothing until they answer.": "Os controlos na app Casa não fazem nada até responderem.",
+  "Show them": "Mostrar",
+  "And {n} more plugin": "E mais {n} plugin",
+  "And {n} more plugins": "E mais {n} plugins",
+  "Errors in its log": "Erros no registo",
+  "Latest error, {time}": "Último erro, {time}",
+  "{n} error since {since}": "{n} erro desde as {since}",
+  "{n} errors since {since}": "{n} erros desde as {since}",
+  "Once so far": "Apenas uma vez até agora",
+  "The device presented a new certificate, as it does after a reset or a replacement. If you did either, set it up again to trust it.": "O dispositivo apresentou um certificado novo, como acontece após uma reposição ou uma substituição. Se for o caso, é preciso configurá-lo de novo para confiar nele.",
+  "Show its errors": "Mostrar os erros",
+  "by hand": "manualmente",
+  "from the Home app": "a partir da app Casa",
+  "by an automation": "por uma automatização",
+  "at its time": "à hora marcada",
+  "at sunrise or sunset": "ao nascer ou ao pôr do sol",
+  "on its schedule": "segundo o horário",
+  "when an accessory changed": "quando um acessório mudou",
+  "when an accessory stayed that way": "quando um acessório ficou assim",
+  "when a value crossed its limit": "quando um valor passou o limite",
+  "when someone came or left": "quando alguém chegou ou saiu",
+  "at a button press": "ao premir um botão",
+  "Step {n}: {problem}": "Passo {n}: {problem}",
+  "Step {n} failed": "O passo {n} falhou",
+  "Open {name}": "Abrir {name}",
+  "The range and the bridge for the charts under it": "O período e a ponte dos gráficos abaixo",
+  "All bridges": "Todas as pontes",
+  "{count} on one bridge, as the Home app sees them. Changes here reach your devices.": "{count} numa ponte, tal como a app Casa os vê. As alterações feitas aqui chegam aos dispositivos.",
+  "{count} on {servers} bridges, as the Home app sees them. Changes here reach your devices.": "{count} em {servers} pontes, tal como a app Casa os vê. As alterações feitas aqui chegam aos dispositivos.",
+  "{name} · paired on its own": "{name} · emparelhado à parte",
+  "Device types": "Tipos de dispositivo",
+  "Group the wall": "Agrupar o mural",
+  "Advanced": "Avançado",
+  "Open or closed": "Aberto ou fechado",
+  "From the hubs": "Dos hubs",
+  "Show all {n}": "Mostrar tudo ({n})",
+  "Search {list}": "Pesquisar em {list}",
+  "{name}, {n} of {total}": "{name}, {n} de {total}",
+  "{name} · {n} of {total}": "{name} · {n} de {total}",
+  "Working: {step}": "Em curso: {step}",
+  "{n} step failed": "{n} passo falhou",
+  "{n} steps failed": "{n} passos falharam",
+  "Added to the Home app": "Adicionado à app Casa",
+  "Add Homeswift to the Home app": "Adicionar o Homeswift à app Casa",
+  "What changes in the Home app": "O que muda na app Casa",
+  "The Home app sees Homeswift as a new bridge: its accessories arrive as new ones, without the rooms, names, scenes and automations Homebridge's had there. Run both bridges side by side until you have moved what you need, then remove Homebridge from the Home app.": "A app Casa vê o Homeswift como uma ponte nova: os acessórios chegam como novos, sem as divisões, nomes, cenas e automatizações que os do Homebridge tinham. Convém manter as duas pontes em paralelo até passar o que for preciso e depois remover o Homebridge da app Casa.",
+  "Discard changes": "Descartar alterações",
+  "Keep editing": "Continuar a editar",
+  "Restore locks and doors?": "Repor fechaduras e portas?",
+  "Restore them": "Repor",
+  "Run {scene}?": "Executar {scene}?",
+  "Run it": "Executar",
+  "Set up the Assistant?": "Configurar o Assistente?",
+  "Set it up": "Configurar",
+  "Take {name} off Matter?": "Retirar {name} do Matter?",
+  "Remove {name}?": "Remover {name}?",
+  "Save the other changes too?": "Guardar também as outras alterações?",
+  "Save both": "Guardar ambos",
+  "Disconnect {name}?": "Desligar {name}?",
+  "Revoke the token?": "Revogar o token?",
+  "Empty the log?": "Esvaziar o registo?",
+  "Empty the log": "Esvaziar o registo",
+  "Remove the zone?": "Remover a zona?",
+  "Turn off {output}?": "Desligar {output}?",
+  "Change {name}?": "Alterar {name}?",
+  "Set it": "Aplicar",
+  "Its accessory leaves the Home app, with its room, scenes and automations there. config.json is backed up first.": "O seu acessório sai da app Casa, com a sua divisão, cenas e automatizações. É feita primeiro uma cópia de config.json.",
+  "Its {n} accessories leave the Home app, with their rooms, scenes and automations there. config.json is backed up first.": "Os seus {n} acessórios saem da app Casa, com as suas divisões, cenas e automatizações. É feita primeiro uma cópia de config.json.",
+  "It leaves config.json, which is backed up first.": "Sai de config.json, do qual é feita primeiro uma cópia.",
+  "Every widget placed by hand on this wall goes back into order, for everyone who uses it.": "Cada widget colocado à mão nesta parede volta à ordem, para todos os que a usam.",
+  "Pack the widgets together?": "Juntar os widgets?",
+  "Pack them": "Juntar",
+  "{scene} opens, unlocks or disarms something in the home. Run it?": "{scene} abre, desbloqueia ou desarma algo na casa. Executar?",
   "Seconds": "Segundos",
   "Turn off {output} on {name}? Connected devices will lose power.": "Desligar {output} em {name}? Os dispositivos ligados ficarão sem energia.",
   "Only the lights are grouped. Other controls remain available in the group menu. In Apple Home, choose “Show as Separate Tiles” for each device if the group does not appear.": "Apenas as luzes são agrupadas. Os outros controlos continuam disponíveis no menu do grupo. Na app Casa, escolha « Mostrar como mosaicos separados » para cada dispositivo se o grupo não aparecer.",
@@ -31475,7 +33305,6 @@ HomeswiftI18n.add("pt", {
   "Low": "Baixa",
   "Low [strength]": "Baixo",
   "Low to medium": "Baixo a médio",
-  "Lower {setting}": "Baixar ({setting})",
   "Lowest {min} · highest {max} · average {average}": "Mínimo {min} · máximo {max} · média {average}",
   "MAC Retransmission Maximum": "Máximo de retransmissões MAC",
   "Machine up": "Tempo ativo da máquina",
@@ -31758,7 +33587,6 @@ HomeswiftI18n.add("pt", {
   "QR code for an authenticator app": "Código QR para uma app de autenticação",
   "Quick controls": "Controlos rápidos",
   "Rainbow wave": "Onda arco-íris",
-  "Raise {setting}": "Subir ({setting})",
   "Rang {when}": "Tocou {when}",
   "Read": "Leitura",
   "Reading {n} line…": "A ler {n} linha…",
@@ -31816,8 +33644,8 @@ HomeswiftI18n.add("pt", {
   "resetting the caches needs confirm: true": "repor as caches requer confirm: true",
   "Restart": "Reiniciar",
   "Restart {name}?": "Reiniciar {name}?",
-  "Restart Homeswift?": "Reiniciar o Homeswift?",
-  "Your accessories will disconnect briefly. This page will reconnect automatically when Homeswift is ready.": "Os seus acessórios serão desligados brevemente. Esta página volta a ligar-se automaticamente quando o Homeswift estiver pronto.",
+  "Restart homeswift?": "Reiniciar o homeswift?",
+  "Your accessories will disconnect briefly. This page will reconnect automatically when homeswift is ready.": "Os seus acessórios serão desligados brevemente. Esta página volta a ligar-se automaticamente quando o homeswift estiver pronto.",
   "Restart homeswift now? Every connection drops for a few seconds.": "Reiniciar o homeswift agora? Todas as ligações caem durante alguns segundos.",
   "Restart homeswift to apply the rest: {0}.": "Reinicie o homeswift para aplicar o resto: {0}.",
   "Restart homeswift to apply the restore: it is applied before anything else at the next start.": "Reinicie o homeswift para aplicar o restauro: é aplicado antes de tudo no próximo arranque.",
@@ -34239,14 +36067,26 @@ HomeswiftI18n.add("pt", {
     chooseStep();
   }
 
-  /// The welcome page after the first account: what is ready, the import offer, and starting empty.
-  function welcome(main) {
+  /// The welcome page after the first account: what is ready, adding the bridge to the Home app (its code first:
+  /// nothing reaches Apple Home before it), the import offer, and starting empty.
+  async function welcome(main) {
+    const status = await app().api("/api/status").catch(() => null);
+    const index = status?.bridges.findIndex((bridge) => !bridge.childBridge && !bridge.external) ?? -1;
+    const bridge = index >= 0 ? status.bridges[index] : null;
+    const step = (done, text) => el("li", { class: done ? "" : "import-todo" }, el("span", { class: done ? "import-tick" : "import-tick todo" }, icon(done ? "check" : "plus")), text);
     app().show(main, el("section", { class: "card import-welcome" },
       el("h1", { text: t("Your Homeswift is ready") }),
       el("p", { class: "lede", text: t("The bridge is running and you are signed in as the administrator.") }),
       el("ul", { class: "import-done" },
-        el("li", {}, el("span", { class: "import-tick" }, icon("check")), t("Administrator account created")),
-        el("li", {}, el("span", { class: "import-tick" }, icon("check")), t("homeswift is running"))),
+        step(true, t("Administrator account created")),
+        step(true, t("homeswift is running")),
+        bridge ? step(bridge.paired, bridge.paired ? t("Added to the Home app") : t("Add Homeswift to the Home app")) : null),
+      bridge && !bridge.paired && bridge.setupCode ? el("div", { class: "setup import-pair" },
+        el("img", { class: "qr", src: `/api/qr/${index}.svg`, alt: t("Pairing QR code"), width: 148, height: 148 }),
+        el("div", {},
+          el("h2", { text: t("Add Homeswift to the Home app") }),
+          el("p", { text: t("In the Home app: Add Accessory, then scan this code, or choose More options and type it.") }),
+          el("div", { class: "code", text: bridge.setupCode }))) : null,
       el("div", { class: "import-offer" },
         el("span", { class: "import-offer-icon", "aria-hidden": "true" }, icon("upload")),
         el("div", { class: "who" },
@@ -34648,6 +36488,12 @@ HomeswiftI18n.add("pt", {
         countBox("encrypted", count("encrypted"), t("Encrypted")),
         countBox("dropped", count("dropped"), t("Dropped"))),
       // replaceChildren takes nodes only: no null, no arrays, so each list is spread.
+      // What Apple Home will see: Homeswift is a bridge of its own, not Homebridge under a new name.
+      el("aside", { class: "import-home-note", "aria-label": t("What changes in the Home app") },
+        el("span", { class: "import-offer-icon", "aria-hidden": "true" }, icon("house")),
+        el("div", {},
+          el("h3", { text: t("What changes in the Home app") }),
+          el("p", { text: t("The Home app sees Homeswift as a new bridge: its accessories arrive as new ones, without the rooms, names, scenes and automations Homebridge's had there. Run both bridges side by side until you have moved what you need, then remove Homebridge from the Home app.") }))),
       ...(items.length === 0 ? [el("p", { class: "muted", text: t("Nothing to import: the config has no platform.") })] : []),
       ...[...groups].map(([name, list]) => el("section", { class: "import-group" },
         el("div", { class: "import-group-head" }, el("h3", { text: name }), el("span", { class: "muted", text: tn("{n} item", "{n} items", list.length) })),
@@ -35086,7 +36932,7 @@ HomeswiftI18n.add("pt", {
       const form = auth.mode === "form";
       HomeswiftCommon.menu(user, [
         form ? { heading: shownName(), detail: auth.admin ? t("{username} · Administrator", { username: auth.username }) : auth.username } : { heading: t("No sign-in"), detail: t("Anyone who opens this web UI uses it") },
-        { label: form ? t("Your account") : t("Account"), icon: "user", href: "/account" },
+        { label: t("Account"), icon: "user", href: "/account" },
         { label: t("Appearance"), icon: "sliders", href: "/appearance" },
         form && auth.admin ? { label: t("Users and tokens"), icon: "users", href: "/users" } : null,
         // Homeswift's health, version and updates, which the side menu holds on a wide window.
@@ -35172,7 +37018,7 @@ HomeswiftI18n.add("pt", {
       userName.textContent = name;
       userRole.textContent = auth.mode !== "form" ? t("No sign-in") : auth.admin ? t("Administrator") : t("User");
       const form = auth.mode === "form";
-      you.replaceChildren(...[link("/account", form ? t("Your account") : t("Account"), "user"), link("/appearance", t("Appearance"), "sun"),
+      you.replaceChildren(...[link("/account", t("Account"), "user"), link("/appearance", t("Appearance"), "sun"),
         form && auth.admin ? link("/users", t("Users and tokens"), "users") : null,
         form ? el("button", { type: "button", class: "side-action", onclick: signOut }, HomeswiftCommon.icon("logout"), el("span", { text: t("Sign out") })) : null].filter(Boolean));
       drawAbout();
@@ -35202,6 +37048,8 @@ HomeswiftI18n.add("pt", {
 
   const trail = el("ol", {});
   const pageTitle = document.title;
+  // The tab says whose page it is, as the app's own pages do ("eWeLink · Homeswift").
+  if (pageTitle && !/Homeswift/.test(pageTitle)) document.title = `${pageTitle} · Homeswift`;
   let opened = null;   // { text, close } of a panel open on the page
   /// Shows what is open on the page as the last crumb; `close` runs when the crumb before it is clicked. null
   /// takes it away.
@@ -35238,8 +37086,11 @@ HomeswiftI18n.add("pt", {
         onclick: () => act(toggle, () => HomeswiftCommon.setPaused(platform, name, !instance.paused).then(() => location.reload())),
       });
       toggle.setAttribute("aria-description", toggle.dataset.tip);
-      nav.append(toggle);
+      // Paused, the note below carries the one Resume; the page's own controls (Sign in again, Refresh) and what
+      // they would answer (the server's "no running instance") have nothing to act on, so they step aside.
+      if (!instance.paused) nav.append(toggle);
       if (instance.paused) {
+        main.classList.add("plugin-paused");
         main.querySelector(".breadcrumb").after(el("div", { class: "card page-note paused-note" },
           el("p", {}, el("strong", { text: t("Paused.") }), " ", t("The plugin makes no calls to its devices, and they show No Response in the Home app. This page needs it running.")),
           el("button", { actionIcon: "play", class: "primary", text: t("Resume"), onclick: (event) => act(event.currentTarget, () => HomeswiftCommon.setPaused(platform, name, false).then(() => location.reload())) })));
@@ -35849,7 +37700,9 @@ HomeswiftI18n.add("pt", {
       const remote = data.remotes.find((one) => one.id === remoteID);
       const part = remote?.parts.find((one) => one.id === new URLSearchParams(location.search).get("part"));
       document.getElementById(sectionID(remoteID))?.scrollIntoView({ block: "start" });
-      if (remote && part && admin) openEditor(remote, part, rows.get(rowKey(remote.id, part.id)));
+      const row = rows.get(rowKey(remote?.id, part?.id));
+      if (row?.closest("details")) row.closest("details").open = true;
+      if (remote && part && admin) openEditor(remote, part, row);
     }
   }
 
@@ -35865,13 +37718,23 @@ HomeswiftI18n.add("pt", {
       remote.inAppleHome ? el("span", { class: "chip", title: t("Apple Home gets its presses too: an automation there on the same button also runs. Not in Home, in its Settings, keeps it out."), text: t("Also in Apple Home") }) : null,
       remote.unavailable ? el("span", { class: "chip warn", text: t("No response") }) : null,
     ].filter(Boolean);
-    const groups = [...Map.groupBy(remote.parts, (part) => part.channel ?? 0).entries()].map(([channel, parts]) => el("div", { class: "remote-group" },
+    // The parts that do something, by Channel; those that do nothing yet fold into one line at the foot (a
+    // twelve-button remote listed twelve "Does nothing yet"), opened to set one.
+    const item = (part) => {
+      const row = partRow(remote, part, admin);
+      rows.set(rowKey(remote.id, part.id), row);
+      return el("li", {}, row);
+    };
+    const idle = remote.parts.filter((part) => !doesSomething(remote, part));
+    const busy = remote.parts.filter((part) => doesSomething(remote, part));
+    const groups = [...Map.groupBy(busy, (part) => part.channel ?? 0).entries()].map(([channel, parts]) => el("div", { class: "remote-group" },
       channel ? el("h4", { class: "remote-channel", text: t("Channel {number}", { number: channel }) }) : null,
-      el("ul", { class: "remote-parts" }, parts.map((part) => {
-        const row = partRow(remote, part, admin);
-        rows.set(rowKey(remote.id, part.id), row);
-        return el("li", {}, row);
-      }))));
+      el("ul", { class: "remote-parts" }, parts.map(item))));
+    if (idle.length) groups.push(el("details", { class: "remote-group remote-idle", open: !busy.length && idle.length <= 2 },
+      el("summary", { text: idle.length === remote.parts.length
+        ? tn("Its {n} button or wheel does nothing yet", "Its {n} buttons and wheels do nothing yet", idle.length)
+        : tn("{n} more does nothing yet", "{n} more do nothing yet", idle.length) }),
+      el("ul", { class: "remote-parts" }, idle.map(item))));
     return el("section", { class: "remote", id: sectionID(remote.id) },
       el("div", { class: "remote-head" },
         HomeswiftCommon.tile("remote", "blue"),
@@ -35879,6 +37742,9 @@ HomeswiftI18n.add("pt", {
         flags.length ? el("div", { class: "chips" }, flags) : null),
       groups);
   }
+
+  /// Whether a part does anything: a Control of its own, an Automation it starts, or one of the Home app's.
+  const doesSomething = (remote, part) => remote.controls.some((control) => control.part === part.id) || part.automations.length > 0 || (part.hubAutomations ?? []).length > 0;
 
   /// A Button or Wheel: its name, the Home app's numbers for it, what each gesture does, the Automations it starts, and
   /// what the Home app does on its presses (set there, run by Apple Home, shown here, changed there).
@@ -35897,7 +37763,9 @@ HomeswiftI18n.add("pt", {
       title: [entry.hub.name, entry.hub.enabled ? null : t("Off in the Home app"), t("Change it in the Home app")].filter(Boolean).join(" · ") } : {},
       el("span", { class: "remote-gesture", text: gestureNames[entry.gesture]() }),
       el("span", {}, entry.hub ? el("img", { class: "remote-hub-icon", src: "/apple-home.png", width: 14, height: 14, alt: "" }) : null, entry.text)));
-    const homeKit = part.homeKit.length ? t("Home app: {buttons}", { buttons: part.homeKit.map((number) => t("Button {number}", { number })).join(", ") }) : null;
+    // The Home app's numbers, unless they are the name already ("Button 3", and "Home app: Button 3" under it).
+    const sameAsName = part.homeKit.length === 1 && t("Button {number}", { number: part.homeKit[0] }) === partName(part, remote);
+    const homeKit = part.homeKit.length && !sameAsName ? t("Home app: {buttons}", { buttons: part.homeKit.map((number) => t("Button {number}", { number })).join(", ") }) : null;
     const body = el("span", { class: "body" },
       el("span", { class: "remote-part-name" }, el("strong", { text: partName(part, remote) }), homeKit ? el("span", { class: "muted", text: homeKit }) : null),
       lines.length ? el("ul", { class: "remote-controls" }, lines) : el("span", { class: "muted", text: t("Does nothing yet") }));
@@ -36126,6 +37994,9 @@ HomeswiftI18n.add("pt", {
     const part = remote?.parts.find((one) => one.services.includes(service));
     const row = part && shown.rows.get(rowKey(remote.id, part.id));
     if (!row?.isConnected) return;
+    // A button that does nothing yet waits folded: pressing it opens the fold, as "press to find it" says.
+    const fold = row.closest("details");
+    if (fold) fold.open = true;
     row.classList.remove("pressed");
     void row.offsetWidth;   // the flash again for a second press
     row.classList.add("pressed");
@@ -37119,7 +38990,7 @@ HomeswiftI18n.add("pt", {
     const [state, kind] = kit.blockState(block, plugin, instance);
     const statePill = el("span", { class: `pill status ${kind}`, text: state });
     showAccount(instance?.accountState ?? null, Boolean(instance?.needsAuthorization));
-    kit.setLeaveGuard(Object.assign(async () => !dirty() || await HomeswiftCommon.confirmDialog(t("Leave without saving your changes?")), { quiet: () => !dirty() }));
+    kit.setLeaveGuard(Object.assign(async () => !dirty() || await HomeswiftCommon.confirmDialog(t("Leave without saving your changes?"), { title: t("Unsaved changes"), confirmLabel: t("Discard changes"), cancelLabel: t("Keep editing"), confirmIcon: "trash", danger: true }), { quiet: () => !dirty() }));
     app().show(main,
       app().breadcrumb([t("Plugins"), "/plugins"], ...(hasPage ? [[kit.blockTitle(block), `/plugins/${block.slug}`]] : []), [hasPage ? t("Settings") : kit.blockTitle(block)]),
       el("div", { class: "page-head settings-head" },
@@ -37371,15 +39242,17 @@ HomeswiftI18n.add("pt", {
     // From a plugin's page (/setup?start#<slug>): its account's Setup opens once the plugin has said where it stands.
     const start = new URLSearchParams(location.search).has("start");
     if (start) history.replaceState(history.state, "", `/setup${location.hash}`);
+    // A paused plugin does not run: there is nothing to look for until it is resumed.
+    const paused = new Set((plugins.platforms ?? []).filter((instance) => instance.paused).map((instance) => instance.name));
     const cards = blocks.map((block) => instanceCard(block, byPlatform.get(block.platform),
-      { open: blocks.length === 1 || block.slug === wanted, start: start && block.slug === wanted }));
+      { open: blocks.length === 1 || block.slug === wanted, start: start && block.slug === wanted, paused: paused.has(block.name) }));
     // The plugins in use, one row each, and a way to add another; before any, the brands to start from.
     const add = el("button", { type: "button", class: "primary", actionIcon: "plus", text: t("Add a plugin"), onclick: (event) => pickPlugin(plugins, event.currentTarget) });
     // Or the Assistant does it: it finds the plugin, starts the Setup and hands the steps with a secret back to the sheet.
     // Always shown: without an Assistant yet, it leads to setting one up (a provider and its key).
     const assistant = el("button", { type: "button", actionIcon: "sparkle", class: "setup-assistant", text: t("Ask the Assistant"), onclick: async () => {
       if (window.HomeswiftChat?.available()) { HomeswiftChat.ask(t("Help me add my accessories: ")); return; }
-      if (await HomeswiftCommon.confirmDialog(t("The Assistant is not set up yet: it needs an AI provider and its key. Set it up now?"))) app().navigate("/plugins/add/HomeswiftAiKit");
+      if (await HomeswiftCommon.confirmDialog(t("The Assistant is not set up yet: it needs an AI provider and its key. Set it up now?"), { title: t("Set up the Assistant?"), confirmLabel: t("Set it up"), confirmIcon: "sparkle" })) app().navigate("/plugins/add/HomeswiftAiKit");
     } });
     app().show(main,
       cards.length
@@ -37460,7 +39333,9 @@ HomeswiftI18n.add("pt", {
   }
 
   /// Adding a plugin once some are in use: a sheet listing the brands, with a search; the one picked starts its Setup.
-  function pickPlugin(plugins, trigger) {
+  /// The one plugin picker, here and on the Plugins page: a searchable list of what can be added. `onPick` is what the
+  /// page does with the plugin chosen (here, its Setup).
+  function pickPlugin(plugins, trigger, { onPick = (plugin) => addPlugin(plugins, plugin, trigger) } = {}) {
     const addable = addablePlugins(plugins);
     app().openSheet((dismiss) => {
       const rows = addable.map(({ plugin, used }) => el("button", { type: "button", class: "setup-plugin-row", onclick: () => dismiss(plugin) },
@@ -37471,12 +39346,14 @@ HomeswiftI18n.add("pt", {
       const { search, none } = searchOver(rows, addable.map(({ plugin }) => searchText(plugin)));
       queueMicrotask(() => search.focus());
       return el("div", { class: "account-form setup-picker" },
-        el("h2", { id: "setup-picker-title", text: t("Add a plugin") }),
+        // Its header as the plugin inspector's: the title, and a Close button.
+        el("div", { class: "plugins-panel-head setup-picker-head" }, el("h2", { id: "setup-picker-title", text: t("Add a plugin") }),
+          el("button", { type: "button", class: "plugins-close", actionIcon: "close", "aria-label": t("Close"), title: t("Close"), onclick: () => dismiss() })),
         search, el("div", { class: "setup-plugin-rows" }, ...rows), none);
     }, "setup-picker-title", {
       returnFocus: trigger,
       // The picked plugin's Setup opens once this sheet has gone.
-      onClose: (plugin) => { if (plugin) addPlugin(plugins, plugin, trigger); else trigger?.focus(); },
+      onClose: (plugin) => { if (plugin) onPick(plugin); else trigger?.focus(); },
     });
   }
 
@@ -37485,7 +39362,7 @@ HomeswiftI18n.add("pt", {
 
   /// One plugin instance, one row: its name and where its devices stand. Opened, its account when it has one and the
   /// devices it finds, each with what can be done. One that needs someone opens and moves to the top of the list.
-  function instanceCard(block, plugin, { open: openAtFirst = false, start = false } = {}) {
+  function instanceCard(block, plugin, { open: openAtFirst = false, start = false, paused = false } = {}) {
     const list = el("div", { class: "setup-devices", "aria-live": "polite" }, loading(t("Looking for devices…")));
     // Under the name, where its devices stand.
     const summary = el("span", { class: "muted", text: t("Looking for devices…") });
@@ -37498,10 +39375,11 @@ HomeswiftI18n.add("pt", {
     // The account's Setup: its sign-in the first time, again once it is set up.
     const openAccount = (trigger = null) => open({ block, plugin, firstTime: accountState === "notSetUp", trigger, after: load });
     // Looking again, adding by address and the account's sign-in once it is set up are in the menu: the row stays one line.
-    const menu = menuButton(t("Actions for {name}", { name: block.name }), () => [
+    // While the account's own row asks for it, its sign-in is not offered twice. Paused, there is nothing to do but resume.
+    const menu = paused ? el("span", { class: "setup-spacer" }) : menuButton(t("Actions for {name}", { name: block.name }), () => [
       { label: t("Find again"), icon: "search", onSelect: () => { setOpen(true); load(); } },
       plugin.addByAddress ? { label: addLabel(plugin), icon: "plus", onSelect: () => addByAddress() } : null,
-      action ? { label: action[accountState === "notSetUp" ? 0 : 1](), icon: action[2], onSelect: () => openAccount() } : null,
+      action && !needsAccount ? { label: action[accountState === "notSetUp" ? 0 : 1](), icon: action[2], onSelect: () => openAccount() } : null,
     ].filter(Boolean));
     const bodyID = `setup-${block.slug}-devices`;
     // The row opens and closes it; its menu sits beside the chevron.
@@ -37524,7 +39402,8 @@ HomeswiftI18n.add("pt", {
       el("div", { class: "who" }, el("strong", { text: methods[plugin.accountAuthorization][0]() }),
         el("div", { class: "muted", text: accountState === "refused" ? t("The account refused what {plugin} had: set it up again to reach its devices.", { plugin: plugin.name })
           : t("{plugin} needs this before it can reach its devices.", { plugin: plugin.name }) })),
-      el("span", { class: "pill status away", text: accountState === "refused" ? t("Refused") : statuses.needsAuthorization[0]() }),
+      // One status: the row's sentence and its button say what is needed; a refusal is the one worth a pill.
+      accountState === "refused" ? el("span", { class: "pill status away", text: t("Refused") }) : el("span", { class: "setup-spacer" }),
       el("button", { class: "primary", actionIcon: action[2], text: action[accountState === "notSetUp" ? 0 : 1](), onclick: (event) => openAccount(event.currentTarget) }));
 
     // A search in progress, whatever started it (the page, Find again, a Setup just done): the button turns and the
@@ -37539,6 +39418,21 @@ HomeswiftI18n.add("pt", {
     };
 
     async function load() {
+      if (paused) {
+        // Paused, the plugin runs nothing: looking for its devices would only say none were found.
+        summary.textContent = t("Paused");
+        summary.dataset.tone = "away";
+        list.replaceChildren(el("div", { class: "setup-device setup-paused" }, tile("pause", "grey"),
+          el("div", { class: "who" }, el("strong", { text: t("Paused: resume to look for devices") }),
+            el("div", { class: "muted", text: t("Its accessories stay in the Home app, showing No Response, until it runs again.") })),
+          el("span", { class: "setup-spacer" }),
+          el("button", { type: "button", class: "primary", actionIcon: "play", text: t("Resume"), onclick: async (event) => {
+            event.currentTarget.disabled = true;
+            try { await HomeswiftCommon.setPaused(block.platform, block.name, false); app().route(); }
+            catch (e) { event.currentTarget.disabled = false; HomeswiftCommon.showAlert(e.message); }
+          } })));
+        return;
+      }
       searching(true);
       try {
         const found = await post("discover", { platform: block.platform, name: block.name });
@@ -37977,7 +39871,7 @@ HomeswiftI18n.add("pt", {
   /// Method ("Needs sign-in"); nil for a plugin without an account.
   const accountState = (method) => accountActions[method]?.[3]() ?? null;
 
-  window.HomeswiftSetup = { view, resume, setUp, accountState, addLabel, noneAdded };
+  window.HomeswiftSetup = { view, resume, setUp, accountState, addLabel, noneAdded, pickPlugin };
 })();
 
 """#),
@@ -38012,16 +39906,18 @@ HomeswiftI18n.add("pt", {
   --control: rgba(255, 255, 255, 0.82); --field: rgba(255, 255, 255, 0.72);
   /* A search field's fill: white glass, as Apricot frost's fields, its edge on focus. */
   --search-fill: rgba(255, 255, 255, 0.66); --search-glyph: rgba(60, 60, 67, 0.6);
+  /* A field's placeholder: at least 4.5:1 on its field (5:1 on #f8f4f1), lighter than the text it stands for. */
+  --placeholder: #646873;
   --search-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a92' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6'/%3E%3Cpath d='m15 15 5 5'/%3E%3C/svg%3E");
   --edge: rgba(255, 255, 255, 0.85); --edge-light: rgba(255, 255, 255, 0.6);
   --shadow-thick: 0 18px 44px rgba(60, 40, 30, 0.14); --shadow: 0 8px 24px rgba(60, 40, 30, 0.08); --shadow-control: 0 2px 8px rgba(60, 40, 30, 0.08);
   --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0) 45%);
-  --text: #1d2433; --muted: #575c69; --line: rgba(29, 36, 51, 0.09);
+  --text: #1d2433; --muted: #4a4f5b; --line: rgba(29, 36, 51, 0.09);
   --accent: #d9733a; --accent-2: #eba57a; --accent-text: #ffffff; --ok: #23704f; --warn: #85520a; --error: #ad2222; --paused: #5856d6; --child: #6a3ec9;
   /* Orange that carries text, held to WCAG AA (4.5:1): --accent-ink for orange words on light glass, and
      --accent-fill-top to --accent-fill for orange surfaces under white words (a button, the current tab, the avatar).
      The bright --accent stays for what is not read: borders, focus rings, switches, glows. */
-  --accent-ink: #9c4216; --accent-fill-top: #c95e28; --accent-fill: #b0501d;
+  --accent-ink: #9c4216; --accent-fill-top: #bf5722; --accent-fill: #b0501d;
   /* Chart series, slots 1 and 2 of a palette checked for colour-blind separation and contrast, each mode its own step. */
   --series-1: #2a78d6; --series-2: #eb6834;
   /* Slots 3 to 7, the same validated palette (aqua, yellow, magenta, green, violet), for the Energy section's roles and
@@ -38029,6 +39925,8 @@ HomeswiftI18n.add("pt", {
   --series-3: #1baf7a; --series-4: #eda100; --series-5: #e87ba4; --series-6: #008300; --series-7: #6250d6;
   /* Blue that carries small text (the Encrypted pill) at 4.5:1 on its tint; --series-1 stays for marks and bars. */
   --series-1-ink: #1d5fae;
+  /* Blue under white text (the largest Where it goes block): 4.67:1; --series-1 is 4.42:1, enough for marks only. */
+  --series-1-fill: #2774d0;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --radius: 22px; --blur-thick: 32px; --blur: 20px;
@@ -38068,14 +39966,14 @@ HomeswiftI18n.add("pt", {
     --attention: #0d0c0c; --attention-text: #ffffff; --attention-muted: #c9c4c2;
     --attention-glow: radial-gradient(circle at 100% 0%, rgba(232, 140, 80, 0.4), rgba(232, 140, 80, 0) 55%);
     --control: rgba(82, 72, 68, 0.75); --field: rgba(0, 0, 0, 0.28);
-    --search-fill: rgba(118, 118, 128, 0.26); --search-glyph: rgba(235, 235, 245, 0.6);
+    --search-fill: rgba(118, 118, 128, 0.26); --search-glyph: rgba(235, 235, 245, 0.6); --placeholder: #a39a94;
     --search-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a7a7b0' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6'/%3E%3Cpath d='m15 15 5 5'/%3E%3C/svg%3E");
     --edge: rgba(255, 255, 255, 0.16); --edge-light: rgba(255, 255, 255, 0.14);
     --shadow-thick: 0 18px 44px rgba(0, 0, 0, 0.5); --shadow: 0 10px 30px rgba(0, 0, 0, 0.36); --shadow-control: 0 2px 8px rgba(0, 0, 0, 0.3);
     --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0) 45%);
     --text: #f6efe9; --muted: #b9aea7; --line: rgba(255, 255, 255, 0.1);
     --warn: #e9a04a; --paused: #8e8cff; --ok: #3ccf7a; --error: #ff6b6b; --accent-ink: #f29a62; --child: #b9a2ff;
-    --series-1: #3987e5; --series-2: #d95926; --series-1-ink: #6aa6ee;
+    --series-1: #3987e5; --series-2: #d95926; --series-1-ink: #6aa6ee; --series-1-fill: #2672cd;
     --series-3: #199e70; --series-4: #c98500; --series-5: #d55181; --series-6: #008300; --series-7: #9085e9;
   }
 }
@@ -38094,14 +39992,14 @@ HomeswiftI18n.add("pt", {
   --attention: #0d0c0c; --attention-text: #ffffff; --attention-muted: #c9c4c2;
   --attention-glow: radial-gradient(circle at 100% 0%, rgba(232, 140, 80, 0.4), rgba(232, 140, 80, 0) 55%);
   --control: rgba(82, 72, 68, 0.75); --field: rgba(0, 0, 0, 0.28);
-  --search-fill: rgba(118, 118, 128, 0.26); --search-glyph: rgba(235, 235, 245, 0.6);
+  --search-fill: rgba(118, 118, 128, 0.26); --search-glyph: rgba(235, 235, 245, 0.6); --placeholder: #a39a94;
   --search-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a7a7b0' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6'/%3E%3Cpath d='m15 15 5 5'/%3E%3C/svg%3E");
   --edge: rgba(255, 255, 255, 0.16); --edge-light: rgba(255, 255, 255, 0.14);
   --shadow-thick: 0 18px 44px rgba(0, 0, 0, 0.5); --shadow: 0 10px 30px rgba(0, 0, 0, 0.36); --shadow-control: 0 2px 8px rgba(0, 0, 0, 0.3);
   --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0) 45%);
   --text: #f6efe9; --muted: #b9aea7; --line: rgba(255, 255, 255, 0.1);
   --warn: #e9a04a; --paused: #8e8cff; --ok: #3ccf7a; --error: #ff6b6b; --accent-ink: #f29a62; --child: #b9a2ff;
-  --series-1: #3987e5; --series-2: #d95926; --series-1-ink: #6aa6ee;
+  --series-1: #3987e5; --series-2: #d95926; --series-1-ink: #6aa6ee; --series-1-fill: #2672cd;
   --series-3: #199e70; --series-4: #c98500; --series-5: #d55181; --series-6: #008300; --series-7: #9085e9;
 }
 * { box-sizing: border-box; }
@@ -38232,6 +40130,8 @@ header nav a svg { display: none; }
   #app > .chat-open .sparkle { width: 36px; height: 36px; }
   html .chat { top: auto; bottom: 120px; right: calc(max(var(--space-24), (100vw - 1360px) / 2) + var(--space-24)); height: min(740px, calc(100dvh - 160px)); transform-origin: bottom right; }
   #app:has(.chat-open) .settings-bar { margin-right: calc(var(--float-button) + var(--space-20)); }
+  /* The page scrolls clear of the floating buttons: its last card's foot never stays under them. */
+  #app:has(> .chat-open:not([hidden])) > main { padding-bottom: calc(var(--float-button) + var(--space-24) * 3); }
   /* Notifications' Save bar, in the page: clear of the Assistant's button by 10 px at least. */
   #app:has(.chat-open) .notification-save { margin-right: calc(var(--float-button) + var(--space-20) + var(--space-10)); }
 }
@@ -38311,6 +40211,8 @@ header nav a svg { display: none; }
 }
 .page-note { display: flex; align-items: center; gap: var(--space-14); justify-content: space-between; margin: 0 0 var(--space-14); padding: var(--space-12) var(--space-16) var(--space-12) var(--space-18); }
 .page-note p { margin: 0; font-size: var(--text-md); }
+/* A paused plugin's own page: only its breadcrumb and the Paused note with its Resume; the rest needs it running. */
+main.plugin-paused > :not(.breadcrumb, .paused-note, script) { display: none !important; }
 .page-note .button, .danger-zone button { flex: none; white-space: nowrap; }
 /* A plugin card's name opens its page; Pause sits at the right of a plugin page's breadcrumb. */
 .card-title { color: inherit; text-decoration: none; }
@@ -38347,6 +40249,13 @@ button.small.pause-toggle.action-with-icon::before { width: 12px; height: 12px; 
 .settings-bar > .dirty, .save-bar > .dirty { color: var(--warn); font-weight: var(--weight-medium); }
 .danger-zone { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16); margin: 32px 0 0; }
 .danger-zone p { margin: var(--space-4) 0 0; font-size: var(--text-md); }
+/* Settings › Bridge's Danger zone: each action a row with what it does and its named button. */
+.danger-zone-group { margin-top: var(--space-24); }
+.danger-zone-group > h2 { color: var(--error); }
+.danger-zone-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16); padding: var(--space-12) var(--space-16); }
+.danger-zone-row p { margin: var(--space-4) 0 0; font-size: var(--text-md); }
+.danger-zone-row > button { flex: none; white-space: nowrap; }
+@media (max-width: 640px) { .danger-zone-row { flex-direction: column; align-items: stretch; gap: var(--space-10); } .danger-zone-row > button { align-self: flex-start; } }
 button.danger { color: var(--error); border-color: rgba(208, 56, 59, 0.35); }
 @media (hover: hover) and (pointer: fine) { button.danger:hover:not(:disabled) { background: rgba(208, 56, 59, 0.08); } }
 
@@ -38372,6 +40281,12 @@ details.more-options[open] > summary { margin-bottom: var(--space-4); }
 .panel-head h2 { margin: 0 0 var(--space-4); }
 .panel-head p { margin: 0; font-size: var(--text-sm); }
 .panel-columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-20); align-items: start; }
+/* A touch screen reaches every button and tab with a 44 px target, drawn or not: a small control keeps its look and
+   gets an invisible margin around it (inset: centred, 44 px where the control is smaller, its own size where larger). */
+@media (pointer: coarse) {
+  :where(button, a.button, a.bar-button, [role="tab"]) { position: relative; }
+  :where(button, a.button, a.bar-button, [role="tab"]):not(.busy, .has-value)::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
+}
 button.busy::after {
   content: ""; display: inline-block; width: 0.9em; height: 0.9em; margin-left: var(--space-8); vertical-align: -0.12em;
   border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite;
@@ -38657,6 +40572,11 @@ label > input, label > select { margin-top: 5px; }
 /* A plugin on a child bridge, in the lists of plugins: the violet of the child bridge tile. */
 .pill.child-bridge { color: var(--child); border-color: color-mix(in srgb, var(--child) 40%, transparent); }
 .pill.child-bridge::before { background: currentColor; }
+/* A Tariff's currency: the select, and the code field Other… shows beside it. */
+.currency-picker { display: flex; gap: var(--space-8); align-items: center; }
+.currency-picker > input { width: 6em; text-transform: uppercase; }
+/* A Bridge setting homeswift restarts to apply, beside its field's title. */
+.pill.restart-tag { margin-left: var(--space-6); padding: 0 var(--space-6); font-weight: var(--weight-regular, 400); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
 
 /* Tiles: an icon on a colour, like the Home app's (common.js's tile()): the accent by default, and tone-* classes
    that no control's class can collide with. */
@@ -38746,7 +40666,8 @@ input[type=search] {
   background: var(--search-fill) var(--search-icon) no-repeat 12px center / 16px 16px; border-color: transparent; box-shadow: none;
 }
 input[type=search]:focus { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
-input[type=search]::placeholder { color: var(--search-glyph); }
+/* Every field's placeholder, search fields' too: the --placeholder token, at least 4.5:1 on the field. */
+input::placeholder, textarea::placeholder { color: var(--placeholder); opacity: 1; }
 input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 .note { margin: 0; font-size: var(--text-sm); }
 .spacer { flex: 1; }
@@ -38900,7 +40821,8 @@ input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 .keys { display: flex; flex-wrap: wrap; gap: var(--space-6); justify-content: flex-end; }
 .keys button { padding: 5px 11px; font-size: var(--text-sm); }
 .more > summary { font-size: var(--text-sm); padding: var(--space-4) 0; }
-.service-name, .remote-channel { font-size: var(--text-xs); font-weight: var(--weight-semibold); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); margin: var(--space-12) 0 2px; }
+/* Sentence case, as every other label: a small heading in the muted tone, not an uppercase eyebrow. */
+.service-name, .remote-channel { font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--muted); margin: var(--space-12) 0 2px; }
 .card-remote { padding: var(--space-8) 0 2px; display: flex; justify-content: center; }
 .card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-10); padding-top: var(--space-10); border-top: 1px solid var(--line); font-size: var(--text-sm); }
 .card-foot .link { padding: 0; font-size: inherit; }
@@ -39040,6 +40962,12 @@ input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
   .widget:not(.widget-full) .menu-button { position: relative; }
   .widget:not(.widget-full) .menu-button::after { content: ""; position: absolute; inset: -8px; }
   .edit-bar button { min-width: 36px; height: 36px; }
+  /* The rest of a tile's small controls answer over 44px under a finger, their look unchanged: a round button's area
+     grows to 44px around it, a fan's bars reach from under the shortest to above the tallest. */
+  .widget .round, .widget .steps > button, .widget-climate .climate-modes > button, .wall.editing .edit-bar button { position: relative; }
+  .widget .round::after, .widget-climate .climate-modes > button::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
+  .widget .steps > button::after { content: ""; position: absolute; left: calc(var(--space-6) / -2); right: calc(var(--space-6) / -2); bottom: calc(var(--space-10) * -1); height: 44px; }
+  .wall.editing .edit-bar button::after { content: ""; position: absolute; inset: calc(var(--space-10) * -1) 0; }
 }
 
 /* Summary tiles: a tap anywhere acts (or a hold confirms); the whole tile lights up when on, as the Home app's do. */
@@ -39125,6 +41053,13 @@ input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 .widget.paused > :not(.w-corner):not(.w-bottom):not(.w-head):not(.w-footer), .widget.paused .w-footer > .chips, .widget.paused .w-bottom .who, .widget.paused .w-head > .tile, .widget.paused .w-head > .switch { opacity: 0.45; filter: grayscale(1); }
 .widget.paused.widget-summary.on { background-color: var(--material); color: var(--text); }
 .widget.paused .w-hit { cursor: default; }
+/* An accessory showing No Response: its last values stay, faded and grey, and it is never drawn lit or on, so a lamp
+   that cannot answer does not look like one that is shining. The status line says No Response in red. */
+.widget.unavailable > :is(.w-body, .w-main, .w-split, .camera-view), .widget.unavailable .w-head > .tile, .widget.unavailable .w-head > .switch, .widget.unavailable .w-bottom .who { opacity: 0.5; filter: grayscale(1); }
+.widget.unavailable.lit:not(.widget-summary) { background-color: var(--material); }
+.widget.unavailable.widget-summary.on { background-color: var(--material); background-image: none; color: var(--text); }
+.widget.unavailable.widget-summary.on :is(.status:not([data-tone]), .w-hero small) { color: var(--muted); }
+.widget.unavailable .status[data-tone="bad"] { color: var(--error); }
 
 /* Medium and large bodies */
 .w-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-10); min-width: 0; min-height: 32px; }
@@ -39215,6 +41150,31 @@ input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 
 /* Edit: each widget shows its sizes and arrows; the widget itself rests, and drags into place. */
 .wall.editing > .widget { cursor: grab; }
+/* Select (app.js): a toggle over each tile, its check badge in the corner; the chosen tiles ringed in the accent.
+   Groups are not chosen one by one: dimmed while selecting. */
+.wall-select-toggle { position: absolute; inset: 0; z-index: 2; display: block; width: auto; height: auto; min-height: 0; margin: 0; padding: 0;
+  border: 0; border-radius: inherit; background: none; box-shadow: none; cursor: pointer; }
+.wall-select-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.wall-select-badge { position: absolute; top: var(--space-8); right: var(--space-8); display: grid; place-items: center; width: 24px; height: 24px;
+  border-radius: 50%; border: 2px solid var(--edge-strong, var(--edge)); background: var(--control); color: transparent;
+  transition: background-color var(--fast) ease, border-color var(--fast) ease; }
+.wall-select-badge svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 2.4; fill: none; }
+.wall > .widget.selected { box-shadow: 0 0 0 2px var(--accent), var(--shadow-control); }
+.wall > .widget.selected .wall-select-badge { background: var(--accent-fill); border-color: transparent; color: var(--accent-text); }
+.accessory-walls.selecting .wall > .accessory-group { opacity: .45; pointer-events: none; }
+.wall-select-bar { position: sticky; bottom: var(--space-16); z-index: var(--layer-panel); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8);
+  width: fit-content; max-width: 100%; margin: var(--space-16) auto 0; padding: var(--space-8) var(--space-8) var(--space-8) var(--space-16);
+  border: 1px solid var(--edge); border-radius: var(--radius-pill); background-color: var(--material-chrome);
+  -webkit-backdrop-filter: blur(var(--blur-thick)) saturate(180%); backdrop-filter: blur(var(--blur-thick)) saturate(180%); box-shadow: var(--shadow-thick); }
+.wall-select-bar[hidden] { display: none; }
+.wall-select-count { font-weight: var(--weight-medium); margin-right: var(--space-4); }
+@media (pointer: coarse) { .wall-select-bar button { min-height: 44px; } .wall-select-badge { width: 28px; height: 28px; } }
+/* A phone: over its page bar, which stays at the bottom. */
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
+  .wall-select-bar { position: fixed; left: max(14px, env(safe-area-inset-left)); right: max(14px, env(safe-area-inset-right)); bottom: calc(var(--page-bar-top) + var(--space-10));
+    z-index: calc(var(--layer-tabbar) + 1); width: auto; margin: 0; border-radius: var(--radius-lg); justify-content: center; }
+  .wall-select-count { flex: 1 1 100%; text-align: center; margin: 0; }
+}
 .wall.editing > .widget > :not(.edit-bar):not(.resize-handle) { pointer-events: none; }
 .wall.editing > .widget::after { content: ""; position: absolute; inset: 0; z-index: 2; border-radius: inherit; background: color-mix(in srgb, var(--bg) 40%, transparent); pointer-events: none; }
 .edit-bar { position: absolute; z-index: 3; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; gap: 0; padding: var(--space-4); border-radius: var(--radius-pill); max-width: calc(100% - 8px); width: max-content;
@@ -39418,11 +41378,10 @@ input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 .widget-valve.size-medium:has(.w-middle) .tile { width: 24px; height: 24px; }
 .widget-valve.size-medium:has(.w-middle) .tile svg { width: 16px; height: 16px; }
 .widget-valve.size-medium .valve-flap { min-width: 46px; height: 48px; font-size: 30px; }
-/* The narrow wall's shorter tile has no room for the captions; the timer's label still says the time. */
-@container (max-width: 520px) { .widget-valve.size-medium .valve-clock-part small { display: none; } }
-.widget-valve.size-medium .valve-clock-part small { font-size: 9px; }
+/* The medium tile has no room for readable captions (they were 9px): the timer's label still says the time. */
+.widget-valve.size-medium .valve-clock-part small { display: none; }
 .valve-clock-part { display: grid; justify-items: center; gap: var(--space-4); }
-.valve-clock-part small { font-size: 10px; font-weight: var(--weight-semibold); color: var(--accent-ink); text-transform: uppercase; letter-spacing: .04em; }
+.valve-clock-part small { font-size: var(--text-2xs); font-weight: var(--weight-semibold); color: var(--accent-ink); text-transform: uppercase; letter-spacing: .04em; }
 .valve-flap { position: relative; display: grid; place-items: center; min-width: 64px; height: 66px; padding-inline: var(--space-4); box-sizing: border-box; border-radius: var(--radius-sm); color: #f5f5f5; background: linear-gradient(#444 0%, #303030 49%, #1c1c1c 50%, #252525 100%); border: 1px solid #616161; box-shadow: inset 0 1px 0 #ffffff26, 0 3px 5px #0003; font-size: 40px; line-height: 1; font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; letter-spacing: -2px; }
 .valve-flap::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: #000b; box-shadow: 0 1px #ffffff18; }
 /* The extra-large tile and the sheet show the countdown large. */
@@ -39570,24 +41529,13 @@ textarea.short { min-height: 220px; }
 .mono { font-family: var(--mono); font-size: var(--text-sm); letter-spacing: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-6); }
 .chip { padding: 3px var(--space-10); border-radius: var(--radius-pill); font-size: var(--text-sm); background: var(--material-thin); border: 1px solid var(--line); }
-/* A bridge's plugins as a cloud (app.js pluginCloud): a tag's size and weight grow with its share of the accessories
-   (--weight, 0 to 1), each tinted with a series colour. */
-.plugin-cloud { justify-content: center; align-items: center; gap: var(--space-6) var(--space-8); }
-.cloud-tag { --tag: var(--series-1); display: inline-flex; align-items: center; gap: 0.4em; font-size: calc(var(--text-xs) + var(--weight, 0) * 0.95rem); font-weight: calc(480 + var(--weight, 0) * 260);
-  padding: calc(2px + var(--weight, 0) * 5px) calc(var(--space-8) + var(--weight, 0) * 8px); line-height: 1.25;
-  color: color-mix(in srgb, var(--tag) 78%, var(--text)); background: color-mix(in srgb, var(--tag) 13%, transparent); border-color: color-mix(in srgb, var(--tag) 32%, transparent); }
-/* Its accessories, as a badge in the tag's colour. */
-.cloud-count { min-width: 1.5em; padding: 0.1em 0.45em; border-radius: var(--radius-pill); font-size: 0.72em; font-weight: var(--weight-semibold);
-  font-variant-numeric: tabular-nums; text-align: center; line-height: 1.3; color: #fff; background: var(--tag); }
-.cloud-tag.tone-2 { --tag: var(--series-2); }
-.cloud-tag.tone-3 { --tag: var(--series-3); }
-.cloud-tag.tone-4 { --tag: var(--series-4); }
-.cloud-tag.tone-5 { --tag: var(--series-5); }
-.cloud-tag.tone-6 { --tag: var(--series-6); }
-.cloud-tag.tone-7 { --tag: var(--series-7); }
-.cloud-tag[href] { text-decoration: none; }
-.cloud-tag[href]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-@media (hover: hover) { .cloud-tag[href]:hover { background: color-mix(in srgb, var(--tag) 24%, transparent); } }
+/* A bridge's plugins (app.js pluginCloud): a list in columns, the name then its accessories in a right-aligned figure. */
+.plugin-counts { list-style: none; margin: var(--space-12) 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); column-gap: var(--space-24); }
+.plugin-counts a { display: flex; justify-content: space-between; gap: var(--space-12); padding: var(--space-6) var(--space-4); border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; font-size: var(--text-sm); }
+.plugin-counts-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-counts-n { color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (hover: hover) and (pointer: fine) { .plugin-counts a:hover .plugin-counts-name { color: var(--accent-ink); } }
+.plugin-counts a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-xs); }
 /* A chip with a remove button (the Matter card's ecosystems, for an administrator). */
 .chip.removable { display: inline-flex; align-items: center; gap: 2px; padding-right: 2px; }
 /* A chip's remove button stays a 22-point disc (no button minimum stretches it) with a 40-point tap around it. */
@@ -39662,6 +41610,8 @@ textarea.short { min-height: 220px; }
 .health.on { color: var(--ok); }
 .health.away { color: var(--warn); }
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-12); margin: 0 0 var(--space-14); }
+/* The overview's cards (accessories not responding, an update) stand apart from the figures under them: a .server card has no margin of its own. */
+.dash-widget[data-widget="overview"] > .card { margin-bottom: var(--space-14); }
 .stat {
   padding: var(--space-14) var(--space-16); border-radius: var(--radius-lg); background: var(--material); border: 1px solid var(--edge);
   box-shadow: var(--shadow-control), inset 0 1px 0 var(--edge-light);
@@ -39670,6 +41620,8 @@ textarea.short { min-height: 220px; }
 a.stat { touch-action: manipulation; transition: transform var(--fast) var(--ease-out), background-color var(--fast) ease; }
 a.stat:active { transform: scale(0.97); transition-duration: 80ms; }
 @media (hover: hover) and (pointer: fine) { a.stat:hover { background-color: color-mix(in srgb, var(--text) 4%, var(--material)); } }
+/* A figure that is not a place (Controllers, Up): flat on the page, so only the raised ones read as links. */
+.stat.fact { background: color-mix(in srgb, var(--material) 45%, transparent); box-shadow: none; border-color: var(--line); }
 /* The Status page's figures: the icon on a tile at the left, the figure and its name beside it. */
 .stat:has(> .tile) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-12); align-items: center; }
 .stat > .tile { grid-column: 1; grid-row: 1 / span 2; }
@@ -39796,6 +41748,7 @@ a.stat:active { transform: scale(0.97); transition-duration: 80ms; }
 .energy-devices li b { font-size: var(--text-base); font-weight: var(--weight-figure); }
 .energy-device-bar { grid-column: 1 / -1; height: 4px; border-radius: var(--radius-pill); background: linear-gradient(90deg, var(--series-1) var(--share), var(--line) var(--share)); }
 .energy-devices li small { grid-column: 1 / -1; font-size: var(--text-2xs); color: var(--muted); }
+.energy-devices li.energy-device-rest .energy-device-icon { color: var(--muted); }
 /* The day's phases: a band of today, a colour where each source covered most of the home's use, a mark at now. */
 .energy-day { display: grid; gap: var(--space-6); padding-top: var(--space-10); border-top: 1px solid var(--line); }
 .energy-day-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-4) var(--space-12); font-size: var(--text-sm); }
@@ -39834,6 +41787,12 @@ a.stat:active { transform: scale(0.97); transition-duration: 80ms; }
   .energy-total b { font-size: var(--text-lg); }
   .energy .range-control button { flex: 1 0 auto; padding-inline: var(--space-10); }
 }
+/* On a phone the time range's choices wrap into rows rather than scroll out of sight, each a 44px target. */
+@media (max-width: 640px) {
+  .range-control, .energy .range-control { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); width: 100%; overflow: visible;
+    border-radius: var(--radius-md); -webkit-mask-image: none; mask-image: none; }
+  .group.range-control > button, .energy .range-control button { min-height: 44px; padding-inline: var(--space-6); border-radius: var(--radius-sm); }
+}
 .energy .chart-table { margin-top: var(--space-12); }
 /* Gas and water under them, apart by the same space as every row of the section. */
 .chart-grid.energy-utilities { margin-top: var(--space-14); }
@@ -39854,6 +41813,8 @@ a.stat:active { transform: scale(0.97); transition-duration: 80ms; }
 .energy-import progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; transition: width var(--normal) var(--ease-out); }
 .energy-import progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
 .energy-import.failed { color: var(--warn); }
+.energy-sources { margin-top: var(--space-12); }
+.energy-sources-list { display: grid; gap: var(--space-6); padding-top: var(--space-6); }
 
 /* The period's totals over the bars: a muted label with its colour key over a proportional figure. */
 /* The period's summary: the home's use and the share each source covered, then where the energy flowed. */
@@ -39904,7 +41865,7 @@ a.stat:active { transform: scale(0.97); transition-duration: 80ms; }
 .where-block > span { font-size: var(--text-xs); font-weight: var(--weight-semibold); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .where-block.action-with-icon::before { position: absolute; top: var(--space-8); right: var(--space-8); width: 14px; height: 14px; opacity: 0.7; }
 .where-block:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
-.where-block.shade-0 { background: var(--series-1); color: #fff; }
+.where-block.shade-0 { background: var(--series-1-fill); color: #fff; }
 .where-block.shade-1 { background: color-mix(in srgb, var(--series-1) 62%, var(--material)); }
 .where-block.shade-2 { background: color-mix(in srgb, var(--series-1) 42%, var(--material)); }
 .where-block.shade-3 { background: color-mix(in srgb, var(--series-1) 28%, var(--material)); }
@@ -40154,7 +42115,9 @@ a.stat:active { transform: scale(0.97); transition-duration: 80ms; }
 .auth .auth-languages button[aria-pressed="true"] { background: var(--material-thin); border-color: var(--line); }
 .menu-flag { width: 18px; flex: none; text-align: center; font-size: var(--text-lg); line-height: 1; }
 /* The OAuth sign-in page (authorize.html): one choice per scope, each saying what it allows; Deny and Allow side by side. */
-.auth .scopes { display: grid; gap: var(--space-8); margin: var(--space-14) 0 var(--space-8); padding: 0; border: 0; background: none; }
+/* Room around the choices for the checked one's 3px ring, which sat against the fieldset's edge. */
+.auth .scopes { display: grid; gap: var(--space-8); margin: var(--space-10) 0 var(--space-4); padding: var(--space-4); border: 0; background: none; }
+.auth .scope-note { margin: 0 0 var(--space-8); font-size: var(--text-sm); }
 .auth .scopes legend { padding: 0; margin-bottom: 2px; }
 .auth .scope {
   display: grid; grid-template-columns: auto 1fr; gap: 2px var(--space-10); align-items: start; margin: 0; padding: var(--space-10) var(--space-12); cursor: pointer;
@@ -40249,7 +42212,7 @@ button.menu-filter[aria-pressed="true"] { background: var(--accent-fill); border
 button.menu-filter:active { transform: scale(0.96); }
 .menu-filter-count { opacity: 0.7; font-variant-numeric: tabular-nums; }
 button.menu-filter.action-with-icon::before { width: 12px; height: 12px; }
-.menu-group-heading { padding: var(--space-8) var(--space-12) calc(var(--space-4) / 2); font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.menu-group-heading { padding: var(--space-8) var(--space-12) calc(var(--space-4) / 2); font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--muted); }
 /* A finger's pill: taller, as every button on a touch screen, without crowding the menu's first row. */
 @media (pointer: coarse) { button.menu-filter { min-height: 36px; padding-inline: var(--space-12); } }
 @media (prefers-reduced-motion: reduce) { button.menu-filter:active { transform: none; } }
@@ -40420,6 +42383,11 @@ dd { margin: 0; }
 .chat-answer .chat-text > :last-child { margin-bottom: 0; }
 .chat-step { display: flex; align-items: flex-start; gap: var(--space-8); font-size: var(--text-sm); color: var(--muted); line-height: 1.35; }
 .chat-step + .chat-step { margin-top: -6px; }
+.chat-steps { font-size: var(--text-sm); color: var(--muted); }
+.chat-steps > summary { cursor: pointer; width: fit-content; padding: 2px 0; list-style-position: inside; }
+.chat-steps.has-failed > summary { color: var(--error); }
+.chat-steps[open] > summary { margin-bottom: var(--space-8); }
+.chat-steps > .chat-step + .chat-step { margin-top: var(--space-4); }
 .chat-step-title { color: var(--text); font-weight: var(--weight-medium); }
 .chat-step-summary { overflow-wrap: anywhere; }
 .chat-step-mark {
@@ -41088,6 +43056,13 @@ pre.diff .diff-same { display: block; opacity: 0.7; }
 .editor-row .grow { flex: 1; }
 .group-inline { display: inline-flex; align-items: center; gap: var(--space-8); flex-wrap: wrap; }
 .value-slot { display: inline-flex; }
+.quick-empty-hint { display: none; }
+.dash-editing .quick-empty-hint { display: grid; gap: var(--space-6); }
+.quick-empty-hint h2, .quick-empty-hint p { margin: 0; }
+fieldset > .entry-search { width: 100%; max-width: 22rem; margin-bottom: var(--space-10); }
+fieldset > .entry-show-all { display: block; margin: var(--space-8) 0; }
+/* An editor's pickers never push the page wider than a phone: a long accessory name is cut, not the layout. */
+:is(.automation-editor, .scene-editor) select { max-width: 100%; min-width: 0; }
 .days { display: inline-flex; gap: var(--space-4); flex-wrap: wrap; }
 .day { position: relative; display: inline-grid; place-items: center; width: 34px; height: 30px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--control); font-size: var(--text-xs); font-weight: var(--weight-semibold); cursor: pointer; }
 .day input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
@@ -41148,6 +43123,37 @@ main > .subnav > a { flex: 1 1 0; min-width: max-content; justify-content: cente
   .subnav a span { white-space: nowrap; }
   .subnav svg { width: 22px; height: 22px; }
 }
+/* Settings' pages: the row of tabs, and on a phone one button naming the page shown that lists them all (nine tabs
+   ran off the screen's side there). */
+.settings-pages { margin: -6px 0 var(--space-18); }
+.settings-pages > .subnav { display: flex; width: 100%; margin: 0; }
+.settings-pages > .subnav > a { flex: 1 1 0; min-width: max-content; justify-content: center; }
+.settings-page-picker { display: none; }
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
+  .settings-pages > .subnav { display: none; }
+  .settings-page-picker { display: flex; align-items: center; gap: var(--space-10); width: 100%; min-height: 48px; padding: var(--space-8) var(--space-16);
+    border-radius: var(--radius-pill); background: var(--material-thin); border: 1px solid var(--edge); box-shadow: inset 0 1px 0 var(--edge-light);
+    color: var(--text); font-weight: var(--weight-semibold); text-align: left; }
+  .settings-page-picker > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .settings-page-picker > .muted { font-weight: var(--weight-regular); font-size: var(--text-sm); }
+  .settings-page-picker svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .settings-page-picker svg:first-child { color: var(--accent-ink); }
+  .settings-page-picker svg.sparkle { stroke: none; }
+}
+/* A Settings section seldom needed (pairings, caches): its heading and state on one line, a chevron turning as it opens. */
+.settings-fold { margin: 26px 0 var(--space-10); }
+.settings-fold > summary { display: flex; align-items: baseline; gap: var(--space-12); list-style: none; cursor: pointer; border-radius: var(--radius-sm); }
+.settings-fold > summary::-webkit-details-marker { display: none; }
+.settings-fold > summary h2 { margin: 0; }
+.settings-fold > summary .muted { margin-right: auto; }
+.settings-fold > summary svg { flex: none; align-self: center; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  color: var(--muted); transform: rotate(-90deg); transition: transform var(--normal) var(--ease-out); }
+.settings-fold[open] > summary svg { transform: none; }
+.settings-fold-body { margin-top: var(--space-10); }
+.settings-fold-body > p.muted { margin: 0 0 var(--space-10); }
+.settings-fold-body .section-head { margin-top: 0; }
+.network-other-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-6); }
+.network-other-list li { display: flex; flex-wrap: wrap; gap: var(--space-6) var(--space-12); align-items: baseline; }
 .card.rows { padding: var(--space-4) 0; }
 .rows > .row, .rows > .row-block > .row { display: flex; align-items: center; gap: var(--space-12); padding: var(--space-10) var(--space-16); min-width: 0; }
 .rows > * + * { border-top: 1px solid var(--line); }
@@ -41446,6 +43452,12 @@ pre.diff .diff-fold { display: block; color: var(--muted); font-style: italic; }
 .vault-detail .vault-users { padding: 0; font: inherit; color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
 @media (hover: hover) and (pointer: fine) { .vault-detail .vault-users:hover { color: var(--text); } }
 span.warning, .vault-problem .warning { color: var(--warn); }
+.notification-address-note:empty { display: none; }
+.commit-note { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--accent-ink); }
+.connected-app-stale { color: var(--warn); font-size: var(--text-sm); }
+.audit-route { margin: var(--space-4) 0 var(--space-6); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.notification-address-note { display: grid; justify-items: start; gap: var(--space-4); margin-top: var(--space-6); }
+.notification-address-note .warning { margin: 0; color: var(--warn); font-size: var(--text-sm); }
 .vault-when { flex-shrink: 0; white-space: nowrap; }
 /* A long name (a plugin's file, plugin.Dirigera-…hubs.json) ends in an ellipsis rather than running under the menu. */
 .vault-row .who > strong { display: block; }
@@ -41477,6 +43489,18 @@ span.warning, .vault-problem .warning { color: var(--warn); }
 }
 /* The Status page's vault widget: a head that says whether anything needs doing (its button on the right), then a row
    per problem, each a link to the Vault page: a dot for how pressing, the entry, what is wrong, a chevron. */
+/* An automation's last run: the steps it could not do, each in the error tone with its reason. */
+.automation-failed-steps { display: grid; gap: var(--space-6); margin: 0; padding: 0; list-style: none; color: var(--error); font-size: var(--text-sm); }
+.automation-failed-steps li { display: flex; gap: var(--space-8); align-items: baseline; }
+.automation-failed-steps svg { flex-shrink: 0; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; transform: translateY(2px); }
+.automation-editor-last-run { display: grid; gap: var(--space-8); }
+.automation-editor-last-run .automation-last-run { margin: 0; }
+/* The Plugins inspector's latest error: the log line as it was written, then what to do. */
+.plugin-problem { display: grid; gap: var(--space-12); }
+.plugin-problem p { margin: 0; }
+.plugin-problem-text { font-size: var(--text-sm); overflow-wrap: anywhere; padding: var(--space-10) var(--space-12); border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text) 6%, transparent); }
+.plugin-problem .actions { margin: 0; }
 .vault-status { display: grid; gap: var(--space-12); }
 .vault-status .server-head { align-items: center; }
 .vault-status .server-head > .button { flex-shrink: 0; margin-left: auto; }
@@ -41541,6 +43565,11 @@ span.warning, .vault-problem .warning { color: var(--warn); }
 .audit-filter-grid label { display: flex; flex-direction: column; gap: var(--space-8); min-width: 0; margin: 0; }
 .audit-filter-grid label > span { color: var(--muted); font-size: var(--text-xs); font-weight: var(--weight-semibold); }
 .audit-filter-grid .search { width: 100%; min-width: 0; }
+/* The Audit log's time range: the shared segments (HomeswiftCommon.rangePresets), a row of their own over the outcome and search. */
+.audit-filter-grid:has(> .audit-range) { grid-template-columns: 1fr 2fr; }
+.audit-range { grid-column: 1 / -1; display: flex; flex-direction: column; gap: var(--space-8); min-width: 0; }
+.audit-range > span { color: var(--muted); font-size: var(--text-xs); font-weight: var(--weight-semibold); }
+.audit-range > .range-control { align-self: flex-start; max-width: 100%; }
 .audit-picker { display: flex; justify-content: space-between; align-items: center; gap: var(--space-10); min-height: 38px; text-align: left; }
 .audit-picker svg { width: 14px; height: 14px; }
 .audit-filter-footer { display: flex; align-items: center; gap: var(--space-12); margin-top: var(--space-8); padding: 0; font-size: var(--text-sm); }
@@ -41740,7 +43769,10 @@ select:disabled { opacity: .5; cursor: not-allowed; }
 @media (max-width: 600px) { .catalog-toolbar { grid-template-columns: minmax(0, 1fr); } .catalog-toolbar .popup { justify-self: start; } }
 /* With a filter: the search, the filter and the order on one row; on a phone, the search over the two menus. */
 .catalog-toolbar.with-filter { grid-template-columns: minmax(0, 1fr) auto auto; }
-@media (max-width: 600px) { .catalog-toolbar.with-filter { grid-template-columns: auto auto; justify-content: start; } .catalog-toolbar.with-filter .search { grid-column: 1 / -1; } }
+/* The two menus share the row under the search; they shrink rather than push the page sideways (a long choice's name
+   ran it 18px past a 375px screen). */
+@media (max-width: 600px) { .catalog-toolbar.with-filter { grid-template-columns: minmax(0, auto) minmax(0, auto); justify-content: start; } .catalog-toolbar.with-filter .search { grid-column: 1 / -1; }
+  .catalog-toolbar.with-filter .popup { min-width: 0; max-width: 100%; } }
 .devices .catalog-toolbar { margin-bottom: var(--space-4); }
 /* A running plugin's state: a green dot where the other states have a pill. */
 .status-dot { flex: none; align-self: center; width: 9px; height: 9px; margin: 0 var(--space-6); border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
@@ -41913,7 +43945,7 @@ select:disabled { opacity: .5; cursor: not-allowed; }
   .scene-around .hub-scene-tile.compact .quick-scene-label > svg { width: 16px; height: 16px; flex: none; }
   .scene-around .hub-scene-tile.compact > .hub-scene-actions { padding-right: var(--space-8); }
   .scene-around .hub-scene-tile.compact .hub-scene-actions > button { --round-target: 36px; width: 36px; height: 36px; min-height: 36px; }
-  .scene-around .hub-scene-tile.compact > .scene-run.active { box-shadow: inset 3px 0 0 var(--accent); }
+  .scene-around .hub-scene-tile.compact > .scene-run.active { box-shadow: none; background: color-mix(in srgb, var(--accent) 12%, transparent); }
   .scene-around .hub-scene-tile.compact:has(> .scene-run:active:not(:disabled)) { transform: none; background: var(--material-thin); }
 }
 .hub-scenes > p.muted { margin-top: calc(var(--space-8) * -1); }
@@ -42078,6 +44110,13 @@ svg.icon-trash, button svg.icon-trash, .menu svg.icon-trash {
 .accessories-toolbar > button:not(.menu-button):not(.icon-button) { display: inline-flex; align-items: center; gap: 7px; }
 .accessories-toolbar button > svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .accessories-toolbar .search { width: clamp(180px, 22vw, 300px); }
+.accessories-grouping button { display: inline-flex; align-items: center; gap: var(--space-6); }
+.accessories-grouping svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+/* Its words stay down to a tablet's width; narrower, the icons alone, named by their labels for a screen reader. Under a
+   finger, each choice is a 44px target. */
+@media (max-width: 860px) { .accessories-grouping span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .accessories-grouping button { padding: var(--space-6) var(--space-10); } }
+@media (pointer: coarse) { .group.accessories-grouping button { min-height: 44px; min-width: 44px; justify-content: center; } }
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) { .accessories-grouping { display: none; } }
 .toolbar-count { display: grid; place-items: center; min-width: 19px; height: 19px; border-radius: var(--radius-sm); background: var(--accent-fill); color: var(--accent-text); font-size: var(--text-xs); }
 .accessories-toolbar .accessory-options-button { display: grid; place-items: center; width: 36px; height: 36px; color: var(--muted); background: var(--material-thin); box-shadow: none; }
 .accessories-toolbar .accessory-options-button svg { fill: none; stroke: currentColor; stroke-width: 1.6; width: 19px; height: 19px; }
@@ -42445,6 +44484,9 @@ fieldset > .help { margin-bottom: var(--space-10); }
 .menu-item-label { min-width: 0; flex: 1; }
 .menu-item-count { flex: none; min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: var(--text-sm); }
 .menu-item-count + .menu-toggle { margin-left: var(--space-8); }
+/* An item that opens more choices (an accessory's Advanced): a chevron at its end. */
+.menu-chevron { flex: none; margin-left: auto; display: inline-flex; color: var(--muted); }
+.menu-chevron .icon { width: 14px; height: 14px; }
 .menu [role]:hover > .menu-item-count, .menu [role]:focus-visible > .menu-item-count { color: inherit; }
 /* Keep the search and both menu triggers aligned when the header wraps. */
 .section-head:has(.cached-search-tools) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
@@ -42990,6 +45032,14 @@ select option:disabled { color: var(--muted); }
 .import-offer-icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .import-offer .actions { margin-top: 0; flex-wrap: wrap; }
 .import-welcome > .fine { margin: var(--space-14) 0 0; font-size: var(--text-sm); }
+.import-home-note { display: flex; gap: var(--space-12); align-items: flex-start; margin: var(--space-12) 0; padding: var(--space-14); border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--material-thin); }
+.import-home-note h3 { margin: 0 0 var(--space-4); font-size: var(--text-base); }
+.import-home-note p { margin: 0; color: var(--muted); }
+.import-home-note .import-offer-icon { flex: none; }
+.import-tick.todo { color: var(--accent-ink); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.import-todo { font-weight: var(--weight-semibold); }
+.import-pair { margin: 0 0 var(--space-18); padding: var(--space-16); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--material-thin); }
+.import-pair h2 { margin: 0 0 var(--space-6); font-size: var(--text-lg); }
 .import-offer-card .actions { justify-content: center; flex-wrap: wrap; }
 .import-offer-title { font-weight: var(--weight-semibold); font-size: var(--text-lg); }
 @media (max-width: 520px) {
@@ -43259,6 +45309,30 @@ select option:disabled { color: var(--muted); }
 .artwork-picker { margin-block: var(--space-16); }
 .artwork-picker > button { margin-bottom: var(--space-16); }
 .artwork-picker summary { cursor: pointer; padding-block: var(--space-12); }
+/* Folded: the chosen image as a thumbnail beside its title. */
+.artwork-picker > summary { list-style: none; display: flex; align-items: center; gap: var(--space-12); min-height: 44px; }
+.artwork-picker > summary::-webkit-details-marker { display: none; }
+.artwork-picker > summary .artwork-preview { flex: none; width: 64px; max-width: none; aspect-ratio: 16 / 10; border-radius: var(--radius-sm); overflow: hidden; background: var(--material-thin); }
+.artwork-picker > summary .artwork-preview img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.artwork-picker > summary .field-title { flex: 1; margin: 0; }
+.artwork-picker > summary > svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; color: var(--muted); transition: transform var(--fast) var(--ease-out); }
+.artwork-picker[open] > summary > svg { transform: rotate(180deg); }
+/* A scene of values as a list: its actions, then its optional animation folded. */
+.scene-steps { display: grid; gap: var(--space-16); margin: var(--space-20) 0; }
+.scene-step { display: grid; gap: var(--space-10); }
+.scene-step-head, .scene-step.optional > summary { display: flex; align-items: center; gap: var(--space-10); }
+.scene-step h2 { margin: 0; font-size: var(--text-base); }
+.scene-step svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; color: var(--accent-ink); }
+.scene-step > p.muted { margin: 0; }
+.scene-step.optional { border-top: 1px solid var(--line); padding-top: var(--space-12); }
+.scene-step.optional > summary { list-style: none; cursor: pointer; min-height: 44px; }
+.scene-step.optional > summary::-webkit-details-marker { display: none; }
+.scene-step.optional > summary > .muted { flex: 1; font-size: var(--text-sm); }
+.scene-step.optional > summary > svg:last-child { color: var(--muted); transition: transform var(--fast) var(--ease-out); }
+.scene-step.optional[open] > summary > svg:last-child { transform: rotate(180deg); }
+.scene-step.optional[open] > :not(summary) { margin-top: var(--space-10); }
+.scene-actions-empty { margin: 0; padding: var(--space-14) var(--space-16); border: 1px dashed var(--line); border-radius: var(--radius-md); }
+.scene-action-adders { display: flex; flex-wrap: wrap; gap: var(--space-8); align-items: center; }
 .artwork-grid, .template-buttons.artwork-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--space-12); max-height: 520px; overflow: auto; padding: var(--space-8) 3px; }
 /* The Hue scene widget: a full-bleed picture and its name over a bottom scrim. */
 .scene.artwork-choice, .template-button.scene.artwork-choice { width: 100%; aspect-ratio: 16 / 9; min-height: 110px; display: grid; align-content: end; justify-content: stretch; padding: var(--space-12) var(--space-14); border-radius: var(--radius-lg); gap: 0; color: #fff; white-space: normal; }
@@ -43373,7 +45447,11 @@ select option:disabled { color: var(--muted); }
 .location-search-results button { text-align: left; justify-content: flex-start; white-space: normal; min-height: 44px; }
 
 @media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
-  :is(.scene-editor, .automation-editor) > .save-bar { position: fixed; left: max(14px, env(safe-area-inset-left)); right: calc(max(14px, env(safe-area-inset-right)) + 64px); bottom: max(14px, env(safe-area-inset-bottom)); margin: 0; padding: var(--space-4); gap: var(--space-4); }
+  /* Over the tab bar, where a page's bar sits (--page-bar-bottom), above it in the stack: under it, Save and Cancel
+     were out of reach. */
+  :is(.scene-editor, .automation-editor) > .save-bar { position: fixed; z-index: var(--layer-tabbar); left: max(14px, env(safe-area-inset-left)); right: max(14px, env(safe-area-inset-right)); bottom: var(--page-bar-bottom); margin: 0; padding: var(--space-4); gap: var(--space-4); }
+  #app:has(> .chat-open:not([hidden])) :is(.scene-editor, .automation-editor) > .save-bar { right: calc(max(14px, env(safe-area-inset-right)) + var(--float-button) + var(--space-10)); }
+  .scene-editor, .automation-editor { padding-bottom: calc(var(--page-bar-top) + var(--space-24)); }
 }
 @media (max-width: 400px) {
   :is(.scene-editor, .automation-editor) > .save-bar > :is(button, a) { flex-direction: column; gap: var(--space-4); padding-inline: var(--space-4); }
@@ -43450,6 +45528,11 @@ select option:disabled { color: var(--muted); }
 .message-dialog input:not([type="checkbox"]) { width: 100%; min-width: 0; }
 .message-dialog .toggle { margin: var(--space-4) 0 var(--space-6); }
 .message-dialog .toggle .help { display: block; font-size: var(--text-sm); margin-top: 2px; }
+/* The keyboard shortcuts ("?"): each key as a keycap beside what it does. */
+.shortcut-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-10) var(--space-14); align-items: center; margin: var(--space-4) 0 var(--space-16); }
+.shortcut-list dt, .shortcut-list dd { margin: 0; }
+.shortcut-list kbd { display: inline-block; min-width: 28px; padding: 2px var(--space-8); border: 1px solid var(--edge); border-bottom-width: 2px; border-radius: var(--radius-xs);
+  background: var(--material-thin); font: var(--weight-semibold) var(--text-sm)/1.4 var(--mono); text-align: center; color: var(--text); }
 
 /* The Accessories wall full screen (?full=1): the widgets alone over the backdrop, for a wall tablet. Grouped by room
    or plugin, each group is a page of a strip that snaps, swiped with the finger's momentum (or the arrow keys, the dots,
@@ -43580,6 +45663,13 @@ html.wall-full:not(.wall-awake) #app > .chat-open:not([aria-expanded="true"]) { 
 .wall-dots button[aria-current="true"] { width: calc(var(--slot) + 8px); }
 .wall-dots button[aria-current="true"]::before { width: calc(min(6px, calc(var(--slot) - 4px)) + 8px); opacity: 1; }
 html.wall-full:not(.wall-awake) .wall-dots { opacity: 0.6; }
+.wall-page-name {
+  position: fixed; z-index: var(--layer-tabbar); left: 50%; bottom: calc(var(--wall-base, 16px) + var(--float-button) / 2 + 18px); transform: translateX(-50%);
+  max-width: calc(100vw - 2 * (var(--float-button) + var(--wall-edge, 16px) + var(--space-8))); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 2px var(--space-10); border-radius: var(--radius-pill); background: var(--material-thick); font-size: var(--text-sm); font-weight: var(--weight-semibold);
+  -webkit-backdrop-filter: blur(var(--blur)); backdrop-filter: blur(var(--blur)); transition: opacity 400ms ease;
+}
+html.wall-full:not(.wall-awake) .wall-page-name { opacity: 0.6; }
 .wall-dots { transition: opacity 400ms ease; }
 @media (prefers-reduced-motion: reduce) {
   html.wall-full #view { animation: none; }
@@ -43784,6 +45874,14 @@ button.settings-open > svg { width: 16px; height: 16px; flex: none; fill: none; 
 .automation-head .who, .automation-section-head .who { display: grid; gap: 2px; min-width: 0; }
 .automation-section-head h3 { margin: 0; }
 .automation-section-head p { margin: 0; }
+/* Advanced: the run mode, folded under the triggers and actions; its summary says the mode in force. */
+.automation-advanced > summary { display: flex; align-items: center; gap: var(--space-10); min-height: 44px; cursor: pointer; list-style: none; }
+.automation-advanced > summary::-webkit-details-marker { display: none; }
+.automation-advanced > summary .muted { flex: 1 1 auto; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.automation-advanced > summary > svg { flex: none; width: 18px; height: 18px; color: var(--muted); }
+.automation-advanced > summary > svg:last-child { transition: transform var(--fast) ease; }
+.automation-advanced[open] > summary > svg:last-child { transform: rotate(180deg); }
+.automation-advanced[open] > .fields { margin-top: var(--space-12); }
 .automation-section-head p a { color: var(--accent-ink); text-decoration: none; font-weight: var(--weight-medium); }
 @media (hover: hover) and (pointer: fine) { .automation-section-head p a:hover { text-decoration: underline; } }
 .automation-card .note { display: flex; gap: var(--space-6); align-items: center; margin: 0; }
@@ -43900,11 +45998,8 @@ button.settings-open > svg { width: 16px; height: 16px; flex: none; fill: none; 
     padding: var(--space-24) var(--flow-pad) var(--space-24) calc(var(--space-24) + var(--space-16)); box-shadow: -4px 0 20px rgba(0, 0, 0, 0.08); }
   .energy-house-badge { top: var(--space-24); left: -22px; }
   .energy-house-readings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  /* The panel is narrow: the House/Diagram switch shows its icons alone, so it fits on the title's row. */
-  .energy-house-title-row { flex-wrap: nowrap; }
-  .energy-house-title-row .chart-head { flex: 1 1 auto; }
-  .energy-house-title-row .energy-flow-bar button { width: 40px; min-width: 40px; height: 32px; min-height: 32px; padding: 0; justify-content: center; }
-  .energy-house-title-row .energy-flow-bar button span { display: none; }
+  /* The panel is narrow: the House/Diagram switch keeps its words, compact, and goes under the title when it must. */
+  .energy-house-title-row .energy-flow-bar button { height: 32px; min-height: 32px; padding: 0 var(--space-10); }
 }
 /* The details under the card slide down on demand: a grid row from 0fr to 1fr animates the height without measuring it. */
 .energy-more { display: grid; gap: var(--space-14); padding: var(--space-14) 0 var(--space-18); }
@@ -43974,12 +46069,13 @@ button.settings-open > svg { width: 16px; height: 16px; flex: none; fill: none; 
 .energy-value.tone-7 i { background: var(--series-7); color: var(--series-7); }
 .energy-value.tone-3 i { background: var(--series-3); color: var(--series-3); }
 .energy-value.tone-1 i { background: var(--series-1); color: var(--series-1); }
-/* A round button, the icon alone: 36px, as a toolbar's (40px on a touch screen, where every button grows). */
-.energy-values-toggle { position: absolute; top: var(--space-12); left: var(--space-12); z-index: 2; width: 36px; height: 36px; min-width: 36px;
-  min-height: 36px; padding: 0; border-radius: 50%; display: grid; place-items: center; color: var(--text);
+/* A pill, the icon and its name: 36px high, as a toolbar's (44px on a touch screen, where every button grows). */
+.energy-values-toggle { position: absolute; top: var(--space-12); left: var(--space-12); z-index: 2; height: 36px; min-height: 36px;
+  padding: 0 var(--space-12) 0 var(--space-10); border-radius: var(--radius-pill); display: inline-flex; align-items: center; gap: var(--space-6); color: var(--text);
+  font-size: var(--text-sm); font-weight: var(--weight-semibold);
   background: var(--material-thick, var(--material-solid)); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); box-shadow: var(--shadow-control); }
 .energy-values-toggle svg { width: 20px; height: 20px; }
-@media (pointer: coarse), (max-width: 640px) { .energy-values-toggle { width: 40px; height: 40px; min-width: 40px; min-height: 40px; } }
+@media (pointer: coarse), (max-width: 640px) { .energy-values-toggle { height: 44px; min-height: 44px; } }
 .energy-values-toggle.on { color: #fff; background: var(--accent); }
 .energy-house.diagram .energy-values-toggle, .energy-house:not(.photo):not(.simple) .energy-values-toggle { display: none; }
 
@@ -44026,6 +46122,8 @@ button.settings-open > svg { width: 16px; height: 16px; flex: none; fill: none; 
 .chip.warn { color: var(--warn); border-color: currentColor; }
 .remote-group + .remote-group { margin-top: var(--space-10); }
 .remote .remote-channel { margin: 0 0 var(--space-6); }
+.remote-idle > summary { font-size: var(--text-sm); color: var(--accent-ink); font-weight: var(--weight-medium); padding: var(--space-6) 0; cursor: pointer; }
+.remote-idle[open] > summary { margin-bottom: var(--space-4); }
 .remote-parts { display: grid; gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
 .remote-part {
   display: flex; align-items: center; gap: var(--space-12); width: 100%; min-height: 0; margin: 0; padding: var(--space-10) var(--space-12);
@@ -44177,11 +46275,12 @@ button.remote-part:focus-visible { outline: 2px solid var(--accent); outline-off
 
 /* Worth knowing and the Energy log, side by side on a wide screen. */
 .insights { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-8); }
-.insight { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; align-items: center; gap: var(--space-12); padding: var(--space-12) var(--space-14); border-radius: var(--radius-md); background: var(--material-thin); }
-.insight-bar { align-self: stretch; border-radius: 3px; background: var(--series-7); }
+.insight { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: var(--space-12); padding: var(--space-12) var(--space-14); border-radius: var(--radius-md); background: var(--material-thin); }
+/* Its kind as a dot beside the label, not a stripe down the card's side. */
+.insight-bar { align-self: start; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--series-7); }
 .insight.tone-2 .insight-bar { background: var(--series-2); }
 .insight > div { display: grid; gap: 2px; min-width: 0; }
-.insight small { font-size: var(--text-2xs); font-weight: var(--weight-semibold); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.insight small { font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--muted); }
 .insight > div > span { font-size: var(--text-base); line-height: 1.35; }
 .energy-log-kinds { display: flex; flex-wrap: wrap; width: fit-content; max-width: 100%; margin-bottom: var(--space-10); }
 .energy-log { display: grid; gap: var(--space-14); }
@@ -44197,6 +46296,11 @@ button.remote-part:focus-visible { outline: 2px solid var(--accent); outline-off
 .energy-log-row.tone-7 > i { background: var(--series-7); }
 .energy-log-text { display: grid; gap: 2px; font-size: var(--text-base); line-height: 1.35; }
 .energy-log-text small { font-size: var(--text-xs); color: var(--muted); }
+.energy-log-runs > details > summary { display: grid; gap: 2px; cursor: pointer; list-style: none; }
+.energy-log-runs > details > summary::-webkit-details-marker { display: none; }
+.energy-log-runs > details > summary > span { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.energy-log-runs > details > ol { margin-top: var(--space-6); }
+.energy-log-runs > details .energy-log-row:first-child { border-top: 0; }
 @media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
   .energy-log-kinds { width: 100%; flex-wrap: nowrap; overflow-x: auto; }
   .energy-log-kinds button { flex: none; }
@@ -44245,6 +46349,17 @@ button.remote-part:focus-visible { outline: 2px solid var(--accent); outline-off
 .where-caption { margin-top: var(--space-14); margin-bottom: var(--space-6); font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--muted); }
 .where-split + .where-map { margin-top: var(--space-14); }
 .where-map.single { height: auto; overflow: visible; }
+.where-map.list { height: auto; overflow: visible; }
+.where-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.where-row { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: var(--space-12); min-height: 44px;
+  padding: var(--space-8) var(--space-4); border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.where-list > li:first-child .where-row { border-top: 0; }
+.where-row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.where-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.where-row.action-with-icon::before { order: 4; color: var(--muted); width: 14px; height: 14px; }
+.where-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.where-row > b { font-weight: var(--weight-figure); font-variant-numeric: tabular-nums; }
+.where-row > small { min-width: 7ch; text-align: right; font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
 .where-single { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); padding: var(--space-14) var(--space-16);
   border: 0; border-radius: var(--radius-md); background: color-mix(in srgb, var(--series-1) 16%, var(--material-thin)); color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .where-single:hover { background: color-mix(in srgb, var(--series-1) 24%, var(--material-thin)); }
@@ -44347,6 +46462,7 @@ main.energy-page.dash-grid > .subnav, main.energy-page.dash-grid > .page-head { 
 .energy-device-row.head { border-top: 0; min-height: 0; padding-block: var(--space-6); font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--muted); }
 .energy-device-row.head > span:nth-child(n+3) { text-align: right; }
 button.energy-device-row { cursor: pointer; }
+.devices-item { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 button.energy-device-row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
 button.energy-device-row.on { background: color-mix(in srgb, var(--series-1) 12%, transparent); }
 button.energy-device-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -44360,6 +46476,12 @@ button.energy-device-row:focus-visible { outline: 2px solid var(--accent); outli
 .device-share, .device-cost { text-align: right; font-size: var(--text-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
 .energy-device-row.rest .device-name strong, .energy-device-row.silent .device-name strong { color: var(--muted); }
 .devices-sources { margin: var(--space-10) var(--space-4) 0; font-size: var(--text-sm); }
+/* A load that failed: what, the bridge's message under it, and Try again. */
+.load-failed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-12); padding: var(--space-14) var(--space-18); }
+.load-failed p { display: grid; gap: 2px; margin: 0; min-width: 0; }
+.load-failed small { font-size: var(--text-xs); overflow-wrap: anywhere; }
+.devices-table > .load-failed { grid-column: 1 / -1; }
+.device-detail .load-failed { padding: 0; }
 /* The chosen device's panel: its figures, then when it used energy this week, a cell per hour, a row per day. */
 .device-detail { margin: 0; display: grid; gap: var(--space-12); position: sticky; top: var(--space-14); }
 .device-detail-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-10); }
@@ -44402,6 +46524,7 @@ button.energy-device-row:focus-visible { outline: 2px solid var(--accent); outli
 }
 @media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
   .devices-table { display: block; }
+  .devices-item { display: block; }
   .energy-device-row { grid-template-columns: minmax(0, 1fr) auto 18px; min-width: 0; padding-inline: var(--space-14); }
   .energy-device-row > .device-share, .energy-device-row > .device-cost { display: none; }
   .energy-device-row > .consumer-sparkline { grid-area: auto; grid-column: 1 / -1; grid-row: 2; }
@@ -44474,6 +46597,15 @@ button.plugins-name { padding: 0; min-height: 40px; border: 0; border-radius: 4p
 .plugins-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16); margin-bottom: 22px; }
 .plugins-panel h2 { margin: 0; }
 button.plugins-close { width: 40px; height: 40px; min-height: 40px; padding: 0; flex-shrink: 0; border-radius: 50%; }
+@media (pointer: coarse) { button.plugins-close { width: 44px; height: 44px; min-height: 44px; } }
+/* Logs: Save payloads, a setting of the bridge under the log, its help in view. */
+.log-setting { margin-top: var(--space-16); }
+.log-setting > .toggle { margin: 0; }
+.log-setting .field-title .pill { margin-left: var(--space-6); }
+.log-setting .help { display: block; margin-top: var(--space-4); }
+/* Add a plugin: the inspector's header, the title beside its Close. */
+.setup-picker-head { margin-bottom: var(--space-12); }
+.setup-picker-head h2 { margin: 0; }
 .plugins-tabs { display: flex; gap: calc(var(--space-4) / 2); padding: 5px; border: 1px solid var(--line); border-radius: calc(var(--radius-xl) + 2px); background: color-mix(in srgb, var(--text) 5%, transparent); overflow-x: auto; }
 .plugins-tabs button { flex: 1 0 auto; padding: var(--space-10) var(--space-12); border: 0; box-shadow: none; background: none; font-size: 13px; white-space: nowrap; }
 .plugins-tabs [aria-selected="true"] { background: var(--material-solid); box-shadow: var(--shadow-control); }
@@ -44530,6 +46662,11 @@ button.plugins-close { width: 40px; height: 40px; min-height: 40px; padding: 0; 
 .plugins-settings-actions > .button:only-child { border-radius: var(--radius-md); }
 .plugins-settings-actions > .button.danger { margin-top: 22px; border: 1px solid var(--line); border-radius: var(--radius-md); background: none; }
 .plugins-settings-actions > .button > svg { flex: 0 0 18px; width: 18px; height: 18px; }
+/* The inspector's Settings tab: Remove in a danger group of its own, under the other actions. */
+.plugins-danger { margin-top: var(--space-24); padding-top: var(--space-16); border-top: 1px solid var(--line); }
+.plugins-danger > h3 { margin: 0 0 var(--space-4); color: var(--error); font-size: var(--text-md); }
+.plugins-danger > p { margin: 0 0 var(--space-12); font-size: var(--text-sm); }
+.plugins-danger > .button.danger { justify-content: flex-start; }
 @media (hover: hover) { .plugins-settings-actions > .button:hover { background: color-mix(in srgb, var(--accent) 8%, var(--material-solid)); } }
 
 /* Reset never creates an otherwise empty toolbar row. */
@@ -44623,8 +46760,9 @@ button.plugins-close { width: 40px; height: 40px; min-height: 40px; padding: 0; 
   .log-card:has(> .log-histogram) > .log { grid-row: 3; }
 }
 @media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
-  /* A phone: the histogram stays under the header while the log scrolls by, as the Logbook's does. */
-  .log-card > .log-histogram { position: sticky; top: 76px; z-index: 2; padding: var(--space-6) var(--space-12) var(--space-4); }
+  /* A phone: the histogram scrolls away with the page (held under the header, it and the bars took 300 of 844px from
+     the lines); it waits at the top, where a span is picked. */
+  .log-card > .log-histogram { padding: var(--space-6) var(--space-12) var(--space-4); }
 }
 /* The log draws its newest lines: the next ones before them come with this, or by scrolling up to it. */
 .log-card .log > .log-earlier { display: flex; margin: var(--space-6) auto var(--space-12); color: #f3f4f7; background: rgba(255, 255, 255, 0.1);
@@ -44893,10 +47031,12 @@ button.plugins-close { width: 40px; height: 40px; min-height: 40px; padding: 0; 
   .tabbar-tabs { display: flex; gap: 2px; padding: 5px; border-radius: var(--radius-pill); background-color: var(--material-chrome); background-image: var(--sheen);
     -webkit-backdrop-filter: blur(var(--blur-thick)) saturate(180%); backdrop-filter: blur(var(--blur-thick)) saturate(180%);
     border: 1px solid var(--edge); box-shadow: var(--shadow-thick), inset 0 1px 0 var(--edge-light); }
-  .tabbar .tabbar-tabs > :is(a, button) { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 54px;
-    padding: var(--space-6) 2px 5px; border: 0; border-radius: var(--radius-pill); background: none; box-shadow: none; color: var(--text); font-size: 11px; font-weight: var(--weight-semibold);
-    letter-spacing: 0.01em; text-decoration: none; transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out); }
+  /* Each tab as wide as its label, then the room left shared: five tabs fit "Automatizaciones" beside "Más". */
+  .tabbar .tabbar-tabs > :is(a, button) { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 54px;
+    padding: var(--space-6) var(--space-4) 5px; border: 0; border-radius: var(--radius-pill); background: none; box-shadow: none; color: var(--text); font-size: 11px; font-weight: var(--weight-semibold);
+    letter-spacing: 0; text-decoration: none; transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out); }
   .tabbar .tabbar-tabs > :is(a, button) span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.1; }
+  .tabbar .tabbar-tabs > [hidden] { display: none; }
   .tabbar .tabbar-tabs svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .tabbar .tabbar-tabs > a.active, .tabbar .tabbar-more:is(.active, [aria-expanded="true"]) { background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--accent-ink); }
   .tabbar .tabbar-tabs > :is(a, button):active { background: color-mix(in srgb, var(--text) 8%, transparent); }
@@ -44911,6 +47051,11 @@ button.plugins-close { width: 40px; height: 40px; min-height: 40px; padding: 0; 
      its buttons tinted circles (the one that adds or asks in the accent, one switched on tinted with it), a badge on
      Filters; it rises with the keyboard. #app outweighs the toolbars' own rules on wider windows. */
   #app > main:has(.phone-bar) { padding-bottom: calc(var(--page-bar-top) + var(--space-24)); }
+  /* Tucked while the wall scrolls down (app.js): the tab bar slides away, the page's bar takes its place. */
+  .tabbar, #app .phone-bar { transition: transform 260ms var(--ease-out); }
+  html.chrome-tucked .tabbar { transform: translateY(calc(100% + 24px)); }
+  html.chrome-tucked #app .phone-bar { transform: translateY(calc(var(--page-bar-bottom) - max(14px, env(safe-area-inset-bottom)))); }
+  @media (prefers-reduced-motion: reduce) { .tabbar, #app .phone-bar { transition: none; } }
   #app .phone-bar {
     position: fixed; z-index: calc(var(--layer-tabbar) + 1); top: auto; margin: 0; left: max(14px, env(safe-area-inset-left)); right: max(14px, env(safe-area-inset-right));
     bottom: var(--page-bar-bottom); display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-6); padding: var(--page-bar-padding);
@@ -45266,7 +47411,7 @@ registerProcessor("homeswift-talk", HomeswiftTalk);
     "Target Heater-Cooler State": [t("Auto"), t("Heat"), t("Cool")], "Current Heater-Cooler State": [t("Inactive"), t("Idle"), t("Heating"), t("Cooling")],
     "Target Fan State": [t("Manual"), t("Auto")], "Current Fan State": [t("Inactive"), t("Idle"), t("Blowing")], "Rotation Direction": [t("Clockwise"), t("Counter-clockwise")],
     "Swing Mode": [t("Disabled"), t("Enabled")], "Programmable Switch Event": [t("Single press"), t("Double press"), t("Long press")],
-    "Contact Sensor State": [t("Contact"), t("No contact")], "Temperature Display Units": ["Celsius", "Fahrenheit"],
+    "Contact Sensor State": [t("Closed"), t("Open")], "Temperature Display Units": ["Celsius", "Fahrenheit"],
     "Air Quality": [t("Unknown"), t("Excellent"), t("Good"), t("Fair"), t("Inferior"), t("Poor")], "Charging State": [t("Not charging"), t("Charging"), t("Not chargeable")],
     "Status Low Battery": [t("Normal"), t("Low")], "Leak Detected": [t("Dry"), t("Leak")], "Smoke Detected": [t("Clear [smoke]"), t("Smoke")], "Carbon Monoxide Detected": [t("Normal"), t("Abnormal")],
     "Carbon Dioxide Detected": [t("Normal"), t("Abnormal")], "Target Air Purifier State": [t("Manual"), t("Auto")], "Current Air Purifier State": [t("Inactive"), t("Idle"), t("Purifying")],
@@ -45290,6 +47435,8 @@ registerProcessor("homeswift-talk", HomeswiftTalk);
   const rowLabels = {
     "Active Identifier": t("Input"), "Remote Key": t("Remote"), "Volume Selector": t("Volume"),
     "HomeKit Camera Active": t("On in the Home app"), "Camera Operating Mode Indicator": t("Status light"),
+    // One vocabulary for a contact sensor: its tile, its sheet and its history all say Open or Closed.
+    "Contact Sensor State": t("Open or closed"),
   };
 
   const serviceKey = (service) => service.subtype || service.type;
@@ -45454,10 +47601,10 @@ registerProcessor("homeswift-talk", HomeswiftTalk);
       if (turnsOffOutput && !held) {
         if (!await HomeswiftCommon.confirmDialog(t("Turn off {output} on {name}? Connected devices will lose power.", {
           output: shortName(accessory, service), name: accessory.name,
-        }))) { ctx.paint(); return; }
+        }), { title: t("Turn off {output}?", { output: shortName(accessory, service) }), confirmLabel: t("Turn off"), confirmIcon: "power", danger: true })) { ctx.paint(); return; }
       } else if (characteristic.security && !held) {
         const label = characteristic.format === "bool" ? (value ? t("On") : t("Off")) : labelFor(characteristic.type, value);
-        if (!await HomeswiftCommon.confirmDialog(t("Set {setting} of {name} to {value}?", { setting: typeName(characteristic.type).toLowerCase(), name: accessory.name, value: label }))) { ctx.paint(); return; }
+        if (!await HomeswiftCommon.confirmDialog(t("Set {setting} of {name} to {value}?", { setting: typeName(characteristic.type).toLowerCase(), name: accessory.name, value: label }), { title: t("Change {name}?", { name: accessory.name }), confirmLabel: t("Set it"), confirmIcon: "lock" })) { ctx.paint(); return; }
       }
       const before = characteristic.value;
       const write = (writeCounts.get(characteristic) || 0) + 1;
@@ -45709,20 +47856,32 @@ registerProcessor("homeswift-talk", HomeswiftTalk);
   }
 
   /// A temperature to reach: − the value +, written after a pause so a few presses make one write.
-  function setpoint({ label, min, max, step }, onChange) {
+  /// `target` ("heat", "cool" or none) names the buttons for a screen reader: "Lower the cooling target, now 22°".
+  function setpoint({ label, target, min, max, step }, onChange) {
     let value = min, timer = null;
     const number = el("b");
     const caption = el("span", { text: label });
-    const show = (next) => { value = clamp(Math.round(next / step) * step, min, max); number.textContent = degrees(+value.toFixed(2)); };
+    const names = {
+      heat: [(v) => t("Lower the heating target, now {value}", { value: v }), (v) => t("Raise the heating target, now {value}", { value: v })],
+      cool: [(v) => t("Lower the cooling target, now {value}", { value: v }), (v) => t("Raise the cooling target, now {value}", { value: v })],
+      none: [(v) => t("Lower the target, now {value}", { value: v }), (v) => t("Raise the target, now {value}", { value: v })],
+    };
+    const name = () => {
+      const [lower, raise] = names[target] ?? names.none;
+      lowerButton.setAttribute("aria-label", lower(number.textContent));
+      raiseButton.setAttribute("aria-label", raise(number.textContent));
+    };
+    const show = (next) => { value = clamp(Math.round(next / step) * step, min, max); number.textContent = degrees(+value.toFixed(2)); name(); };
     const bump = (delta) => {
       show(value + delta);
       clearTimeout(timer);
       timer = setTimeout(() => { timer = null; onChange(value); }, 600);
     };
-    const round = (glyph, text, delta) => el("button", { type: "button", class: "round", "aria-label": text, onclick: () => bump(delta) }, icon(glyph));
-    const node = el("div", { class: "setpoint" }, round("minus", t("Lower {setting}", { setting: label.toLowerCase() }), -step),
-      el("div", { class: "sp-value", "aria-live": "polite" }, number, caption), round("plus", t("Raise {setting}", { setting: label.toLowerCase() }), step));
-    return { node, set: (next) => { if (!timer) show(next); } };
+    const round = (glyph, delta) => el("button", { type: "button", class: "round", onclick: () => bump(delta) }, icon(glyph));
+    const lowerButton = round("minus", -step), raiseButton = round("plus", step);
+    name();
+    const node = el("div", { class: "setpoint" }, lowerButton, el("div", { class: "sp-value", "aria-live": "polite" }, number, caption), raiseButton);
+    return { node, set: (next) => { if (!timer) show(next); }, retarget: (next) => { target = next; name(); } };
   }
 
   /// A 240° arc from `min` to `max`: the reading as a dot, a target as a tick, the band between them in the mode's colour.
@@ -46318,13 +48477,21 @@ registerProcessor("homeswift-talk", HomeswiftTalk);
     const active = ctx.char(service, "Status Active");
     const value = () => {
       const v = main.value;
+      // A reading the device is not giving: its sensor says it is not active (Status Active off), or its plugin is
+      // paused or the device does not answer and the value is the range's floor (−40 °C, 0 %), which is HomeKit's
+      // placeholder rather than a measure. A dash, not a reading someone could act on.
       const inactive = active && active.value === false;
+      const silent = ctx.accessory.paused || ctx.accessory.unavailable;
+      const unknown = typeof v !== "number" || inactive || (silent && main.minValue !== undefined && v <= main.minValue);
+      const figure = (text, unit) => unknown ? { text: "–", unit, tone: "muted" } : { text, unit, tone: silent ? "muted" : "" };
       switch (service.type) {
-        case "TemperatureSensor": return { text: typeof v === "number" ? HomeswiftCommon.temperature(v).value.toFixed(1).replace(".", decimal) : "–", unit: HomeswiftCommon.temperature(0).unit, tone: inactive ? "muted" : "" };
-        case "HumiditySensor": return { text: typeof v === "number" ? String(Math.round(v)) : "–", unit: "%", tone: inactive ? "muted" : "" };
-        case "LightSensor": return { text: typeof v === "number" ? String(Math.round(v)) : "–", unit: "lx" };
-        case "CarbonDioxideSensor": return { text: typeof v === "number" ? String(Math.round(v)) : "–", unit: "ppm" };
-        case "AirQualitySensor": return { text: labelFor(main.type, v), tone: v >= 4 ? "warn" : v >= 1 ? "ok" : "muted", scale: v >= 1 ? 6 - v : 0 };
+        case "TemperatureSensor": return figure(unknown ? "" : HomeswiftCommon.temperature(v).value.toFixed(1).replace(".", decimal), HomeswiftCommon.temperature(0).unit);
+        case "HumiditySensor": return figure(unknown ? "" : String(Math.round(v)), "%");
+        case "LightSensor": return figure(unknown ? "" : String(Math.round(v)), "lx");
+        case "CarbonDioxideSensor": return figure(unknown ? "" : String(Math.round(v)), "ppm");
+        // A paused or silent device's air quality is not judged: no green "Excellent" from a value nobody measured.
+        case "AirQualitySensor": return silent || inactive ? { text: "–", tone: "muted", scale: 0 }
+          : { text: labelFor(main.type, v), tone: v >= 4 ? "warn" : v >= 1 ? "ok" : "muted", scale: v >= 1 ? 6 - v : 0 };
         case "ContactSensor": return { text: v === 0 ? t("Closed") : t("Open"), tone: v === 0 ? "" : "warn" };
         default: return { text: labelFor(main.type, v), tone: isOn(main) ? "warn" : "" };
       }
@@ -46468,7 +48635,8 @@ registerProcessor("homeswift-talk", HomeswiftTalk);
   function setpointControls(ctx, parts) {
     const labels = new Map([[parts.heat, t("Heat to")], [parts.cool, t("Cool to")], [parts.single, t("Set to")]]);
     const controls = [...labels.keys()].filter((c) => canWrite(c)).map((characteristic) => {
-      const control = setpoint({ label: labels.get(characteristic), min: characteristic.minValue ?? 10, max: characteristic.maxValue ?? 35, step: characteristic.minStep || 0.5 },
+      const target = characteristic === parts.heat ? "heat" : characteristic === parts.cool ? "cool" : null;
+      const control = setpoint({ label: labels.get(characteristic), target, min: characteristic.minValue ?? 10, max: characteristic.maxValue ?? 35, step: characteristic.minStep || 0.5 },
         (v) => ctx.write(parts.service, characteristic, v));
       ctx.watch(() => control.set(numberOf(characteristic)));
       return { characteristic, control };
@@ -46479,7 +48647,10 @@ registerProcessor("homeswift-talk", HomeswiftTalk);
         for (const { characteristic, control } of controls) control.node.hidden = !list.includes(characteristic);
         // One setpoint per mode with a single target: "Heat to" or "Cool to" rather than "Set to".
         const single = controls.find((one) => one.characteristic === parts.single);
-        if (single) single.control.node.querySelector(".sp-value span").textContent = { heat: t("Heat to"), cool: t("Cool to") }[parts.mode()] ?? t("Set to");
+        if (single) {
+          single.control.node.querySelector(".sp-value span").textContent = { heat: t("Heat to"), cool: t("Cool to") }[parts.mode()] ?? t("Set to");
+          single.control.retarget(["heat", "cool"].includes(parts.mode()) ? parts.mode() : null);
+        }
       },
     };
   }
@@ -47689,6 +49860,8 @@ registerProcessor("homeswift-talk", HomeswiftTalk);
     return () => {
       const paused = ctx.accessory.paused ? [ctx.accessory.platformName ? t("Paused · {plugin}", { plugin: ctx.accessory.platformName }) : t("Paused · its plugin"), "warn"] : null;
       const unavailable = ctx.accessory.unavailable ? [t("No Response"), "bad"] : null;
+      // A widget that does not answer is drawn quiet, its last values as they were, rather than lit as if it worked.
+      status.closest(".widget")?.classList.toggle("unavailable", Boolean(unavailable) && !paused);
       const [text, tone] = ctx.flashing ? [ctx.flashing, "bad"] : paused ?? unavailable ?? (built.status ? built.status() : [""]);
       status.textContent = text;
       if (tone) status.dataset.tone = tone; else delete status.dataset.tone;

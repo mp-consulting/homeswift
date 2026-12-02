@@ -878,3 +878,17 @@ final class RecordingStreamingDelegate: HomebridgeStreamingDelegate {
         #expect(!FfmpegProcess.asksForOutput(["-loglevel", "level+verbose", "-loglevel", "error"]))
     }
 }
+
+@Suite struct FfmpegDecoderChatterTests {
+    @Test func aDecodersComplaintsAboutAFrameAreChatter() {
+        #expect(FfmpegProcess.isDecoderChatter("[h264 @ 0x7f8a1c00a200] error while decoding MB 4 7, bytestream -5"))
+        #expect(FfmpegProcess.isDecoderChatter("[hevc @ 0x600000c04000] Could not find ref with POC 12"))
+        #expect(FfmpegProcess.isDecoderChatter("[h264 @ 0x7f8a1c00a200] concealing 120 DC, 120 AC, 120 MV errors in P frame"))
+    }
+
+    @Test func whyFFmpegEndedIsNot() {
+        #expect(!FfmpegProcess.isDecoderChatter("rtsp://camera/stream: Connection refused"))
+        #expect(!FfmpegProcess.isDecoderChatter("[tcp @ 0x7f8a1c00a200] Connection to tcp://10.0.0.2:554 failed: Operation timed out"))
+        #expect(!FfmpegProcess.isDecoderChatter("Conversion failed!"))
+    }
+}

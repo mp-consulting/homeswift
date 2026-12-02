@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { deflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
 
 /// A value as a JavaScript literal for code run in the page: JSON, with the characters that could end a script or a
 /// line early (<, >, /, U+2028, U+2029) escaped.
@@ -157,6 +157,10 @@ function gradient(width, height, from, to) {
     }
     rows.push(row);
   }
+  return pngFile(width, height, 3, rows);
+}
+/// A PNG of 8-bit RGB (3 channels) or RGBA (4) rows, each led by its filter byte.
+function pngFile(width, height, channels, rows) {
   const table = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
   const crc = (data) => { let c = -1; for (const b of data) c = table[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ -1) >>> 0; };
   const chunk = (type, data) => {
@@ -166,9 +170,41 @@ function gradient(width, height, from, to) {
     return Buffer.concat([length, body, sum]);
   };
   const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2;
+  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = channels === 4 ? 6 : 2;
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header),
     chunk("IDAT", deflateSync(Buffer.concat(rows))), chunk("IEND", Buffer.alloc(0))]);
+}
+/// Chrome's 8-bit, non-interlaced PNG as unfiltered rows (each led by a 0 filter byte), so slices can be stacked.
+function pngRows(file) {
+  let offset = 8, width = 0, height = 0, channels = 0;
+  const idat = [];
+  while (offset < file.length) {
+    const length = file.readUInt32BE(offset), type = file.toString("latin1", offset + 4, offset + 8), data = file.subarray(offset + 8, offset + 8 + length);
+    if (type === "IHDR") { width = data.readUInt32BE(0); height = data.readUInt32BE(4); channels = { 2: 3, 6: 4 }[data[9]]; }
+    if (type === "IDAT") idat.push(data);
+    offset += 12 + length;
+  }
+  if (!channels) throw new Error("Unexpected PNG colour type");
+  const raw = inflateSync(Buffer.concat(idat)), stride = width * channels, rows = [];
+  let previous = Buffer.alloc(stride);
+  for (let y = 0; y < height; y++) {
+    const start = y * (stride + 1), filter = raw[start], row = Buffer.from(raw.subarray(start + 1, start + 1 + stride));
+    for (let i = 0; i < stride; i++) {
+      const left = i >= channels ? row[i - channels] : 0, up = previous[i], corner = i >= channels ? previous[i - channels] : 0;
+      let add = 0;
+      if (filter === 1) add = left;
+      else if (filter === 2) add = up;
+      else if (filter === 3) add = (left + up) >> 1;
+      else if (filter === 4) {
+        const guess = left + up - corner, toLeft = Math.abs(guess - left), toUp = Math.abs(guess - up), toCorner = Math.abs(guess - corner);
+        add = toLeft <= toUp && toLeft <= toCorner ? left : toUp <= toCorner ? up : corner;
+      }
+      row[i] = (row[i] + add) & 0xff;
+    }
+    rows.push(Buffer.concat([Buffer.alloc(1), row]));
+    previous = row;
+  }
+  return { width, height, channels, rows };
 }
 const api = (path, method, body) => fetch(base + path, { method, headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify(body) });
 for (const [from, to] of [[[255, 170, 110], [196, 82, 140]], [[110, 190, 255], [60, 70, 170]]]) {
@@ -277,7 +313,19 @@ async function shot(name, path, { width = 1280, height = 900, mobile = false, re
     const full = await evaluate("Math.ceil(document.documentElement.scrollHeight)");
     clip = { x: 0, y: viewportOnly ? await evaluate("scrollY") : 0, width, height: Math.min(full, tall ?? height), scale: 1 };
   }
-  const { data } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip });
+  // A tall page is taken in slices and stacked here: in one go, Chrome never answers for one with many images below the
+  // window (Appearance's house styles).
+  const slice = 1100, parts = [];
+  for (let y = 0; y < clip.height; y += slice) {
+    const part = { ...clip, y: clip.y + y, height: Math.min(slice, clip.height - y) };
+    parts.push((await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: part })).data);
+  }
+  let data = parts[0];
+  if (parts.length > 1) {
+    const slices = parts.map((part) => pngRows(Buffer.from(part, "base64")));
+    if (slices.some((one) => one.channels !== slices[0].channels || one.width !== slices[0].width)) throw new Error(`${name}: slices differ`);
+    data = pngFile(slices[0].width, slices.reduce((sum, one) => sum + one.height, 0), slices[0].channels, slices.flatMap((one) => one.rows)).toString("base64");
+  }
   writeFileSync(join(out, `${name}.png`), Buffer.from(data, "base64"));
   console.log(`${name}.png ${Math.round(clip.width)}×${Math.round(clip.height)}`);
 }
@@ -331,7 +379,9 @@ try {
   await shot("plugins-drawer", "/plugins", { width: 375, height: 812, mobile: true, ready: ".plugins-row", prepare: 'document.querySelector(".plugins-name").click();' });
   await shot("plugins-accessories", "/plugins", { ready: ".plugins-row", prepare: 'document.querySelector("[data-plugin=demo] .plugins-name").click(); document.querySelector("#plugins-tab-1").click();' });
   await shot("plugins-events", "/plugins", { ready: ".plugins-row", prepare: 'document.querySelector("[data-plugin=demo] .plugins-name").click(); document.querySelector("#plugins-tab-3").click();' });
-  await shot("plugins-catalog-sort", "/plugins", { ready: ".plugins-heading", prepare: 'document.querySelector(".plugins-heading > button").click(); document.querySelector("dialog select").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));' });
+  // A select inside a sheet opens the shared menu in the sheet's layer: the Logs' filters on a phone.
+  await shot("sheet-select", "/logs?level=trace", { width: 390, height: 844, mobile: true, ready: ".phone-bar [aria-controls]", viewportOnly: true,
+    prepare: 'document.querySelector(".phone-bar [aria-controls]").click(); for (let i = 0; i < 40 && !document.querySelector(".phone-sheet.open select"); i++) await new Promise((r) => setTimeout(r, 100)); document.querySelector(".phone-sheet.open select").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));' });
   await shot("plugins-actions", "/plugins", { ready: ".plugins-row", prepare: 'document.querySelector(".plugins-name").click(); document.querySelector("#plugins-tab-2").click();' });
   await shot("setup-accounts", "/setup", { ready: ".setup-account", tall: 1100 });
   await shot("automations-empty", "/automations", { ready: ".card.empty" });

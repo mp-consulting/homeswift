@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Notifications: a Security group, on by default and urgent: a lock jammed, an alarm that went off, and a door or gate
+  left open for 10 minutes. Each is sent once while it lasts.
+- Web UI: keyboard shortcuts (/ to search, E to edit, ? for the list); Select on the Accessories wall to size, hide or
+  move several accessories at once; Cancel in the wall's edit mode; a Page not found view for unknown addresses.
+
+### Changed
+
+- Web UI: Status opens with the bridge's setup code while the Home app has not added it, and with a plain warning
+  while secrets are still in config.json. Paused plugins read Paused everywhere, apart from No Response. The scene and
+  automation editors lead with what they need first. Settings pages keep one primary button, a visible Danger zone and
+  a Restart needed tag on the fields that restart the bridge. Touch targets on the wall and the time ranges are 44 points.
+
 ## [0.38.4] - 2026-12-01
 
 ### Fixed

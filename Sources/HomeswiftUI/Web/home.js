@@ -149,7 +149,10 @@
       ]);
       const favourites = list.filter((a) => a.favourite && !a.hidden);
       if (!favourites.length && !scenes.length) {
-        if (standalone) section.append(el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("star")), el("p", { class: "muted", text: t("Nothing here yet. On the Accessories page, a card's menu adds it to the Quick Controls; scenes you make show here too.") })));
+        const hint = t("Nothing here yet. On the Accessories page, a card's menu adds it to the Quick Controls; scenes you make show here too.");
+        if (standalone) section.append(el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("star")), el("p", { class: "muted", text: hint })));
+        // On the Status page it takes no place, except while its sections are arranged: then it says how it fills.
+        else section.append(el("div", { class: "card quick-empty-hint" }, el("h2", { text: t("Quick controls") }), el("p", { class: "muted", text: hint })));
         return;
       }
       section.classList.add("card");
@@ -283,7 +286,7 @@
 
   function sceneButton(scene) {
     const picture = sceneImage(scene, "quick-scene-image");
-    const button = el("button", { type: "button", class: `scene-run${picture ? " pictured" : ""}`, title: t("Run {name}", { name: scene.name }) }, picture, el("span", { class: "quick-scene-label" }, HomeswiftCommon.icon("play"), el("span", { text: scene.name })));
+    const button = el("button", { type: "button", class: `scene-run${picture ? " pictured" : ""}`, title: t("Run {name}", { name: scene.name }) }, picture, el("span", { class: "quick-scene-label" }, HomeswiftCommon.icon(scene.security ? "lock" : "play"), el("span", { text: scene.name })));
     button.addEventListener("click", () => runScene(scene, button));
     return button;
   }
@@ -304,7 +307,8 @@
     const picture = compact ? null : sceneImage(scene, "quick-scene-image");
     const button = el("button", { type: "button", ...attributes, class: `scene-run hub-scene${className ? ` ${className}` : ""}${compact ? " compact" : ""}${picture ? " pictured" : ""}${active ? " active" : ""}` },
       picture,
-      el("span", { class: "quick-scene-label" }, HomeswiftCommon.icon("play"),
+      // A lock where the play glyph stands: this one opens, unlocks or disarms, and asks first.
+      el("span", { class: "quick-scene-label" }, HomeswiftCommon.icon(scene.security ? "lock" : "play"),
         el("span", {}, el("span", { text: label }), detail ? el("span", { class: "scene-source", text: detail }) : null)),
       active ? el("span", { class: "pill scene-active", text: t("Scene active") }) : extra);
     if (!picture && !compact && paintColours(button, scene)) button.classList.add("coloured");
@@ -535,7 +539,7 @@
   /// redraws its tiles unless `redraw` is false (a group's Stop redraws once, after all of them).
   async function stopScene(scene, button, { redraw = true } = {}) {
     const confirmSecurity = Boolean(scene.security || scene.stopSecurity);
-    if (confirmSecurity && !await HomeswiftCommon.confirmDialog(t("Restore the previous state of this scene’s locks, doors or alarms?"))) return;
+    if (confirmSecurity && !await HomeswiftCommon.confirmDialog(t("Restore the previous state of this scene’s locks, doors or alarms?"), { title: t("Restore locks and doors?"), confirmLabel: t("Restore them"), confirmIcon: "lock" })) return;
     if (button) button.disabled = true;
     try {
       const result = await app.api(`/api/scenes/${encodeURIComponent(scene.id)}/stop`, { method: "POST", body: { confirmSecurity } });
@@ -572,8 +576,10 @@
   async function runScene(scene, button) {
     let confirmSecurity = false;
     if (scene.security) {
-      const which = scene.actions.filter((a) => a.security).map((a) => `${a.name || a.id}: ${characteristicName(a.characteristic)}`).join(", ");
-      if (!await HomeswiftCommon.confirmDialog(t("{scene} changes a lock, a door or an alarm ({which}). Run it?", { scene: scene.name, which }))) return;
+      // A hub's scene (an Apple Home one) says it does, not which: its own words then.
+      const which = (scene.actions ?? []).filter((a) => a.security).map((a) => `${a.name || a.id}: ${characteristicName(a.characteristic)}`).join(", ");
+      if (!await HomeswiftCommon.confirmDialog(which ? t("{scene} changes a lock, a door or an alarm ({which}). Run it?", { scene: scene.name, which })
+        : t("{scene} opens, unlocks or disarms something in the home. Run it?", { scene: scene.name }), { title: t("Run {scene}?", { scene: scene.name }), confirmLabel: t("Run it"), confirmIcon: "lock" })) return;
       confirmSecurity = true;
     }
     button?.classList.add("busy");
@@ -814,10 +820,21 @@
     return t("{n} s", { n: seconds });
   }
   /// A characteristic's name in the page's language, as the rows under All controls give it ("On" is Power here).
-  const characteristicName = (type) => type === "On" ? t("Power")
-    : window.HomeswiftWidgets?.characteristicName && type ? HomeswiftWidgets.characteristicName(type) : type;
+  // A scene or an automation names a control as its owner would, not as HomeKit's definitions do.
+  const friendlyControls = {
+    On: t("Power"), Active: t("Power"),
+    "Target Heater-Cooler State": t("Mode"), "Target Heating Cooling State": t("Mode"), "Target Air Purifier State": t("Mode"),
+    "Rotation Speed": t("Fan speed"), "Swing Mode": t("Swing"), "Target Fan State": t("Fan mode"), "Rotation Direction": t("Direction"),
+    "Cooling Threshold Temperature": t("Cool to"), "Heating Threshold Temperature": t("Heat to"), "Target Temperature": t("Target temperature"),
+    "Target Position": t("Position"), "Lock Physical Controls": t("Child lock"),
+  };
+  // A control renamed Power reads Off and On, not HomeKit's Inactive and Active.
+  const friendlyValues = { Active: [t("Off"), t("On")] };
+  const valueLabel = (type, value) => friendlyValues[type]?.[Number(value)] ?? app.labelFor(type, value);
+  const characteristicName = (type) => friendlyControls[type]
+    ?? (window.HomeswiftWidgets?.characteristicName && type ? HomeswiftWidgets.characteristicName(type) : type);
   /// A trigger's value as the controls word it: Motion, Unsecured, On rather than true or 0.
-  const worded = (trigger) => window.HomeswiftWidgets?.valueText ? HomeswiftWidgets.valueText({ type: trigger.characteristic, value: trigger.value }) : String(trigger.value);
+  const worded = (trigger) => friendlyValues[trigger.characteristic] ? valueLabel(trigger.characteristic, trigger.value) : window.HomeswiftWidgets?.valueText ? HomeswiftWidgets.valueText({ type: trigger.characteristic, value: trigger.value }) : String(trigger.value);
   function describeTrigger(trigger, names) {
     const text = (() => {
       switch (trigger.type) {
@@ -868,8 +885,15 @@
       return t("Skipped {date}: {reason}", { date: dateTimeFormat.format(new Date(scene.lastSkipped.at)), reason: HomeswiftI18n.message(scene.lastSkipped.reason) });
     }
     if (!scene.lastRun) return t("Never run");
-    const vars = { date: dateTimeFormat.format(new Date(scene.lastRun.at)), trigger: scene.lastRun.trigger };
+    const vars = { date: dateTimeFormat.format(new Date(scene.lastRun.at)), trigger: triggerWords(scene.lastRun.trigger) };
     return scene.lastRun.ok ? t("Last run {date} ({trigger})", vars) : t("Last run {date} ({trigger}), with errors", vars);
+  }
+  /// What ran it, in words: the record keeps the trigger's kind (`manual`, `characteristic`…), which nobody reads.
+  function triggerWords(kind) {
+    return ({ manual: t("by hand"), homeKit: t("from the Home app"), automation: t("by an automation"), time: t("at its time"),
+      sun: t("at sunrise or sunset"), cron: t("on its schedule"), characteristic: t("when an accessory changed"),
+      stays: t("when an accessory stayed that way"), threshold: t("when a value crossed its limit"), presence: t("when someone came or left"),
+      press: t("at a button press") })[kind] ?? kind;
   }
   /// What a trigger shows as: a clock for a time or a cron, the sun, a sensor for an accessory's value.
   const triggerIcons = { time: "history", cron: "history", sun: "sun", characteristic: "sensor", stays: "sensor", threshold: "sensor", presence: "user", press: "switch" };
@@ -884,7 +908,7 @@
       el("span", { text: action.missing ? t("{name} (gone)", { name: action.name || action.recall }) : action.name || action.recall }),
       el("span", { class: "value", text: t("Hub scene") })) : el("div", { class: "control" },
       el("span", { text: action.missing ? t("{name} (gone)", { name: action.name || action.id }) : action.name || action.id }),
-      el("span", { class: "value", text: `${characteristicName(action.characteristic)} → ${typeof action.value === "boolean" && !app.enumLabels[action.characteristic] ? (action.value ? t("On") : t("Off")) : app.labelFor(action.characteristic, action.value)}` })));
+      el("span", { class: "value", text: `${characteristicName(action.characteristic)} → ${typeof action.value === "boolean" && !app.enumLabels[action.characteristic] ? (action.value ? t("On") : t("Off")) : valueLabel(action.characteristic, action.value)}` })));
     app.openSheet((done) => el("div", { class: "account-form scene-details" },
       el("h2", { id, text: scene.name }),
       el("p", { class: "muted", text: sceneSummary(scene, names) }),
@@ -930,7 +954,8 @@
   }
 
   async function scenesView(main) {
-    const [data, accessories] = await Promise.all([app.api("/api/scenes"), app.api("/api/accessories")]);
+    const [data, accessories, homeRooms] = await Promise.all([app.api("/api/scenes"), app.api("/api/accessories"),
+      app.api("/api/rooms").then((answer) => answer.rooms.map((room) => room.name)).catch(() => [])]);
     const names = new Map(accessories.map((a) => [a.id, displayName(a)]));
     const own = data.scenes.map((scene) => ({ scene, node: ownSceneTile(scene, names) }));
     const sceneCount = el("span", { class: "pill", text: String(own.length) });
@@ -944,11 +969,22 @@
       try { localStorage.setItem(scenePlaceKey, name); } catch {}
       filter();
     };
-    const placeChips = roomChipGroup(places, place, choosePlace, { all: t("All rooms"), className: "scene-places" });
+    // Many rooms on a wide screen: one picker rather than a row of chips before any scene. The home's rooms first, then
+    // the hubs' own names for theirs (zones, a hub's room not in the Home app), labelled as such.
+    const picker = places.length > 6 && !HomeswiftCommon.phone.matches;
+    const placeChips = picker ? (() => {
+      const ours = places.filter((name) => homeRooms.includes(name)), theirs = places.filter((name) => !homeRooms.includes(name));
+      const option = (name) => el("option", { value: name, text: name });
+      const select = el("select", { class: `popup scene-place-picker ${place ? "chosen" : ""}`, "aria-label": t("Room") }, el("option", { value: "", text: t("All rooms") }),
+        ours.length && theirs.length ? [el("optgroup", { label: t("Rooms") }, ours.map(option)), el("optgroup", { label: t("From the hubs") }, theirs.map(option))] : places.map(option));
+      select.value = place;
+      select.addEventListener("change", () => { select.classList.toggle("chosen", Boolean(select.value)); choosePlace(select.value); });
+      return { node: select, press: (name) => { select.value = name; select.classList.toggle("chosen", Boolean(name)); } };
+    })() : roomChipGroup(places, place, choosePlace, { all: t("All rooms"), className: "scene-places" });
     const search = el("input", { type: "search", class: "search", placeholder: t("Search scenes"), "aria-label": t("Search scenes") });
     // Back to every scene: the search, the room (remembered, so the page can open narrowed) and the source.
     const clear = HomeswiftCommon.clearFilters([[search, ""], ...(hubScenes.source ? [[hubScenes.source, ""]] : [])], {
-      active: () => place !== "", reset: () => { placeChips.press(""); choosePlace(""); }, events: [[placeChips.node, "click"]] });
+      active: () => place !== "", reset: () => { placeChips.press(""); choosePlace(""); }, events: [[placeChips.node, picker ? "change" : "click"]] });
     const ownSection = el("section", { class: "own-scenes" },
       el("div", { class: "section-head" }, el("h2", { text: t("Your scenes") }), sceneCount),
       el("div", { class: "quick-scenes scene-moods" }, own.map(({ node }) => node)));
@@ -973,7 +1009,7 @@
     // A phone (as the Plugins page): one glass bar above the tab bar, the search, Filters (the rooms in a sheet over the
     // bar, a badge while one is chosen), a round New scene and the Assistant; the row leaves the page's top for it.
     const phone = HomeswiftCommon.phone;
-    const roomsSheet = places.length > 1 ? HomeswiftCommon.filtersToggle(placeChips.node) : null;
+    const roomsSheet = places.length > 1 && !picker ? HomeswiftCommon.filtersToggle(placeChips.node) : null;
     const paintRooms = () => roomsSheet?.count(place ? 1 : 0);
     // A room chosen closes the sheet.
     placeChips.node.addEventListener("click", () => { paintRooms(); setTimeout(() => roomsSheet?.open(false)); });
@@ -1048,8 +1084,15 @@
     const words = characteristic?.type === "Condition" && characteristic.format === "string" ? window.HomeswiftWidgets?.weatherConditions?.() : null;
     let input;
     if (characteristic?.format === "bool") {
-      input = el("input", { type: "checkbox", role: "switch", checked: Boolean(value ?? characteristic.value), "aria-label": characteristicName(characteristic.type) });
-      input.read = () => input.checked;
+      // Its two values side by side, named as the characteristic names them (On / Off, Motion / No motion): a lone
+      // switch did not say which one the trigger waits for.
+      let chosen = Boolean(value ?? characteristic.value);
+      const named = (state) => { const label = valueLabel(characteristic.type, state); return label === String(state) ? (state ? t("On") : t("Off")) : label; };
+      input = el("span", { class: "group value-choice", role: "radiogroup", "aria-label": characteristicName(characteristic.type) });
+      const paint = () => input.replaceChildren(...[true, false].map((state) => el("button", { type: "button", role: "radio", class: chosen === state ? "on" : "",
+        "aria-checked": String(chosen === state), actionIcon: state ? "check" : "close", text: named(state), onclick: () => { chosen = state; paint(); input.dispatchEvent(new Event("change", { bubbles: true })); } })));
+      paint();
+      input.read = () => chosen;
     } else if (words) {
       const saved = value ?? characteristic.value;
       const choices = typeof saved === "string" && saved && !words.some(([word]) => word === saved) ? [...words, [saved, saved]] : words;
@@ -1058,7 +1101,7 @@
       input.read = () => input.value;
     } else if (characteristic && (characteristic.validValues || labels)) {
       const values = characteristic.validValues || labels.map((_, index) => index);
-      input = el("select", {}, values.map((v) => el("option", { value: v, text: app.labelFor(characteristic.type, v) })));
+      input = el("select", {}, values.map((v) => el("option", { value: v, text: valueLabel(characteristic.type, v) })));
       input.value = String(value ?? values[0]);
       input.read = () => Number(input.value);
     } else if (characteristic && characteristic.format !== "string") {
@@ -1112,9 +1155,13 @@
     const byID = new Map(options.map((a) => [a.id, a]));
     const groups = options.filter((a) => a.isGroup);
     const inGroup = new Set(groups.flatMap((g) => g.members.filter((id) => byID.has(id))));
-    const roomOf = (a) => a.isGroup ? byID.get(a.members.find((id) => byID.has(id)))?.room ?? null : a.room ?? null;
+    // Under its room, else its plugin (a home with no rooms yet still reads in sections), else No room: rooms first,
+    // then plugins, each A to Z.
+    const firstMember = (a) => a.isGroup ? byID.get(a.members.find((id) => byID.has(id))) : a;
+    const roomOf = (a) => firstMember(a)?.room ? `1\u0000${firstMember(a).room}` : firstMember(a)?.platformName ? `2\u0000${firstMember(a).platformName}` : null;
     const byName = (a, b) => displayName(a).localeCompare(displayName(b), undefined, { numeric: true });
     const rooms = [...new Set(options.map(roomOf))].sort((a, b) => (a == null) - (b == null) || String(a).localeCompare(String(b)));
+    const heading = (key) => key ? key.split("\u0000")[1] : t("No room");
     // In tree order: each room's accessories and Groups by name, a Group's members right after it.
     const rows = rooms.flatMap((room) => options.filter((a) => roomOf(a) === room && !inGroup.has(a.id)).sort(byName).flatMap((a) => a.isGroup
       ? [{ a, room }, ...a.members.map((id) => byID.get(id)).filter(Boolean).sort(byName).map((member) => ({ a: member, room, of: a }))]
@@ -1126,13 +1173,17 @@
       button.textContent = chosen ? displayName(chosen) : value ? t("{name} (gone)", { name: value }) : "";
     };
     const icon = (a) => a.isGroup ? "group" : window.HomeswiftWidgets?.accessoryIcon?.(a) ?? "accessory";
-    button.addEventListener("click", () => HomeswiftCommon.menu(button, rows.map(({ a, room, of }) => ({
-      label: displayName(a), group: room ?? t("No room"), filter: treeKind(a.isGroup ? byID.get(a.members.find((id) => byID.has(id))) ?? a : a),
-      icon: icon(a), nested: Boolean(of), checked: a.id === value,
+    // `trigger`: what the menu opens from, the button itself or another (a scene's "Add an accessory as it is now…",
+    // which shows no choice: `current` null).
+    const open = (trigger, keyboard = false) => HomeswiftCommon.menu(trigger, rows.map(({ a, room, of }) => ({
+      label: displayName(a), group: heading(room), filter: treeKind(a.isGroup ? byID.get(a.members.find((id) => byID.has(id))) ?? a : a),
+      icon: icon(a), nested: Boolean(of), checked: current !== null && a.id === value,
       // A Group is found by its members' names, a member by its Group's.
       search: a.isGroup ? a.members.map((id) => byID.get(id)).filter(Boolean).map(displayName).join(" ") : of ? displayName(of) : undefined,
-      onSelect: () => { value = a.id; draw(); button.dispatchEvent(new Event("change")); },
-    })), { search: t("Search") }));
+      onSelect: () => { value = a.id; current = a.id; draw(); button.dispatchEvent(new Event("change")); },
+    })), { search: t("Search"), keyboard });
+    button.addEventListener("click", (event) => open(button, event.detail === 0));
+    button.menuFrom = open;
     Object.defineProperty(button, "value", { get: () => value, set: (id) => { value = id; draw(); } });
     draw();
     return button;
@@ -1143,7 +1194,12 @@
   /// (`accessoryTree`), else the Groups are listed apart, after the accessories.
   function characteristicPicker(accessories, pick, { id, service, characteristic, value, withValue = true, list = writable, tree = false }) {
     const options = accessories.filter((a) => list(a).length);
-    const option = (a) => el("option", { value: a.id, text: displayName(a) });
+    // Two accessories of one name tell apart by their room (else their model).
+    const option = (a) => {
+      const twin = options.some((b) => b !== a && displayName(b) === displayName(a));
+      const extra = twin ? a.room || a.model : null;
+      return el("option", { value: a.id, text: extra ? `${displayName(a)} · ${extra}` : displayName(a) });
+    };
     const singles = options.filter((a) => !a.isGroup), groups = options.filter((a) => a.isGroup);
     const label = groups.length ? t("Accessory or group") : t("Accessory");
     const accessory = tree ? accessoryTree([...singles, ...groups.map((g) => ({ ...g, members: g.members.filter((m) => singles.some((a) => a.id === m)) }))], id, label)
@@ -1228,15 +1284,18 @@
     const type = el("select", { "aria-label": t("Trigger") },
       el("option", { value: "time", text: t("At a time") }), el("option", { value: "sun", text: t("Sunrise or sunset") }),
       el("option", { value: "characteristic", text: t("When an accessory changes") }), el("option", { value: "stays", text: t("When a value stays for a while") }),
-      el("option", { value: "threshold", text: t("When a number crosses a threshold") }), el("option", { value: "cron", text: t("Cron") }));
+      el("option", { value: "threshold", text: t("When a number crosses a threshold") }),
+      // A cron expression is for those who write them: apart, under Advanced, not a peer of At a time.
+      el("optgroup", { label: t("Advanced") }, el("option", { value: "cron", text: t("A cron schedule") })));
+    const advancedKinds = type.querySelector("optgroup");
     // Presence's Persons and Anyone Home, when the bridge has them (or the trigger names one already).
     const people = accessories.filter((one) => one.platform === "Presence")
       .sort((a, b) => (a.id === anyoneHome) - (b.id === anyoneHome) || displayName(a).localeCompare(displayName(b)));
-    if (people.length || trigger.type === "presence") type.insertBefore(el("option", { value: "presence", text: t("When someone comes home or leaves") }), type.querySelector('[value="cron"]'));
+    if (people.length || trigger.type === "presence") type.insertBefore(el("option", { value: "presence", text: t("When someone comes home or leaves") }), advancedKinds);
     // Accessories with buttons (a remote's, a wall switch's): their Stateless Programmable Switches.
     const isButton = (service) => service.type === "StatelessProgrammableSwitch";
     const withButtons = accessories.filter((one) => one.services?.some(isButton)).sort((a, b) => displayName(a).localeCompare(displayName(b)));
-    if (withButtons.length || trigger.type === "press") type.insertBefore(el("option", { value: "press", text: t("When a button is pressed") }), type.querySelector('[value="cron"]'));
+    if (withButtons.length || trigger.type === "press") type.insertBefore(el("option", { value: "press", text: t("When a button is pressed") }), advancedKinds);
     type.value = trigger.type;
     // Whether the trigger counts, in the row's head with its kind: apart from a Value switch in its fields.
     const enabled = el("input", { type: "checkbox", role: "switch", checked: trigger.enabled !== false });
@@ -1260,7 +1319,7 @@
         const pick = {};
         const operator = el("select", { "aria-label": t("Condition") }, el("option", { value: "changes", text: t("changes") }), operators.map(([value, text]) => el("option", { value, text })));
         operator.value = shown.operator || "changes";
-        const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, characteristic: shown.characteristic, value: shown.value, list: readable });
+        const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, characteristic: shown.characteristic, value: shown.value, list: readable, tree: true });
         holder.classList.toggle("hidden", operator.value === "changes");
         operator.addEventListener("change", () => holder.classList.toggle("hidden", operator.value === "changes"));
         body.replaceChildren(field(t("Accessory"), accessory), field(t("Control"), kind), field(t("Comparison"), operator), field(t("Value"), holder));
@@ -1269,7 +1328,7 @@
         const pick = {};
         const operator = el("select", { "aria-label": t("Comparison") }, operators.map(([value, text]) => el("option", { value, text })));
         operator.value = shown.operator || "eq";
-        const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, characteristic: shown.characteristic, value: shown.value, list: readable });
+        const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, characteristic: shown.characteristic, value: shown.value, list: readable, tree: true });
         // The duration in the unit it was saved in: 90 seconds stays 90 seconds.
         const seconds = shown.forSeconds ?? 300;
         const size = seconds % 3600 === 0 ? 3600 : seconds % 60 === 0 ? 60 : 1;
@@ -1283,7 +1342,7 @@
         const numeric = (accessory) => readable(accessory).filter((c) => ["float", "int", "uint8", "uint16", "uint32", "uint64"].includes(c.format) && !c.validValues);
         const direction = el("select", { "aria-label": t("Direction") }, el("option", { value: "above", text: t("rises above") }), el("option", { value: "below", text: t("falls below") }));
         direction.value = shown.direction || "above";
-        const [accessory, kind] = characteristicPicker(accessories, pick, { id: shown.id, characteristic: shown.characteristic, withValue: false, list: numeric });
+        const [accessory, kind] = characteristicPicker(accessories, pick, { id: shown.id, characteristic: shown.characteristic, withValue: false, list: numeric, tree: true });
         const value = el("input", { type: "number", step: "any", value: shown.value ?? 0, "aria-label": t("Value") });
         body.replaceChildren(field(t("Accessory"), accessory), field(t("Control"), kind), field(t("Direction"), direction), field(t("Value"), value));
         row.readBody = () => ({ ...pick.read(), direction: direction.value, value: Number(value.value) });
@@ -1350,7 +1409,7 @@
         const pick = {};
         const operator = el("select", { "aria-label": t("Comparison") }, operators.map(([value, text]) => el("option", { value, text })));
         operator.value = c.operator || "eq";
-        const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: c.id, characteristic: c.characteristic, value: c.value, list: readable });
+        const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: c.id, characteristic: c.characteristic, value: c.value, list: readable, tree: true });
         body.replaceChildren(field(t("Accessory"), accessory), field(t("Control"), kind), field(t("Comparison"), operator), field(t("Value"), holder));
         row.readBody = () => ({ ...pick.read(), operator: operator.value, value: pick.value.read() });
       }
@@ -1390,7 +1449,10 @@
       artworkButtons.push([item.id, button]); return button;
     };
     const clearArtwork = el("button", { type: "button", actionIcon: "close", text: t("No image"), onclick: () => selectArtwork(null) });
-    const artworkPicker = el("details", { class: "artwork-picker" }, el("summary", { text: t("Scene image") }), clearArtwork,
+    // Folded, its summary showing the image chosen: the gallery of 140 opened before the actions, and was most of
+    // the editor.
+    const artworkPicker = el("details", { class: "artwork-picker" },
+      el("summary", {}, artworkPreview, el("span", { class: "field-title", text: t("Scene image") }), HomeswiftCommon.icon("down")), clearArtwork,
       themedArtwork(data.artworks || [], themes, makeArtworkButton));
     const actions = new Set();
     const actionList = el("div", { class: "editor-list" });
@@ -1428,17 +1490,20 @@
     const addAction = (action = {}) => {
       if (action.recall) return addRecall(action.recall);
       const pick = {};
-      const [accessory, control, value] = characteristicPicker(choices, pick, { id: action.id, service: action.service, characteristic: action.characteristic, value: action.value, list: colorControls });
+      // A searchable tree of rooms (else plugins): a list of 140 accessories in one select was no way to find a light.
+      const [accessory, control, value] = characteristicPicker(choices, pick, { id: action.id, service: action.service, characteristic: action.characteristic, value: action.value, list: colorControls, tree: true });
       control.setAttribute("aria-label", t("Control"));
       const fields = rowShell(field(t("Accessory"), accessory), field(t("Control"), control), field(t("Value"), value));
       const summary = el("summary", { class: "scene-action-summary" });
       const row = el("details", { class: "scene-action", open: !action.id || actions.size === 0 }, summary, fields);
       const describe = () => summary.replaceChildren(
         HomeswiftCommon.icon("sliders"),
-        el("span", {}, el("strong", { text: accessory.selectedOptions[0]?.textContent || action.id || "" }),
+        el("span", {}, el("strong", { text: accessory.textContent || action.id || "" }),
           el("small", { text: control.selectedOptions[0]?.textContent || action.characteristic || "" })),
         HomeswiftCommon.icon("down"));
       fields.addEventListener("change", describe);
+      // The tree's choice is made in a menu outside the form: its change does not bubble, so it is passed on.
+      accessory.addEventListener("change", () => { describe(); row.dispatchEvent(new Event("change", { bubbles: true })); });
       describe();
       row.read = () => {
         const target = pick.read(), value = pick.value.read();
@@ -1459,16 +1524,26 @@
         addAction({ ...action, characteristic: "Light color", value: { hue: action.characteristic === "Hue" ? action.value : scene.actions[other].value, saturation: action.characteristic === "Saturation" ? action.value : scene.actions[other].value } });
       } else addAction(action);
     });
-    if (isNew && choices.length) addAction();
+    // A new scene starts empty: an action filled in for it (the first accessory's first control) was saved with a name
+    // alone, and switched something off. What it has none of says how to start.
+    const emptyActions = el("p", { class: "muted scene-actions-empty", text: t("No action yet. Add one, or add an accessory as it is now: its lights, levels and modes become the scene's.") });
+    const paintEmpty = () => { emptyActions.hidden = actions.size > 0; };
+    new MutationObserver(paintEmpty).observe(actionList, { childList: true });
+    paintEmpty();
 
-    // A whole accessory's current state at once, as save_scene captures it.
-    const capture = el("select", { "aria-label": t("Add the current state of an accessory") }, el("option", { value: "", text: t("Add an accessory as it is now…") }),
-      choices.filter((a) => writable(a).length).map((a) => el("option", { value: a.id, text: displayName(a) })));
-    capture.addEventListener("change", () => {
-      const accessory = choices.find((a) => a.id === capture.value);
-      capture.value = "";
-      if (!accessory) return;
-      for (const c of writable(accessory)) if (!c.security && c.value !== null && c.value !== undefined) addAction({ id: accessory.id, characteristic: c.type, value: c.value });
+    // A whole accessory's current state at once, as save_scene captures it: picked in the same searchable tree.
+    const captureChoices = choices.filter((a) => writable(a).length);
+    const capture = el("button", { type: "button", actionIcon: "download", "aria-haspopup": "menu", text: t("Add an accessory as it is now…"), hidden: !captureChoices.length });
+    capture.addEventListener("click", (event) => {
+      const tree = accessoryTree(captureChoices, null, t("Add the current state of an accessory"));
+      // The tree's own menu, opened from this button: its choice adds the accessory's state.
+      tree.addEventListener("change", () => {
+        const accessory = choices.find((a) => a.id === tree.value);
+        if (!accessory) return;
+        for (const c of writable(accessory)) if (!c.security && c.value !== null && c.value !== undefined) addAction({ id: accessory.id, characteristic: c.type, value: c.value });
+        capture.closest("form")?.dispatchEvent(new Event("change"));
+      });
+      tree.menuFrom(capture, event.detail === 0);
     });
 
     const canvas = el("div", { class: "scene-flow-canvas" });
@@ -1553,7 +1628,19 @@
       };
       return { content: el("div", {}, field(t("Animation"), style), settings), read };
     })();
-    const node = (title, glyph, tone, description, rows, content) => {
+    // A scene of values reads as a list: the actions, then an optional animation, folded. The workflow canvas (Start,
+    // Actions, Animation, Finish) is for a scene that has an animation, where the order of the steps is the point.
+    const useFlow = Boolean(scene.animation);
+    const linear = el("div", { class: "scene-steps" });
+    const node = (title, glyph, tone, description, rows, content, { optional = false } = {}) => {
+      if (!useFlow) {
+        const head = [HomeswiftCommon.icon(glyph), el("h2", { text: title })];
+        linear.append(optional
+          ? el("details", { class: "scene-step optional" }, el("summary", {}, ...head, el("span", { class: "muted", text: t("Optional") }), HomeswiftCommon.icon("down")),
+            el("p", { class: "muted", text: description }), content)
+          : el("section", { class: "scene-step" }, el("div", { class: "scene-step-head" }, ...head), el("p", { class: "muted", text: description }), content));
+        return;
+      }
       const count = el("span", { class: "scene-flow-count", text: String(rows.size) });
       const summary = el("span", { class: "scene-flow-summary" });
       const card = el("button", { type: "button", class: `scene-flow-step ${tone}`, "aria-expanded": "false", onclick: () => openStep(entry) },
@@ -1575,9 +1662,9 @@
       canvas.append(el("div", { class: "scene-flow-connector", "aria-hidden": "true" }, HomeswiftCommon.icon("down")), card);
     };
     node(t("Actions"), "bulb", "action", t("The values to set, in this order."), actions,
-      [actionList, el("button", { actionIcon: "plus", type: "button", text: t("Add an action"), onclick: () => addAction() }), recallPicker, capture]);
+      [emptyActions, actionList, el("div", { class: "scene-action-adders" }, el("button", { actionIcon: "plus", type: "button", text: t("Add an action"), onclick: () => addAction() }), capture, recallPicker)]);
     node(t("Animation"), "sparkle", "action", t("Plays on the chosen lights after the actions: each brand's own effect where its lights have it (Hue, Govee, IKEA, Ambilight), Homeswift's elsewhere. Stopping the scene puts the lights back."), animationRows,
-      animation.content);
+      animation.content, { optional: true });
     canvas.append(el("div", { class: "scene-flow-connector", "aria-hidden": "true" }, HomeswiftCommon.icon("down")),
       el("div", { class: "scene-flow-terminal finish" }, HomeswiftCommon.icon("check"), el("span", { text: t("Finish") })));
     let zoom = 1;
@@ -1643,8 +1730,9 @@
       } catch (e) { say(line, e.message, "error"); }
       save.disabled = false;
     } },
-      field(t("Name"), name), homeKitRow, artworkPreview, artworkPicker,
-      flow,
+      // Name, then what the scene does (actions, an optional animation), then how it shows: the Home app switch and
+      // its image, folded.
+      field(t("Name"), name), useFlow ? flow : linear, homeKitRow, artworkPicker,
       el("div", { class: "save-bar" }, save, keepOn, el("a", { class: "button", actionIcon: "close", href: "/scenes", text: t("Cancel") }),
         isNew ? null : el("span", { class: "spacer" }),
         isNew ? null : el("button", { actionIcon: "trash", type: "button", class: "danger", text: t("Delete"), onclick: async () => {
@@ -1659,7 +1747,7 @@
     // Leaving with changes not saved asks first; so does closing the tab. Only while this editor is the page shown.
     initial = snapshot();
     if (document.body.contains(main)) {
-      const guard = async () => unchanged() || await HomeswiftCommon.confirmDialog(t("Leave without saving your changes?"));
+      const guard = async () => unchanged() || await HomeswiftCommon.confirmDialog(t("Leave without saving your changes?"), { title: t("Unsaved changes"), confirmLabel: t("Discard changes"), cancelLabel: t("Keep editing"), confirmIcon: "trash", danger: true });
       guard.quiet = unchanged;
       window.HomeswiftApp?.setLeaveGuard(guard);
     }
@@ -1776,8 +1864,9 @@
           el("label", { class: "switch" }, enabled, el("span"))),
         el("p", { class: "muted note", text: help }),
         setup ?? browserPanel(settings),
+        // One action: a labelled button, not a ⋯ menu of one item.
         el("div", { class: "card-foot" },
-          menuButton(t("Actions for {name}", { name: title }), () => [{ label: t("Send a test"), icon: "bell", onSelect: () => test(channel) }])));
+          el("button", { type: "button", class: "small", actionIcon: "bell", text: t("Send a test"), onclick: () => test(channel) })));
       return card;
     });
     const digestTime = el("input", { type: "time", value: settings.dailyDigestTime, "aria-label": t("Daily digest time"), title: HomeswiftCommon.homeTimeTitle() });
@@ -1787,7 +1876,8 @@
       box.dataset.event = event.name;
       const row = el("label", { class: "notification-event" },
         el("span", { class: "who" }, el("span", { text: label }),
-          event.name === "dailyDigest" && !settings.assistant ? el("span", { class: "help", text: t("Needs the Assistant (a HomeswiftAiKit block).") }) : null),
+          event.name === "dailyDigest" && !settings.assistant ? el("span", { class: "help" }, t("Needs the Assistant."), " ",
+            el("a", { href: "/settings/assistant", text: t("Set up the Assistant") })) : null),
         el("span", { class: "switch" }, box, el("span")));
       if (event.name !== "dailyDigest") return [row];
       // Its time right under it, in Home Time, offered while it is on.
@@ -1798,14 +1888,34 @@
       sync();
       return [row, when];
     };
-    const known = new Set(eventGroups.flatMap(([, names]) => names));
-    const groups = [...eventGroups, [t("Other"), settings.events.map((event) => event.name).filter((name) => !known.has(name))]]
+    // Security first: a door or gate left open, a jammed lock, the alarm going off.
+    const viewGroups = [[t("Security"), ["doorLeftOpen", "lockJammed", "alarmTriggered"]], ...eventGroups];
+    const known = new Set(viewGroups.flatMap(([, names]) => names));
+    const groups = [...viewGroups, [t("Other"), settings.events.map((event) => event.name).filter((name) => !known.has(name))]]
       .map(([title, names]) => [title, names.map((name) => settings.events.find((event) => event.name === name)).filter(Boolean)])
       .filter(([, list]) => list.length)
       .map(([title, list]) => el("div", { class: "notification-group", role: "group", "aria-label": title },
         el("h3", { class: "notification-group-title", text: title }), list.flatMap(eventRow)));
     // Where a notification's tap and buttons lead, when the web UI's own address is not the one a phone reaches.
-    const address = el("input", { type: "url", value: settings.address || "", placeholder: settings.defaultAddress || "https://home.example.com", "aria-label": t("Address in notifications") });
+    // An address a phone cannot reach (link-local, loopback) is no default: the page's own address, as this browser
+    // reached it, is offered instead, and one typed is pointed out.
+    const unreachable = (url) => /^\w+:\/\/(169\.254\.|127\.|localhost\b|\[?fe80:)/i.test(url ?? "");
+    const fallback = unreachable(settings.defaultAddress) || !settings.defaultAddress ? (unreachable(location.origin) ? null : location.origin) : null;
+    const address = el("input", { type: "url", value: settings.address || "", placeholder: fallback || settings.defaultAddress || "https://home.example.com", "aria-label": t("Address in notifications") });
+    const addressNote = el("div", { class: "notification-address-note", role: "status" });
+    const checkAddress = () => {
+      const effective = address.value.trim() || settings.defaultAddress || "";
+      const bad = unreachable(effective);
+      addressNote.replaceChildren(...(bad ? [el("p", { class: "warning", text: address.value.trim()
+        ? t("{address} is an address only this machine or its own cable reaches: a phone's tap would lead nowhere.", { address: effective })
+        : t("Empty, the links lead to {address}, which a phone cannot reach.", { address: effective }) }),
+      fallback ? el("button", { type: "button", class: "link", actionIcon: "link", text: t("Use {address}", { address: fallback }), onclick: () => {
+        address.value = fallback;
+        address.dispatchEvent(new Event("input", { bubbles: true }));
+      } }) : null] : []));
+    };
+    address.addEventListener("input", checkAddress);
+    checkAddress();
     const save = el("button", { actionIcon: "check", class: "primary", text: t("Save"), disabled: true });
     /// What Save sends; it throws for a webhook header without a name, or one named twice.
     const collect = () => {
@@ -1833,7 +1943,7 @@
       catch (e) { say(line, e.message, "error"); save.disabled = false; }
     });
     app.show(main,
-      app.pageHead(subnav ? t("Settings") : t("Notifications"), t("Choose where alerts arrive and which events matter to you.")), subnav,
+      app.pageHead(t("Notifications"), t("Choose where alerts arrive and which events matter to you.")), subnav,
       el("div", { class: "notification-layout" },
         el("section", { class: "notification-delivery", "aria-label": t("Delivery channels") },
           el("div", { class: "section-head" }, el("h2", { text: t("Delivery channels") })),
@@ -1843,7 +1953,7 @@
           el("div", { class: "card notification-events" },
           el("div", { class: "notification-event-list" }, groups),
           el("div", { class: "notification-digest" }, field(t("Address in notifications"), address,
-            t("What a tap and an automation's buttons open: the web UI as your phone reaches it. Empty: {address}.", { address: settings.defaultAddress || t("this machine's address") }))),
+            t("What a tap and an automation's buttons open: the web UI as your phone reaches it. Empty: {address}.", { address: settings.defaultAddress || t("this machine's address") })), addressNote),
           el("p", { class: "muted notification-limit", text: t("The same event about the same thing goes out once per 15 minutes at most, and 12 notifications an hour at most.") })))),
       el("div", { class: "save-bar notification-save" }, line,
         el("button", { actionIcon: "send", class: "notification-test-all", title: t("Send a test to every channel that is on"), text: t("Send a test to every channel that is on"), onclick: () => test() }), save));
@@ -1851,7 +1961,7 @@
     main.addEventListener("input", changed);
     main.addEventListener("change", changed);
     main.addEventListener("click", (event) => { if (event.target.closest(".webhook-header-row button, .webhook-headers > button")) queueMicrotask(changed); });
-    app.setLeaveGuard?.(async () => snapshot() === saved || HomeswiftCommon.confirmDialog(t("Leave without saving the notification settings?")));
+    app.setLeaveGuard?.(async () => snapshot() === saved || HomeswiftCommon.confirmDialog(t("Leave without saving the notification settings?"), { title: t("Unsaved changes"), confirmLabel: t("Discard changes"), cancelLabel: t("Keep editing"), confirmIcon: "trash", danger: true }));
   }
 
   /// This browser's subscription and the others'.

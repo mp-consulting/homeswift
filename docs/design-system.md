@@ -162,7 +162,7 @@ Recent events use a fixed timestamp column and a connected timeline, with full l
 Examples: [desktop inspector](images/ui/plugins-inspector.png), [phone drawer](images/ui/plugins-drawer.png),
 [accessories](images/ui/plugins-accessories.png), and [events](images/ui/plugins-events.png).
 
-Select controls inside sheets use the shared menu too, hosted in the dialog’s layer. Native values, validation and change events remain intact. See the [catalog sort menu](images/ui/plugins-catalog-sort.png).
+Select controls inside sheets use the shared menu too, hosted in the sheet’s layer. Native values, validation and change events remain intact. See a [select in a sheet](images/ui/sheet-select.png).
 
 Plugin management actions use full-width grouped rows with 18px icons and 52px minimum targets. Removal is separated by 22px and retains its danger color. Overview keeps its compact primary actions.
 

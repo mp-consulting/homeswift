@@ -65,8 +65,10 @@ The start page: a summary (accessories, plugins, Home app controllers, uptime), 
 
 - **Activity** charts the homeswift process's memory and CPU, how long the bridge takes to answer the Home app's reads
   and writes, and how long plugins take to reach their devices (average and longest), for every server, one bridge or
-  one accessory. The time range is a segmented control (1 hour, 6 hours, 24 hours, today, yesterday, 7 days) with
-  **Custom…**, a pop-over with a month to pick the first and last day and the From and To times. A range that ends now
+  one accessory. The time range is a segmented control (1 hour, 6 hours, 24 hours, Today, Yesterday, 7 days) with
+  **Custom…** (`HomeswiftCommon.rangePresets`, the same ranges in the same order on the Logs, the Logbook and the Audit
+  log, each page adding only its own: the Logs' Latest lines, the Logbook's Everything kept; on a phone its choices
+  wrap into rows of 44-point buttons), a pop-over with a month to pick the first and last day and the From and To times. A range that ends now
   refreshes every minute; a gap is a time homeswift was not running; **Show as a table** lists the values. The bridge
   samples memory and CPU every 10 seconds and keeps a record per minute under `metrics/` next to config.json (a file per
   day, 8 days), so the charts survive a restart. The view is `/status?since=24h&bridge=<bridge>&accessory=<accessory>`.
@@ -82,8 +84,8 @@ The start page: a summary (accessories, plugins, Home app controllers, uptime), 
   screen Energy by day and Where it goes, then Worth knowing and the Energy log, sit two to a row. A layout saved before
   keeps them where its Energy section was. See [Energy](#energy) below. **Activity** is in units too: its title with the
   range and the server, then Memory, CPU, Home app requests and Plugin device calls, two to a row on a wide screen.
-- **System**: the version, uptime, machine and configuration file, and, for administrators, **Restart homeswift…**,
-  Settings and Notifications.
+- **System**: the version, uptime, machine and configuration file, and, for administrators, links to Settings and
+  Notifications, and **Restart homeswift…**, a button in its own group under them.
 
 When GitHub has a newer release, a card under the summary says so, with its notes and how to upgrade this install: the
 `.spk` to download on a Synology NAS, the image tag to pull in Docker, `brew upgrade` or the tag to check out. The
@@ -187,7 +189,7 @@ On Status, Energy flow and The big picture show by default; the other units are 
   was produced, the batteries, the grid), below it where the rest went (into the batteries, out to the grid). Behind the
   bars, a usual day shaded: the middle of the period's whole days, 10 % either side, so a day out of the ordinary stands
   out. Over the bars, the flows: solar produced, battery charged and discharged, grid import. The axis writes its unit
-  once, on the top tick. With an energy Tariff ([Settings](#settings), Bridge), the big picture's **Energy cost** is
+  once, on the top tick. With an energy Tariff ([Settings](#settings), Energy prices), the big picture's **Energy cost** is
   what the grid's import cost hour by hour at its price, less what the export was paid, without fixed charges. Without
   a Meter of the home's use, the grid's import is drawn above the line.
 - **Consumption by device**: what each Meter measured in the same period (GLOSSARY.md, "Energy"), the most first, a
@@ -245,8 +247,9 @@ screenshots, and what a plugin does to get good ones.
   it off or resumes the Home app's schedule. Temperatures show in the unit chosen on [Appearance](#appearance). Values
   that carry keys (a camera's Setup Endpoints) are not shown, nor what only HomeKit uses.
 - **A widget's ⋯ menu** (a right click on a tile): its size or its kind's, **All controls** (every control in a sheet,
-  the rest under More), Identify, its log, ask the Assistant about it, add to the Quick Controls, **Settings…** and its
-  plugin's Settings and **Download diagnostics** ([Diagnostics](#diagnostics); administrators), resume a paused plugin,
+  the rest under More), Identify, its log, ask the Assistant about it, add to the Quick Controls, **Accessory settings…** and, under
+  Advanced (a chevron marks an item that opens more choices), **<Plugin> plugin settings** and **Download diagnostics**
+  ([Diagnostics](#diagnostics); administrators), **Resume the <Plugin> plugin (n accessories)** for a paused plugin,
   and **History**, which opens the sheet on its History tab.
 - **An accessory's sheet** has two tabs: **Controls** and **History** ([History and Logbook](#history-and-logbook)): a
   chart per characteristic over **24 hours**, a **Week** or a **Year**. A number (a temperature, a brightness, a
@@ -259,7 +262,7 @@ screenshots, and what a plugin does to get good ones.
   in the browser's own full screen where it has one. Grouped by room or by plugin, one group fills the screen at a time
   and the next is a swipe away (the arrow keys, the dots, the side arrows with a mouse); one button opens the toolbar
   (search, grouping, filters, Leave full screen) as a panel from the right edge, and Esc leaves.
-- **Settings…** (a widget's ⋯ menu, administrators; `settings.js`): the accessory's Accessory Settings in one sheet,
+- **Accessory settings…** (a widget's ⋯ menu, administrators; `settings.js`): the accessory's Accessory Settings in one sheet,
   drawn from `GET /api/settings/accessories/<id>`, each field saved on its own as it is changed (a quiet *Saved* or the
   error beside its title, and *reloads* when the plugin reloads with it):
   - **Name**, in the Home app too, its room, scenes and automations kept; empty gives it back the name its plugin gives
@@ -287,10 +290,17 @@ screenshots, and what a plugin does to get good ones.
   Home app is kept the same way.
 - **Edit** shows grid guides, size controls and corner handles, and lets tiles be dragged onto any cell of the grid,
   gaps included: the others make way, and the wall keeps every widget's cell until **Pack the widgets together** (the
-  wall's menu) lets them flow again ([widgets.md](widgets.md)). The wall is
+  wall's menu) lets them flow again ([widgets.md](widgets.md)). Each change is saved as it is made; **Cancel**, beside
+  **Done**, puts the sizes and order back as they were when Edit was pressed. On a touch screen a tile's small controls
+  (a thermostat's − and +, a fan's speed bars, the size buttons) answer over 44 points, their look unchanged. The wall is
   **One wall** (the default), **By room** (once there are rooms) or **By plugin**. The bridge keeps the layout in
   `ui-layout.json` next to config.json (`/api/layout`), the same for every user; the Groups are the Home's and live in
   `home.json` with the Zones (older versions' groups move there once), and `/api/layout` answers them with the wall.
+- **Select** (administrators; the wall's options menu on a phone) turns every tile into a toggle, its controls out of
+  reach and a check badge on the chosen ones. A bar says how many are chosen and changes them at once: **Size** (Small,
+  Medium, Large, Extra large, as each tile's ⋯ menu), **Hide** or **Show**, **Move to room…** (one Accessory Settings
+  write for all of them; only a plugin's accessories have those) and **Done**. Groups are not chosen one by one; Escape
+  leaves as Done does.
 - **States**: a paused plugin's accessories are drawn striped, their controls out of reach; an accessory whose device
   does not answer says No Response.
 - **Cameras** get a card of their own: the picture in 16:9 with the name, motion, the doorbell's last ring and recording
@@ -370,7 +380,7 @@ screenshots, and what a plugin does to get good ones.
   (`AssistantService.suggestOrganization`; the ids reach the model as aliases) and shows them to review: untick what you
   do not want, then **Apply** saves the rooms and the names as the accessories' settings (a name is its Name, in the
   Home app too; a mirrored accessory gets none). Accessories it finds odd are listed as advice.
-- **Groups**: **Create group** opens a two-column picker (available accessories on the left, the members on the right,
+- **Groups**: **Create group** (a toolbar button; on a phone, in the wall's menu) opens a two-column picker (available accessories on the left, the members on the right,
   with search and device-type filters); in Edit, holding a compatible tile over another's centre and dropping it starts
   one. A group shows its members' shared writable controls; it is not a HomeKit accessory. Its menu edits the members
   or ungroups them, and **No Response** shows the members that do not answer. [widgets.md](widgets.md#accessory-groups)
@@ -408,10 +418,13 @@ config.json, owner-only:
   bridge block; a change restarts the bridge). There is no opt-out per accessory.
 - **Logbook** (`/logbook`, in the menu): what changed in the home, newest first, by day: state changes (on and off,
   open and closed, locked, motion, contact, modes), targets set, and every write, even one that changed nothing, each
-  with its **Change Source**: the Home app (by its pairing, the only thing HomeKit says of who wrote), a Homeswift user,
+  with **Who changed it**: the Home app (by its pairing, the only thing HomeKit says of who wrote), a Homeswift user,
   an MCP client (by the name it gave), an Automation or a Scene (by name), or the device itself (changed at the device,
-  by its hub, or by its plugin). Numeric readings (a temperature, a power) are left out: the History has them. Filter
-  by room, accessory, Change Source and time (24 hours, 3 days, 7 days, everything kept, or **Custom…**, any days kept,
+  by its hub, or by its plugin). Each entry reads as a sentence: a state in its own words ("No motion", "Locked"), a
+  figure with what it measures ("Brightness: 40%"), a write as what was asked for ("Asked for Heat"). The same entry
+  repeated in a row (a program writing the same value every minute) is one row with its count (×24) and its first and
+  last time. Numeric readings (a temperature, a power) are left out: the History has them. Filter
+  by room, accessory, **Who changed it** and time (the shared ranges, 1 hour to 7 days, Everything kept, or **Custom…**, any days kept,
   as on the Logs page); the filters are the address's (`/logbook?room=Kitchen&source=homeApp&since=7d`). Above the
   entries, a histogram shows the whole range at once: how many changed in each hour (a few hours a bar over a long
   range), every day named under its hours, with a range slider under it. Drag a handle (its time shows above it), drag
@@ -451,6 +464,10 @@ a page to keep on a phone's home screen.
 Automation (docs/adr/0007-scenes-and-automations-are-separate.md). A Scene has no trigger of its own: what runs on its
 own is an Automation, on the page's **Automations** tab ([Automations](#automations)).
 
+- **The editor** reads Name, then Actions, then **Animation** (optional, folded); the workflow canvas appears only for a
+  scene that has animation steps, the others list their actions plainly. A new scene starts with no action, and says
+  how to add one. The accessory picker is searchable, grouped by room (by plugin for those in no room) and sorted A–Z;
+  controls have the names their owner uses: Power, Mode, Fan speed, Swing, Heat to, Cool to.
 - **Add an accessory as it is now** fills the actions from its current values.
 - **Locks, garage doors and alarms** keep Homeswift's rule that a person confirms them: the page asks before running a
   scene that has them, the MCP server's `run_scene` refuses such a scene (as homebridge-mcp-server's does), and
@@ -507,7 +524,7 @@ with **Stop** (or **Undo**, for 12 hours, for one that set the lights once) and 
 scene for that room, animated or not. With the Assistant on, **Describe a scene…** writes one from a description ("a
 jazz bar") and tries it the same way. The **Scene gallery** adds 143 named photographic tiles in 28 theme categories, including Get cozy, Movie night, Reading, Wanderlust, Vibrant and Party vibes. Each theme has two horizontally scrolling rows on desktop and one row on mobile. Search by scene or theme name, or select a theme to show just that shelf. Sort each shelf by gallery order, name A–Z or name Z–A. These
 set a palette once across the room's lights; they do not reproduce Hue animations or brightness. Saving one as a
-scene preserves its artwork. In the scene editor, expand **Scene image** to choose another picture or **No image**.
+scene preserves its artwork. In the scene editor, expand **Scene image** (folded, its thumbnail in the summary) to choose another picture or **No image**.
 Existing scenes without artwork keep their usual icon. The original gallery titles stay the same in all languages.
 On a phone each photographic theme is a single row that swipes sideways; Calm, Slow animations, Party and Signals also use single horizontal rows. Hue and IKEA scene collections share this mobile layout. Trying a template is
 controlling accessories, as running a scene is. `SceneTemplateLibrary` is the collection; MCP clients use `list_scene_templates`,
@@ -552,8 +569,9 @@ Deleting a scene opens a confirmation in the UI’s design system. Cancel is foc
 **Automations** (`/automations`, in the menu, with Scenes and [Remotes](#remotes) as its other tabs; GLOSSARY.md): what the bridge does on its own. When any of its
 **Triggers** fires and all its **Conditions** hold, its **Steps** run in order.
 
-- **Triggers**: a time of day on chosen days; sunrise or sunset with an offset (-12 to +12 hours); a cron expression
-  (`30 7 * * 1-5`; five fields, or six with seconds, which are ignored); an accessory's value that changes or starts to
+- **Triggers** (the editor's first section): a time of day on chosen days; sunrise or sunset with an offset (-12 to +12
+  hours); **A cron schedule**, under the list's **Advanced** group (`30 7 * * 1-5`; five fields, or six with seconds,
+  which are ignored); an accessory's value that changes or starts to
   compare with a value (the motion sensor turns on); a value that **stays** so for a while (the door open for ten
   minutes); a number that **crosses a threshold** (the temperature rises above 26). Timed triggers run on the minute;
   one on a value fires at most once per 5 seconds. With the Presence plugin, a Person who **comes home** or **leaves**, or
@@ -567,7 +585,8 @@ Deleting a scene opens a confirmation in the UI’s design system. Cancel is foc
   (through the channels of [Notifications](#notifications), as "A message from an automation"), or call a plugin's
   action: one its plugin offers to MCP clients and the Assistant without asking a person to confirm, its fields drawn
   from the action's input schema.
-- **Mode**: **Restart** (the default): a trigger that fires during a run cancels it and starts again, as "turn the
+- **Mode** (folded under **Advanced**, after the Steps; its summary names the mode, and it opens by itself when the
+  mode is not Restart): **Restart** (the default): a trigger that fires during a run cancels it and starts again, as "turn the
   hall on, wait five minutes, turn it off" wants for each new motion. **Single**: a trigger during a run is ignored, and
   the last run says so. **Overlapping**: a trigger during a run starts another run alongside it. **Queued**: a trigger
   during a run starts it again once the run under way ends, if a trigger's conditions still hold then. Overlapping and
@@ -613,8 +632,9 @@ Apple Home too (an automation there on the same button runs as well; Not in Home
 through Apple Home (a remote mirrored by Wingman, a moment later). What the Home app does on a Button's presses shows
 there too, with its icon ("In the Home app: Portillon", the automation's name on hover): Apple Home's automations
 whose trigger is that Button's press, read through Wingman, which names the Button by its number in the Home app (its
-Service Label Index). Apple Home keeps and runs them; they are changed in the Home app, and one turned off there is
-struck through. **Press a button** of a remote while the page is open:
+Service Label Index; shown under a Button only when it differs from its name). Apple Home keeps and runs them; they
+are changed in the Home app, and one turned off there is struck through. The Buttons and Wheels that do nothing yet
+fold into one line under the others; a press, or a link to one, opens it. **Press a button** of a remote while the page is open:
 its row lights up and its Controls open.
 
 A part's sheet has a card per gesture, each with **what it does** and **what to**: a searchable list of lights,
@@ -642,8 +662,9 @@ unlocked or armed Away, and the words say Opens and Closes for a garage door or 
 
 A tab of [Settings](#settings) (`/settings/notifications`; `/notifications` leads there), also linked from the Status
 page's bridge card (Glass UI's notifications). Each channel is a card with its own glyph and colour, quieter while it
-is off, its switch, its settings (which open when it is turned on) and **Send a test** in its ⋯. The events are in
-groups (Homeswift, Accessories, Automations, Backups, the Assistant), the daily digest's time under its switch. The Save
+is off, its switch, its settings (which open when it is turned on) and its **Send a test** button. The events are in
+groups (Security, Homeswift, Accessories, Automations, Backups, the Assistant), the daily digest's time under its
+switch; without the Assistant, the digest links to Settings › Assistant. The Save
 bar floats in line with the Assistant's button; Save is offered once something changed, and leaving with changes asks
 first.
 
@@ -651,6 +672,10 @@ first.
   server, with an access token), Pushover, Telegram, and Web Push to the browsers that turn it on. A webhook takes a
   **Bearer token** or **Basic authentication** and custom headers; headers that would change the transport, or a second
   Authorization, are refused.
+- **Security events**, urgent and on by default, from accessories that answer and whose plugin is not paused: a lock
+  reports itself jammed, a Security System's alarm went off (both at the next minute's look), and a door or gate (a
+  Garage Door Opener, a Door) has stayed open 10 minutes. Each goes once while it lasts, and again only after it
+  cleared and came back (`SecurityAlerts.swift`).
 - **Events**: homeswift started (not after a restart it made itself) and stopped, a plugin logged an error, an accessory
   answered No Response for 5 minutes while its plugin is not paused, an automation failed, an automation's Notify
   Step, the daily backup failed or
@@ -699,7 +724,8 @@ then filter **All**, **Needs attention**, **Running**, or **Paused**. Built-in s
 
 A name or **Open** opens an opaque inspector over the list, without resizing it. On phones it slides up from the bottom.
 The grouped tabs show **Overview** (state and primary action), **Accessories** (live accessories and their settings),
-**Settings** (the existing validated editor and management actions), and **Events** (recent plugin log entries).
+**Settings** (**Open full settings** first, then the other actions; **Remove** apart, in a Danger zone of its own, never
+beside Download diagnostics), and **Events** (recent plugin log entries).
 Escape, the close button, or a swipe on the phone's grabber closes it and returns focus to the row.
 
 ![Plugin inspector on desktop](images/ui/plugins-inspector.png)
@@ -822,7 +848,9 @@ the Setup sheet through a card in the conversation.
 ![The Assistant's chat handing the Hue Bridge's link button to the Setup sheet](images/ui/setup-assistant.png)
 
 **Add a plugin**, at the top right, opens a sheet listing the plugins compiled in, those not in use first, each with
-what it reaches, and a search. A plugin with an account opens its Setup at once, and its block is saved when the Setup
+what it reaches, and a search; its header has a Close button, as the inspector's. A paused plugin's instance looks for
+nothing: its row says **Paused: resume to look for devices**, with one **Resume**, and its plugin page shows only the
+Paused note with its Resume (no Sign in again or Refresh), titled "<Plugin> · Homeswift". A plugin with an account opens its Setup at once, and its block is saved when the Setup
 is done; one without an account is added as it is, and the page scrolls to its row, open. Before any plugin is set up,
 the page shows the brands themselves, two a row on a phone, with how each connects (a sign-in, keys, a button on a hub,
 nothing to sign in to).
@@ -857,13 +885,18 @@ the levels and time ranges as lists, and from 1180 px the log takes the window's
 are a side sheet over the log, behind **Filters** in its bar (its badge counting the filters that are not the
 defaults), so the log starts right under the bar:
 
-- **Level**: All; Info (info and above); Warnings or Errors alone, each with how many lines it has.
+- **Level**: All; Info (info and above); Warnings or Errors alone, each with how many lines it has. All shows only
+  while there are debug or trace lines: without them it is Info's list.
 - **Text**, which looks inside a line's JSON payload too.
 - **Time**: the latest lines, the last hour, 6 or 24 hours, today, yesterday, the last 7 days, or **Custom…** (the
   Status page's time range control).
 - **What the lines are about**, one menu: every line; the bridges' own lines (their servers' connections, pairings and
   controllers), every bridge's or one's; a plugin's own lines (its pairing, devices, clouds and errors); or an
   accessory's (those of its own server and those that name it, its id or its address), grouped by plugin.
+
+The same line repeated in a row (the same source, level and words) is drawn once with its count (×24) and its first and
+last time in the count's title. A decoder's complaints about a damaged camera frame, which FFmpeg writes by the dozen
+when it ends, are logged at debug, not as errors.
 
 Above the lines, the range's histogram, the Logbook's: how many lines each hour has at the levels shown, the errors at
 the foot of each bar in red, every day named under its hours, with a range slider under it. Drag a handle, drag across
@@ -886,7 +919,8 @@ admin-only, does the same).
 A line that carries JSON of 160 bytes or more (a device's state, a cloud's message) shows a marker such as `{…} 1.4 KB`
 instead, in the terminal too; its **JSON** button shows the payload under it, formatted. The payload is kept with the
 line, its secrets masked (values of keys such as `password`, `token` or `apiKey`, and bearer tokens, JWTs and setup
-codes anywhere). The latest lines keep their payloads in memory; **Save payloads** also writes them to the log on disk,
+codes anywhere). The latest lines keep their payloads in memory; **Save payloads**, a setting of the bridge in its own card under the log (marked
+  Setting, with what it does in view), also writes them to the log on disk,
 so you or the Assistant (`search_logs` with `hours`) can read them after the lines moved on or the bridge restarted. It
 is off until turned on, and the choice is kept in `logs/settings.json`.
 
@@ -898,27 +932,35 @@ oldest removed past 64 MB or 7 days, written in batches once a second so logging
 <img src="images/ui/logs-phone-landscape.png" alt="The Logs page on a phone held sideways: the same bar of actions and a compact tab bar" width="600">
 
 On a phone the log is the page: it scrolls as the page does, under the title alone, its newest line just above the
-bar, where new lines arrive (a short log grows upwards from it), and Follow keeps the page's end in view. Scrolled up, a round arrow over the bar goes back to the latest lines. A phone held sideways keeps this layout, with a compact tab bar, and the
-header scrolls away with the page. Every other line is a shade lighter, so a wrapped line reads as one. Its actions are one glass bar above the tab bar: the **⋯** menu (the count, Copy, Save payloads, Download, Empty
+bar, where new lines arrive (a short log grows upwards from it), and Follow keeps the page's end in view. The histogram
+scrolls away with the page, and reading back (scrolling up) tucks the tab bar away and lowers the bar into its place,
+as the Accessories wall does; scrolling down or back at the newest brings them back. Scrolled up, a round arrow over the bar goes back to the latest lines. A phone held sideways keeps this layout, with a compact tab bar, and the
+header scrolls away with the page. Every other line is a shade lighter, so a wrapped line reads as one. Its actions are one glass bar above the tab bar: the **⋯** menu (the count, Copy, Download, Empty
 the log), the text filter, **Filters** (its badge counts the filters that are not the defaults), Follow as a pause
 button (play once paused; on from the start) and the Assistant's Diagnose. **Filters** opens the time range, the levels and what the lines are about in a sheet above the bar.
 
 ### Settings
 
-For administrators, after the Homebridge UI's settings, child bridges, backups and restart pages. Its tabs:
+For administrators, after the Homebridge UI's settings, child bridges, backups and restart pages. Each page is titled
+by its own name. Its tabs (on a phone, one button naming the page shown, which lists them all):
 
 - **Bridge** (`/settings/bridge`, where `/settings` opens): config.json's `bridge` block as a form (name, port, setup
   code, manufacturer, model, firmware, and how long the History is kept: **History kept (days)** and **Hourly history
   kept (years)**; **Home Time**, the home's time zone, which Tariffs, Automations, the History and the log run on (the
   host's when empty: set it when a container runs in UTC, which the Status page's System card points out); the **Home
   Language**, for notifications on the shared channels (ntfy, Pushover, Telegram, the webhook) and the daily digest,
-  set to the first account's language when the bridge was set up; saving restarts homeswift, except for the Home
-  Language alone; the device ID stays). The setup code shows as the
+  set to the first account's language when the bridge was set up; every field but the Home Language carries a
+  **Restart needed** tag, and the button says **Save (restart needed)** once such a field changed, **Save** otherwise;
+  the device ID stays). The setup code shows as the
   bridge runs with it, whether config.json keeps it sealed or in the vault, with a copy button and the pairing QR code;
-  it is written back only when it changes. Then the network (the addresses, the
-  advertiser), each server's HomeKit pairing with **Reset pairings…** in its ⋯ menu, the cached accessories (stale ones
-  first, ten in view and the rest scrolling in their card) with **Remove from the cache…** and **Reset every cache…**, and a link to the schedules and proxy settings of
-  the HomeswiftUI block. A HomeKit port is checked before it is saved; an empty one picks a free port. Homeswift listens
+  it is written back only when it changes. Then the network (the advertiser, the port and the home network's
+  addresses; the others, a container's, link-local or a VPN's, folded, each saying what it is), each server's HomeKit
+  pairing with a labelled **Reset pairings…** (waiting to be added, it says where its setup code is: above, on Child
+  bridges, or on the Status page), the cached accessories (stale ones first, ten in view and the rest
+  scrolling in their card) with **Remove from the cache…**, a **Danger zone** at the foot with **Reset pairings…** and
+  **Reset every cache…**, each labelled with what it does, and a link to the schedules and
+  proxy settings of the HomeswiftUI block. Pairings and caches are folded under their headings, each with a line on
+  its state, and open by themselves when a server waits for the Home app or a cache is stale. A HomeKit port is checked before it is saved; an empty one picks a free port. Homeswift listens
   and advertises on every interface with the system's mDNS (Bonjour, or Avahi on Linux): there is no interface to bind
   or advertiser to choose, as Homebridge's `bind` and `advertiser` settings do, and no Node-specific setting
   (environment, debug mode, keep orphans). **Location**, under the form: where the home is, for scenes' sunrise and
@@ -936,8 +978,9 @@ For administrators, after the Homebridge UI's settings, child bridges, backups a
 
   ![Address suggestions](images/ui/location-address-search.png)
 
-  **Energy tariff**, under it: what the home pays per kWh, for the costs
-  on the Status page. It edits the latest Tariff (GLOSSARY.md): the day it applies from, the currency, the export price (empty when a
+- **Energy prices** (`/settings/prices`): **Energy tariff**: what the home pays per kWh, for the costs
+  on the Status page. It edits the latest Tariff (GLOSSARY.md): the day it applies from, the currency (a list of the common ISO currencies by name, the home's
+  time zone's first for a new Tariff, EUR for Europe/Lisbon; **Other…** takes any three-letter code), the export price (empty when a
   kWh sent back is not paid) and the prices, a row per period (a name, from, to, every day, weekdays or weekends, a
   price per kWh), which must cover each part of the week once; a period ending before it starts runs past midnight.
   Saved with another first day, it is a new Tariff from that day and the days before keep their prices; the earlier
@@ -947,8 +990,10 @@ For administrators, after the Homebridge UI's settings, child bridges, backups a
   (`"kind": "gas"` in `bridge.tariffs`).
 - **Config** (`/settings/config`): the whole config.json in an editor; see [Config](#config) below.
 - **Child bridges**: each with its status, uptime, restarts, the plugins that did not start and why, and, until the Home
-  app has it, its setup code and QR code. Its ⋯ menu restarts, stops or starts it, shows its log, and resets its
-  pairings.
+  app has it, its setup code and QR code. A running bridge whose plugin is in trouble says both ("Bridge running ·
+  Hue: no accessory responds", or needs signing in again, or errors in its log), as the Plugins page does. Its ⋯ menu
+  restarts, stops or starts it, shows its log, and resets its pairings. The plugins follow, those on a child bridge
+  first and those on the main bridge folded, each with **Configure** to give it a bridge of its own.
 - **Backups**:
 
   ![Settings › Backups: back up, restore, and the backups kept](images/ui/backups.png)
@@ -974,9 +1019,9 @@ For administrators, after the Homebridge UI's settings, child bridges, backups a
   - The secrets still in config.json, each with the entry it would become (identical values share one): untick one to
     leave it, rename an entry, then **Move to the vault**, which backs config.json up and writes it with `vault:`
     references.
-  - The entries: kind, field names, who uses them (settings that name them, or the plugin that keeps a token), when
-    they were last used (a reference resolved or the plugin read its token; noted once an hour at most) and when they
-    expire. **Add a secret** and **Replace the value…** take values that are never shown again; an entry config.json
+  - The entries: kind, field names, who uses them (settings that name them, the plugin that keeps a token, or "No
+    setting names it"), when they were last read (a reference resolved or the plugin read its token; noted once an
+    hour at most) and when they expire, each date with its year when not this one and how far it is ("in 3 months"). **Add a secret** and **Replace the value…** take values that are never shown again; an entry config.json
     still names cannot be deleted.
   - What needs attention is listed on top, each with the step that fixes it: references to entries that are gone (the
     bridge does not start with them, **Add it…**), references that cannot read their entry (a field it does not have,
@@ -986,14 +1031,18 @@ For administrators, after the Homebridge UI's settings, child bridges, backups a
     chosen as `vault:<name>`, shown as it is.
 - **Updates** (`/settings/updates`): this version, how it was installed, when GitHub was last asked, a switch for the
   checks twice a day (the HomeswiftUI block's `checkForUpdates`, written at once: `PUT /api/updates/automatic`),
-  **Check now** and **Restart homeswift…**. When a newer
+  and **Check now**; a restart is offered only by the release's card, **Relaunch now**, once an update is installed and
+  waits for it. When a newer
   release is out, its card: **Install and relaunch** on a Homebrew install (`POST /api/updates/install`, then
   `GET /api/updates` while it installs; an upgrade that leaves the old version in place, as when the tap has not caught
   up yet, is an error), **Relaunch now** once it is on disk, how to upgrade elsewhere.
 - **Audit log**: the MCP audit log (`homeswift-mcp-audit.jsonl`): every write of MCP clients and of the Assistant's chat,
   and every change made in this UI (client `web UI`, the user, the route, a small body with its secrets masked), newest
-  first, filtered by time, outcome, tool and client (`/settings/audit?since=7d&outcome=failed&tool=…&client=…`).
-  `auditLog: false` in the MCP block turns it off.
+  first, filtered by time (the shared segmented ranges and **Custom…**; the server takes `since` and `until`), outcome,
+  tool and client (`/settings/audit?since=today&outcome=failed&tool=…&client=…`). Off, the page says so with a
+  **Show in config.json** link.
+  `auditLog: false` in the MCP block turns it off. **What** says what was done in words ("Changed the bridge's
+  settings", "Restarted a child bridge", an MCP tool's name as words); the route or tool itself is under **Details**.
   On a phone, as the Logs page, the search and **Filters** (the time range, outcome and scope in a sheet over the bar,
   with a badge while they are not the defaults) are one glass bar above the tab bar, and each entry is a short card.
   The newest entry is at the foot, by the bar, and new ones arrive there every few seconds while Follow (the pause
@@ -1067,7 +1116,12 @@ Every view is a path: `/status`, `/accessories` (and `/accessories/graph`), `/qu
 `/logs/<accessory>?bridge=<bridge or all>&plugin=<plugin>&since=24h&level=warning&q=text`: the accessory by its name's
 slug or its id, the plugin by its slug (and `/logs/<platform>` from a plugin's page), `bridge` and `plugin` not both
 (400), and `since` one of `1h`, `6h`, `24h`, `today`, `yesterday`, `7d` or `custom` with `from` and `to`. A link
-changes the view in place.
+changes the view in place. An address no view answers shows **Page not found**, with **Go to Status**, rather than
+Status under it. The tab's title is the view's heading (or, for a page with none, its breadcrumb's last step): "Energy ·
+Homeswift".
+
+**Keyboard shortcuts**, outside a field, a dialog or a menu: **/** to the page's search, **E** to its **Edit** (Done
+again on the wall), **?** for the list, and **Cmd+K** (Ctrl+K elsewhere) for the Assistant from anywhere.
 
 ## Applying changes and restarts
 
@@ -1129,7 +1183,9 @@ not an MCP tool: a model never creates accounts or tokens.
 with OAuth, claude.ai and the Claude apps first ([mcp.md](mcp.md#claudeai-and-the-claude-apps)). They send the user to
 `/oauth/authorize`, which signs in with the UI's sign-in (two-factor code included) and asks what the app may do, up to
 the user's role. The card gives the address to add as a custom connector, lists the apps the user allowed, what each may
-do and when it last came, and **⋯ › Disconnect** ends one at once.
+do and when it last came, and **⋯ › Disconnect** ends one at once. An older grant of an app that connected again
+since, and one unused for two months, say so. The consent page starts on **Control** whatever the app asks for (or the
+least it may have), and says when the app asked for more.
 
 ## The Assistant's chat
 

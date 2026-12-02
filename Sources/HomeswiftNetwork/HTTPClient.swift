@@ -89,7 +89,10 @@ public enum HTTPClientError: Error, CustomStringConvertible, Equatable, Sendable
         case .invalidURL(let url): "cannot request \(url)"
         case .cannotConnect(let host, let port, _, let reason): "cannot connect to \(host):\(port): \(reason)"
         case .timeout: "the request timed out"
-        case .certificateMismatch(let expected, let observed): "the certificate (\(observed)) is not the pinned one (\(expected))"
+        // In words first: a person reads this in the log and on the Plugins page; the fingerprints, shortened, after.
+        case .certificateMismatch(let expected, let observed):
+            "the device presented a new certificate, not the one trusted when it was set up (a reset or a replacement does this; "
+                + "set it up again to trust it): \(observed.prefix(16))… instead of \(expected.prefix(16))…"
         case .connectionClosed: "the connection closed before the response ended"
         case .responseTooLarge(let limit): "the response is larger than \(limit) bytes"
         }

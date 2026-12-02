@@ -62,8 +62,17 @@
       : t("{client} asks to use your bridge. This web UI has no sign-in, so it acts as its administrator.", { client: request.client }));
     const fieldset = $("#scopes");
     fieldset.querySelectorAll(".scope").forEach((node) => node.remove());
+    // Chosen at first: Control when offered (an app asks for the most it might need, and its user rarely means to hand
+    // it config.json), else the least it may have. The app's own wish is said, not ticked.
+    const preselected = request.choices.includes("control") ? "control" : request.choices[0];
+    $("#scope-note")?.remove();
+    if (request.suggested && request.suggested !== preselected && scopes[request.suggested]) {
+      const note = Object.assign(document.createElement("p"), { id: "scope-note", className: "muted scope-note",
+        textContent: t("{client} asked for {scope}. Choose it only if you mean it to have that much.", { client: request.client, scope: scopes[request.suggested][0] }) });
+      fieldset.after(note);
+    }
     for (const name of request.choices) {
-      const input = Object.assign(document.createElement("input"), { type: "radio", name: "scope", value: name, checked: name === request.suggested });
+      const input = Object.assign(document.createElement("input"), { type: "radio", name: "scope", value: name, checked: name === preselected });
       const label = document.createElement("label");
       label.className = "scope";
       const title = document.createElement("strong");

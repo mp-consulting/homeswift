@@ -190,8 +190,9 @@ extension UIServer {
             // a card's own control asks before it changes one.
             let confirmed = body["confirmSecurity"]?.boolValue == true
             guard let scene = catalog.savedScene(path[1]) else {
-                // A scene of a plugin's hub: no lock, door or alarm in it.
-                let result = try await catalog.runScene(path[1], trigger: .manual)
+                // A scene of a plugin's hub: one that opens a gate or unlocks a door (an Apple Home scene's) is refused
+                // until the person confirmed, as a saved scene is.
+                let result = try await catalog.runScene(path[1], trigger: .manual, allowSecurity: confirmed)
                 logger.info("Web UI recalled a scene", metadata: ["user": "\(username)", "scene": "\(result["name"]?.stringValue ?? "")"])
                 return .json(result)
             }
