@@ -55,13 +55,12 @@ public actor PhilipsHuePlugin: HomeswiftPlugin {
         var host: String?
         var bridgeID: String?
         var applicationKey: String?
-        /// The SHA-256 fingerprint of the bridge's certificate, pinned on first use.
-        var fingerprint: String?
     }
 
     /// What the plugin uses to reach the bridge; tests swap them for fakes.
     struct Dependencies: Sendable {
-        var transport: @Sendable (HTTPClient.TrustOnFirstUse) -> any HueTransport = { PinningTransport(trust: $0) }
+        /// A client trusting what `HueCertificate.tls` says.
+        var transport: @Sendable (HTTPClient.TLS) -> any HueTransport = { HTTPClient(tls: $0) }
         /// Bridges on the network: addresses from mDNS (`_hue._tcp`), else Philips' discovery service.
         var discover: @Sendable () async -> [String] = HueDiscovery.find
         /// How long after a command a light's own values are left alone (`settleTime`).
@@ -98,7 +97,6 @@ public actor PhilipsHuePlugin: HomeswiftPlugin {
     /// The pictures people gave scenes on the page, by scene id.
     let pictures: PluginPictures
     var stored: StoredBridge
-    let trust: HTTPClient.TrustOnFirstUse
     private(set) var client: HueClient?
     var snapshot = HueSnapshot()
     private(set) var lastError: String?
@@ -172,12 +170,6 @@ public actor PhilipsHuePlugin: HomeswiftPlugin {
             stored = StoredBridge()
         }
         self.stored = stored
-        trust = HTTPClient.TrustOnFirstUse(pinned: stored.fingerprint) { [context] fingerprint in
-            // Kept with the key: a bridge not paired yet has no credentials (Setup reads that as not set up).
-            guard var updated = context.credentials(as: StoredBridge.self) else { return }
-            updated.fingerprint = fingerprint
-            try? context.saveCredentials(updated)
-        }
     }
 
     var transitionMs: Int { min(max(configuration.transitionMs ?? Self.defaultTransition, 0), 10000) }
@@ -248,20 +240,18 @@ public actor PhilipsHuePlugin: HomeswiftPlugin {
     }
 
     private func connect(host: String) {
-        if stored.host != host, stored.host != nil {
-            // Another bridge, or the same one at a new address: its certificate is trusted again on first use. The key
-            // is never sent to an address that is not already trusted (a bridge ID is public, so it proves nothing): the
-            // bridge is set up again (Setup).
-            if configuration.host != nil { trust.reset() }
-            if stored.applicationKey != nil {
-                stored.applicationKey = nil
-                logger.warning("The Hue Bridge address changed to \(host): set it up again on Add accessories")
-                lastError = "The Hue Bridge address changed: set it up again on Add accessories."
-            }
+        // The key goes only to a bridge whose certificate names its ID, which only that bridge's own key can show
+        // (`HueCertificate`): the same bridge at a new address keeps it. A key kept without its bridge's ID (`bridge.json`,
+        // a pairing whose ID was never read) could go to any Hue Bridge at the address: it is dropped, and the bridge
+        // set up again (Setup).
+        if stored.applicationKey != nil, stored.bridgeID == nil {
+            stored.applicationKey = nil
+            logger.warning("The Hue Bridge's key was kept without its bridge ID: set it up again on Add accessories")
+            lastError = "The Hue Bridge must be set up again on Add accessories."
         }
         stored.host = host
         save()
-        client = HueClient(host: host, applicationKey: stored.applicationKey, transport: dependencies.transport(trust))
+        client = HueClient(host: host, applicationKey: stored.applicationKey, transport: dependencies.transport(HueCertificate.tls(bridgeID: stored.bridgeID)))
     }
 
     func save() {
@@ -270,10 +260,7 @@ public actor PhilipsHuePlugin: HomeswiftPlugin {
             context.removeCredentials()
             return
         }
-        // The fingerprint is the trust's: pinned on first use, it saves it itself.
-        var current = stored
-        current.fingerprint = context.credentials(as: StoredBridge.self)?.fingerprint ?? stored.fingerprint
-        do { try context.saveCredentials(current) } catch { logger.warning("Could not save the Hue Bridge's key: \(error)") }
+        do { try context.saveCredentials(stored) } catch { logger.warning("Could not save the Hue Bridge's key: \(error)") }
     }
 
     // MARK: Pairing
@@ -319,8 +306,16 @@ public actor PhilipsHuePlugin: HomeswiftPlugin {
             return
         } catch {
             guard read == refreshes else { return }
-            if lastError == nil { logger.warning("Could not reach the Hue Bridge: \(error)") }
-            lastError = "\(error)"
+            if HTTPClient.isCertificateRefusal(error) {
+                // It answers, but is not this bridge: replaced, reset, or another device on its address.
+                let message = "The Hue Bridge at \(stored.host ?? "its address") is not the bridge \(stored.bridgeID?.uppercased() ?? "") paired here "
+                    + "(its certificate does not name it): set it up again on Add accessories"
+                if lastError != message { logger.warning("\(message)") }
+                lastError = message
+            } else {
+                if lastError == nil { logger.warning("Could not reach the Hue Bridge: \(error)") }
+                lastError = "\(error)"
+            }
             for services in lights.values { services.accessory.isUnavailable = true }
             for services in sensorAccessories.values { services.accessory.isUnavailable = true }
             return
@@ -329,10 +324,6 @@ public actor PhilipsHuePlugin: HomeswiftPlugin {
         lastError = nil
         let snapshot = HueSnapshot(resources: resources)
         self.snapshot = snapshot
-        if let bridgeID = snapshot.bridgeID, stored.bridgeID != bridgeID {
-            stored.bridgeID = bridgeID
-            save()
-        }
         var keep: Set<String> = []
         for light in snapshot.lights where !isExcluded(light) {
             keep.insert(Self.accessoryID(lightID: light.id))
