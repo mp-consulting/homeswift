@@ -16,6 +16,12 @@ All notable changes to this project are documented here. The format follows
 - The Assistant: `start_setup` and `discover_devices` without a block name took the platform's name for it. A plugin
   whose only block has another name ("Philips Hue" for PhilipsHue) got a second block, with every device twice. They
   now use the platform's only block, and ask which one when it has several.
+- Daikin Cloud: a unit that dropped off Daikin's cloud for a moment refused HomeKit until the next poll, up to an hour
+  later while the WebSocket is connected, since the WebSocket never says a unit is back. A write to a unit last seen
+  offline now reads the units again first (at most once a minute) and goes through when it is back.
+- The Assistant's chat: a message saying something does not work ("I cannot start the heating") no longer makes it
+  change the device on its own; it looks for the cause and offers the change. After setting a device, it reads it back
+  before saying what the device is doing.
 
 ## [0.38.4] - 2026-12-01
 

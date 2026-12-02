@@ -24,6 +24,9 @@ actor DaikinSession {
         /// A WebSocket reconnection catches up with a poll, but not sooner than this after the last one: a
         /// socket that drops every minute would otherwise spend most of the daily quota.
         var reconnectCatchUp: Duration = .seconds(600)
+        /// A write to a device last seen offline reads the devices again, but not sooner than this after the last
+        /// read: a HomeKit scene writing to an unplugged unit would otherwise spend the quota.
+        var offlineRecheck: Duration = .seconds(60)
         /// Overrides the configured intervals; for tests, where a minute is long.
         var pollInterval: Duration?
         var forceUpdateDelay: Duration?
@@ -266,7 +269,7 @@ actor DaikinSession {
                 updated.append(existing)
                 deviceChanged(id)
             } else {
-                updated.append(DaikinCloudDevice(raw, api: api))
+                updated.append(DaikinCloudDevice(raw, api: api) { [weak self] in await self?.recheckOffline() })
             }
         }
         devices = updated
@@ -414,6 +417,16 @@ actor DaikinSession {
         inFlight = task
         await task.value
         inFlight = nil
+    }
+
+    /// Before a write to a device the last read showed offline: reads the devices again (with a poll under way,
+    /// its result), unless the last read is recent. WebSocket pushes do not carry `isCloudConnectionUp`, so a unit
+    /// back online would otherwise refuse HomeKit until the next poll, an hour away while the WebSocket is up.
+    func recheckOffline() async {
+        guard !shuttingDown else { return }
+        if inFlight == nil, let lastFetched, Date().timeIntervalSince(lastFetched) < timing.offlineRecheck / .seconds(1) { return }
+        logger.info("[API Syncing] A write to a unit last seen offline: updating devices data to check it again")
+        await updateDevices()
     }
 
     private func pollOnce() async {

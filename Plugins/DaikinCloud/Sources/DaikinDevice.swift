@@ -53,6 +53,9 @@ struct DeviceOfflineError: Error, CustomStringConvertible, Equatable {
 final class DaikinCloudDevice: @unchecked Sendable {
     private let state: NIOLockedValueBox<State>
     private let api: any DaikinDeviceWriting
+    /// Reads the device from the cloud again: a write to a device last seen offline asks first, since only a
+    /// poll (hourly while the WebSocket pushes) brings `isCloudConnectionUp` back.
+    private let recheck: @Sendable () async -> Void
 
     private struct State {
         var raw: JSONValue
@@ -63,9 +66,10 @@ final class DaikinCloudDevice: @unchecked Sendable {
         var appliedWrites: [String: Int] = [:]
     }
 
-    init(_ raw: JSONValue, api: any DaikinDeviceWriting) {
+    init(_ raw: JSONValue, api: any DaikinDeviceWriting, recheck: @escaping @Sendable () async -> Void = {}) {
         state = NIOLockedValueBox(State(raw: raw))
         self.api = api
+        self.recheck = recheck
     }
 
     var raw: JSONValue { state.withLockedValue { $0.raw } }
@@ -149,6 +153,13 @@ final class DaikinCloudDevice: @unchecked Sendable {
 
     // MARK: Writing
 
+    /// Throws when the cloud says the device is offline, after reading it again: it may be back since the last poll.
+    private func ensureOnline() async throws {
+        guard isCloudConnectionUp == false else { return }
+        await recheck()
+        if isCloudConnectionUp == false { throw DeviceOfflineError(deviceID: id) }
+    }
+
     /// Writes a data point (at a path inside it) and reflects it in the data at once, so reads see the new
     /// value instead of the old one until the next poll: switches derived from a data point (Auto fan mode
     /// from the fan's current mode) follow a related change right away. The next poll reconciles any drift.
@@ -158,7 +169,7 @@ final class DaikinCloudDevice: @unchecked Sendable {
     /// coalesced writes resume in any order, and a stale value here would make the next identical change look
     /// like a no-op.
     func setData(_ managementPointID: String, _ dataPoint: String, _ value: JSONValue, path: String? = nil) async throws {
-        if isCloudConnectionUp == false { throw DeviceOfflineError(deviceID: id) }
+        try await ensureOnline()
         let target = "\(managementPointID)|\(dataPoint)|\(path ?? "")"
         let sequence = state.withLockedValue { state in
             state.writeSequence += 1
@@ -175,7 +186,7 @@ final class DaikinCloudDevice: @unchecked Sendable {
 
     /// Holiday (away) mode, through its own endpoint; reflected in the data like `setData`.
     func setHolidayMode(_ managementPointID: String, enabled: Bool, startDate: String? = nil, endDate: String? = nil) async throws {
-        if isCloudConnectionUp == false { throw DeviceOfflineError(deviceID: id) }
+        try await ensureOnline()
         try await api.setHolidayMode(id, embeddedID: managementPointID, enabled: enabled, startDate: startDate, endDate: endDate)
         state.withLockedValue { state in
             state.raw = Self.updatingManagementPoint(managementPointID, in: state.raw) { point in
@@ -206,7 +217,7 @@ final class DaikinCloudDevice: @unchecked Sendable {
     /// Installs the staged update and marks it in progress until the next poll tells how it goes.
     @discardableResult
     func triggerFirmwareUpdate(_ managementPointID: String) async throws -> FirmwareUpdateInfo {
-        if isCloudConnectionUp == false { throw DeviceOfflineError(deviceID: id) }
+        try await ensureOnline()
         guard let info = firmwareUpdateInfo(managementPointID) else { throw DaikinError("No firmware update is currently staged for this device") }
         try await api.triggerFirmwareUpdate(id, embeddedID: managementPointID, firmwareID: info.id)
         state.withLockedValue { state in
