@@ -24,6 +24,12 @@ actor DaikinSession {
         /// A WebSocket reconnection catches up with a poll, but not sooner than this after the last one: a
         /// socket that drops every minute would otherwise spend most of the daily quota.
         var reconnectCatchUp: Duration = .seconds(600)
+        /// A write to a device last seen offline reads the devices again, but not sooner than this after the last
+        /// read or check (a failed one too): a HomeKit scene writing to an unplugged unit, or retries while the API
+        /// fails, would otherwise spend the quota.
+        var offlineRecheck: Duration = .seconds(60)
+        /// The time `offlineRecheck` is measured on; tests move it.
+        var now: @Sendable () -> Date = { Date() }
         /// Overrides the configured intervals; for tests, where a minute is long.
         var pollInterval: Duration?
         var forceUpdateDelay: Duration?
@@ -91,6 +97,8 @@ actor DaikinSession {
     private var pendingRateLimit: JSONValue?
     private var rateLimitWriteTask: Task<Void, Never>?
     private var lastRateLimitWrite = Date.distantPast
+    /// When a write to a unit seen offline last read the devices: `recheckOffline` waits `offlineRecheck` after it.
+    private var lastOfflineRecheck: Date?
     /// For tests: counts polls.
     private(set) var pollCount = 0
 
@@ -266,7 +274,7 @@ actor DaikinSession {
                 updated.append(existing)
                 deviceChanged(id)
             } else {
-                updated.append(DaikinCloudDevice(raw, api: api))
+                updated.append(DaikinCloudDevice(raw, api: api) { [weak self] in await self?.recheckOffline() })
             }
         }
         devices = updated
@@ -414,6 +422,23 @@ actor DaikinSession {
         inFlight = task
         await task.value
         inFlight = nil
+    }
+
+    /// Before a write to a device the last read showed offline: reads the devices again (with a poll under way,
+    /// its result), unless the last read is recent. WebSocket pushes do not carry `isCloudConnectionUp`, so a unit
+    /// back online would otherwise refuse HomeKit until the next poll, an hour away while the WebSocket is up.
+    /// Quota left low (fewer than `lowQuotaThreshold` calls today) leaves it to the next poll, as polling slows then.
+    func recheckOffline() async {
+        guard !shuttingDown else { return }
+        if inFlight == nil {
+            let limit = timing.offlineRecheck / .seconds(1), now = timing.now()
+            if let lastFetched, now.timeIntervalSince(lastFetched) < limit { return }
+            if let lastOfflineRecheck, now.timeIntervalSince(lastOfflineRecheck) < limit { return }
+            if let remainingDay, remainingDay <= Self.lowQuotaThreshold { return }
+            lastOfflineRecheck = now
+            logger.info("[API Syncing] A write to a unit last seen offline: updating devices data to check it again")
+        }
+        await updateDevices()
     }
 
     private func pollOnce() async {

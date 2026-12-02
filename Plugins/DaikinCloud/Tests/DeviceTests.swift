@@ -1,5 +1,6 @@
 import Foundation
 import HomeswiftPlugin
+import NIOConcurrencyHelpers
 import Testing
 
 @testable import HomeswiftDaikinCloud
@@ -131,6 +132,29 @@ import Testing
         await #expect(throws: DeviceOfflineError(deviceID: offline.id)) { try await offline.setData(cc, "onOffMode", "on") }
         #expect(api.holidays.withLockedValue { $0.count } == 1)
         #expect("\(DeviceOfflineError(deviceID: "abc"))" == "Device abc is offline (cloud connection down)")
+    }
+
+    @Test func anOfflineDeviceIsCheckedAgainBeforeAWrite() async throws {
+        let checks = NIOLockedValueBox(0)
+        let raw = Fixture.json("dx4Airco").replacing("isCloudConnectionUp", with: ["value": false])
+        let box = NIOLockedValueBox<DaikinCloudDevice?>(nil)
+        // The check brings it back online: the write goes through.
+        let device = DaikinCloudDevice(raw, api: api) {
+            checks.withLockedValue { $0 += 1 }
+            box.withLockedValue { $0 }?.update(raw: Fixture.json("dx4Airco"))
+        }
+        box.withLockedValue { $0 = device }
+        try await device.setData(cc, "onOffMode", "on")
+        #expect(checks.withLockedValue { $0 } == 1)
+        #expect(api.recorded.count == 1)
+        // Online now: the next write is not checked.
+        try await device.setData(cc, "onOffMode", "off")
+        #expect(checks.withLockedValue { $0 } == 1)
+        // A check that finds it still offline refuses the write.
+        let stillOffline = DaikinCloudDevice(raw, api: api) { checks.withLockedValue { $0 += 1 } }
+        await #expect(throws: DeviceOfflineError(deviceID: stillOffline.id)) { try await stillOffline.setData(cc, "onOffMode", "on") }
+        #expect(checks.withLockedValue { $0 } == 2)
+        #expect(api.recorded.count == 2)
     }
 
     @Test func firmware() async throws {

@@ -462,6 +462,75 @@ struct PluginTests {
         #expect(clock.sleepers == 0)
     }
 
+    /// A unit the last poll saw offline is read again before a write is refused: pushes never bring it back online, and
+    /// polls are an hour apart while the WebSocket is up.
+    @Test func aWriteToAUnitSeenOfflineChecksItAgain() async throws {
+        let offline = Fixture.json("dx4Airco").replacing("isCloudConnectionUp", with: ["value": false])
+        let environment = DaikinEnvironment(devices: [offline])
+        environment.tokens = (.developerPortal, DaikinEnvironment.validToken)
+        environment.timing.pollInterval = .seconds(3600)
+        environment.timing.forceUpdateDelay = .seconds(3600)
+        environment.timing.offlineRecheck = .zero
+        let host = try await environment.start(developerBlock)
+        defer { Task { await host.stop() } }
+        let dx4 = try #require(host.mainBridge.server.accessories.first { $0.id == dx4ID })
+        let gets = environment.cloud.gets.withLockedValue { $0 }
+        // Back online in the cloud since the poll: the write reads the devices once and goes through.
+        environment.cloud.devices.withLockedValue { $0 = [Fixture.json("dx4Airco")] }
+        try await dx4.service(.heaterCooler)?.characteristic(.active).write(0)
+        #expect(await eventually { environment.cloud.writes.withLockedValue { $0.count } == 1 })
+        #expect(environment.cloud.gets.withLockedValue { $0 } == gets + 1)
+        #expect(environment.log.contains("A write to a unit last seen offline"))
+    }
+
+    /// Still offline: the write is refused, and a write soon after does not read the devices again, even when that read
+    /// failed; with little quota left, the next poll is left to tell.
+    @Test func aUnitStillOfflineIsReadAgainAtMostOncePerInterval() async throws {
+        let offline = Fixture.json("dx4Airco").replacing("isCloudConnectionUp", with: ["value": false])
+        let environment = DaikinEnvironment(devices: [offline])
+        environment.tokens = (.developerPortal, DaikinEnvironment.validToken)
+        environment.timing.pollInterval = .seconds(3600)
+        environment.timing.forceUpdateDelay = .seconds(3600)
+        let now = NIOLockedValueBox(Date())
+        environment.timing.now = { now.withLockedValue { $0 } }
+        let host = try await environment.start(developerBlock)
+        defer { Task { await host.stop() } }
+        let session = try #require(await environment.plugin?.session)
+        let dx4 = try #require(host.mainBridge.server.accessories.first { $0.id == dx4ID })
+        let active = try #require(dx4.service(.heaterCooler)?.characteristic(.active))
+        let gets = environment.cloud.gets.withLockedValue { $0 }
+        let refusal = "write failed: Device ca043bde-8db6-488b-a69e-f43949a24020 is offline"
+        @Sendable func refusals() -> Int { environment.log.messages.filter { $0.contains(refusal) }.count }
+
+        // The start's read is recent: refused without reading again.
+        try? await active.write(0)
+        #expect(await eventually { refusals() == 1 })
+        #expect(environment.cloud.gets.withLockedValue { $0 } == gets)
+
+        // A minute on, a write reads again, which fails; a write right after does not read again.
+        now.withLockedValue { $0 += 61 }
+        environment.cloud.failure.withLockedValue { $0 = .text("", status: 503) }
+        try? await active.write(0)
+        #expect(await eventually { refusals() == 2 })
+        #expect(environment.cloud.gets.withLockedValue { $0 } == gets + 1)
+        try? await active.write(0)
+        #expect(await eventually { refusals() == 3 })
+        #expect(environment.cloud.gets.withLockedValue { $0 } == gets + 1)
+
+        // A minute on, a read says little quota is left; from then on, no read, even a minute on.
+        environment.cloud.quota.withLockedValue { $0 = 10 }
+        now.withLockedValue { $0 += 61 }
+        try? await active.write(0)
+        #expect(await eventually { refusals() == 4 })
+        #expect(environment.cloud.gets.withLockedValue { $0 } == gets + 2)
+        #expect(await eventually { await session.remainingDay == 10 })
+        now.withLockedValue { $0 += 61 }
+        try? await active.write(0)
+        #expect(await eventually { refusals() == 5 })
+        #expect(environment.cloud.gets.withLockedValue { $0 } == gets + 2)
+        #expect(environment.cloud.writes.withLockedValue { $0.isEmpty })
+    }
+
     @Test func webSocketPushesAndStretchesPolling() async throws {
         let sockets = FakeSockets()
         let environment = DaikinEnvironment(sockets: sockets)
