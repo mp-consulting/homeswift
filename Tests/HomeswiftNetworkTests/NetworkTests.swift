@@ -481,3 +481,36 @@ final class NIOLockedValueBoxCompat<Value>: @unchecked Sendable {
         #expect(await ARPTable.macAddress(for: "-a") == nil)
     }
 }
+
+@Suite struct LikelyHomeAddressTests {
+    private func address(_ dotted: String, on name: String = "en0") -> (name: String, address: UInt32) {
+        let octets = dotted.split(separator: ".").compactMap { UInt32($0) }
+        return (name, octets.reduce(0) { $0 << 8 | $1 })
+    }
+
+    @Test func theHomeNetworkComesBeforeLinkLocalAndContainers() {
+        let found = NetworkInterfaces.likelyHomeAddress([address("127.0.0.1", on: "lo0"), address("169.254.12.7"),
+                                                         address("172.17.0.1", on: "docker0"), address("192.168.1.20")])
+        #expect(found.map(IPv4Network.dotted) == "192.168.1.20")
+    }
+
+    @Test func noHomeAddressLeavesNone() {
+        #expect(NetworkInterfaces.likelyHomeAddress([address("127.0.0.1", on: "lo0"), address("169.254.12.7")]) == nil)
+    }
+
+    @Test func aHomeNetworkInDockersRangeServes() {
+        // 172.17–31 is Docker's too, but a router may hand out 172.20.x: on a real interface it is the home's.
+        #expect(NetworkInterfaces.likelyHomeAddress([address("172.18.0.1", on: "br-4f2a"), address("172.20.1.5", on: "eth0")]).map(IPv4Network.dotted) == "172.20.1.5")
+    }
+
+    @Test func aContainerBridgeComesLast() {
+        // docker0 before the LAN in the list, and the LAN outside the private ranges (a carrier's 100.64/10).
+        #expect(NetworkInterfaces.likelyHomeAddress([address("172.17.0.1", on: "docker0"), address("100.70.3.4")]).map(IPv4Network.dotted) == "100.70.3.4")
+        // Only a container's left: it serves rather than none.
+        #expect(NetworkInterfaces.likelyHomeAddress([address("172.17.0.1", on: "docker0")]).map(IPv4Network.dotted) == "172.17.0.1")
+    }
+
+    @Test func anyOtherAddressServesWhenNoPrivateOneIs() {
+        #expect(NetworkInterfaces.likelyHomeAddress([address("169.254.1.1"), address("100.70.3.4")]).map(IPv4Network.dotted) == "100.70.3.4")
+    }
+}

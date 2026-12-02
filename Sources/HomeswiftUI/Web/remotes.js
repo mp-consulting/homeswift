@@ -84,7 +84,9 @@
       const remote = data.remotes.find((one) => one.id === remoteID);
       const part = remote?.parts.find((one) => one.id === new URLSearchParams(location.search).get("part"));
       document.getElementById(sectionID(remoteID))?.scrollIntoView({ block: "start" });
-      if (remote && part && admin) openEditor(remote, part, rows.get(rowKey(remote.id, part.id)));
+      const row = rows.get(rowKey(remote?.id, part?.id));
+      if (row?.closest("details")) row.closest("details").open = true;
+      if (remote && part && admin) openEditor(remote, part, row);
     }
   }
 
@@ -100,13 +102,23 @@
       remote.inAppleHome ? el("span", { class: "chip", title: t("Apple Home gets its presses too: an automation there on the same button also runs. Not in Home, in its Settings, keeps it out."), text: t("Also in Apple Home") }) : null,
       remote.unavailable ? el("span", { class: "chip warn", text: t("No response") }) : null,
     ].filter(Boolean);
-    const groups = [...Map.groupBy(remote.parts, (part) => part.channel ?? 0).entries()].map(([channel, parts]) => el("div", { class: "remote-group" },
+    // The parts that do something, by Channel; those that do nothing yet fold into one line at the foot (a
+    // twelve-button remote listed twelve "Does nothing yet"), opened to set one.
+    const item = (part) => {
+      const row = partRow(remote, part, admin);
+      rows.set(rowKey(remote.id, part.id), row);
+      return el("li", {}, row);
+    };
+    const idle = remote.parts.filter((part) => !doesSomething(remote, part));
+    const busy = remote.parts.filter((part) => doesSomething(remote, part));
+    const groups = [...Map.groupBy(busy, (part) => part.channel ?? 0).entries()].map(([channel, parts]) => el("div", { class: "remote-group" },
       channel ? el("h4", { class: "remote-channel", text: t("Channel {number}", { number: channel }) }) : null,
-      el("ul", { class: "remote-parts" }, parts.map((part) => {
-        const row = partRow(remote, part, admin);
-        rows.set(rowKey(remote.id, part.id), row);
-        return el("li", {}, row);
-      }))));
+      el("ul", { class: "remote-parts" }, parts.map(item))));
+    if (idle.length) groups.push(el("details", { class: "remote-group remote-idle", open: !busy.length && idle.length <= 2 },
+      el("summary", { text: idle.length === remote.parts.length
+        ? tn("Its {n} button or wheel does nothing yet", "Its {n} buttons and wheels do nothing yet", idle.length)
+        : tn("{n} more does nothing yet", "{n} more do nothing yet", idle.length) }),
+      el("ul", { class: "remote-parts" }, idle.map(item))));
     return el("section", { class: "remote", id: sectionID(remote.id) },
       el("div", { class: "remote-head" },
         HomeswiftCommon.tile("remote", "blue"),
@@ -114,6 +126,9 @@
         flags.length ? el("div", { class: "chips" }, flags) : null),
       groups);
   }
+
+  /// Whether a part does anything: a Control of its own, an Automation it starts, or one of the Home app's.
+  const doesSomething = (remote, part) => remote.controls.some((control) => control.part === part.id) || part.automations.length > 0 || (part.hubAutomations ?? []).length > 0;
 
   /// A Button or Wheel: its name, the Home app's numbers for it, what each gesture does, the Automations it starts, and
   /// what the Home app does on its presses (set there, run by Apple Home, shown here, changed there).
@@ -132,7 +147,9 @@
       title: [entry.hub.name, entry.hub.enabled ? null : t("Off in the Home app"), t("Change it in the Home app")].filter(Boolean).join(" · ") } : {},
       el("span", { class: "remote-gesture", text: gestureNames[entry.gesture]() }),
       el("span", {}, entry.hub ? el("img", { class: "remote-hub-icon", src: "/apple-home.png", width: 14, height: 14, alt: "" }) : null, entry.text)));
-    const homeKit = part.homeKit.length ? t("Home app: {buttons}", { buttons: part.homeKit.map((number) => t("Button {number}", { number })).join(", ") }) : null;
+    // The Home app's numbers, unless they are the name already ("Button 3", and "Home app: Button 3" under it).
+    const sameAsName = part.homeKit.length === 1 && t("Button {number}", { number: part.homeKit[0] }) === partName(part, remote);
+    const homeKit = part.homeKit.length && !sameAsName ? t("Home app: {buttons}", { buttons: part.homeKit.map((number) => t("Button {number}", { number })).join(", ") }) : null;
     const body = el("span", { class: "body" },
       el("span", { class: "remote-part-name" }, el("strong", { text: partName(part, remote) }), homeKit ? el("span", { class: "muted", text: homeKit }) : null),
       lines.length ? el("ul", { class: "remote-controls" }, lines) : el("span", { class: "muted", text: t("Does nothing yet") }));
@@ -361,6 +378,9 @@
     const part = remote?.parts.find((one) => one.services.includes(service));
     const row = part && shown.rows.get(rowKey(remote.id, part.id));
     if (!row?.isConnected) return;
+    // A button that does nothing yet waits folded: pressing it opens the fold, as "press to find it" says.
+    const fold = row.closest("details");
+    if (fold) fold.open = true;
     row.classList.remove("pressed");
     void row.offsetWidth;   // the flash again for a second press
     row.classList.add("pressed");

@@ -527,7 +527,30 @@
           list.append(row);
         };
         for (const item of Array.isArray(current) ? current : []) addRow(item);
-        const element = el("fieldset", {}, el("legend", { text: title }), help, list,
+        // A long list (a bridge's 256 lights) opens on its first ten, with a search over the names and Show all: the
+        // whole list made the page many screens long before the next setting.
+        let finder = null, showAll = null;
+        if (rows.length > 12) {
+          const limit = 10;
+          let expanded = false;
+          finder = el("input", { type: "search", class: "search entry-search", placeholder: t("Search"), "aria-label": t("Search {list}", { list: title }) });
+          const showAllText = el("span");
+          showAll = el("button", { type: "button", class: "link entry-show-all", onclick: () => { expanded = true; apply(); } }, HomeswiftCommon.icon("down"), showAllText);
+          const apply = () => {
+            const query = HomeswiftCommon.fold(finder.value.trim());
+            let matching = 0;
+            for (const entry of rows) {
+              const match = !query || HomeswiftCommon.fold(entry.node.querySelector("summary")?.textContent ?? entry.node.textContent).includes(query);
+              if (match) matching++;
+              entry.node.hidden = !match || (!expanded && !query && matching > limit);
+            }
+            showAll.hidden = expanded || Boolean(query) || matching <= limit;
+            showAllText.textContent = t("Show all {n}", { n: matching });
+          };
+          finder.addEventListener("input", apply);
+          apply();
+        }
+        const element = el("fieldset", {}, el("legend", { text: title }), help, finder, list, showAll,
           el("button", { actionIcon: "plus", text: noun ? t("Add {item}", { item: inSentence(noun) }) : t("Add"), onclick: () => addRow(undefined) }));
         return { element, get: () => { const v = rows.map((r) => r.get()).filter((x) => x !== undefined); return v.length ? v : undefined; } };
       }

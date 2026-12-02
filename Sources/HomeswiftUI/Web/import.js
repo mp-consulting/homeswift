@@ -35,14 +35,26 @@
     chooseStep();
   }
 
-  /// The welcome page after the first account: what is ready, the import offer, and starting empty.
-  function welcome(main) {
+  /// The welcome page after the first account: what is ready, adding the bridge to the Home app (its code first:
+  /// nothing reaches Apple Home before it), the import offer, and starting empty.
+  async function welcome(main) {
+    const status = await app().api("/api/status").catch(() => null);
+    const index = status?.bridges.findIndex((bridge) => !bridge.childBridge && !bridge.external) ?? -1;
+    const bridge = index >= 0 ? status.bridges[index] : null;
+    const step = (done, text) => el("li", { class: done ? "" : "import-todo" }, el("span", { class: done ? "import-tick" : "import-tick todo" }, icon(done ? "check" : "plus")), text);
     app().show(main, el("section", { class: "card import-welcome" },
       el("h1", { text: t("Your Homeswift is ready") }),
       el("p", { class: "lede", text: t("The bridge is running and you are signed in as the administrator.") }),
       el("ul", { class: "import-done" },
-        el("li", {}, el("span", { class: "import-tick" }, icon("check")), t("Administrator account created")),
-        el("li", {}, el("span", { class: "import-tick" }, icon("check")), t("homeswift is running"))),
+        step(true, t("Administrator account created")),
+        step(true, t("homeswift is running")),
+        bridge ? step(bridge.paired, bridge.paired ? t("Added to the Home app") : t("Add Homeswift to the Home app")) : null),
+      bridge && !bridge.paired && bridge.setupCode ? el("div", { class: "setup import-pair" },
+        el("img", { class: "qr", src: `/api/qr/${index}.svg`, alt: t("Pairing QR code"), width: 148, height: 148 }),
+        el("div", {},
+          el("h2", { text: t("Add Homeswift to the Home app") }),
+          el("p", { text: t("In the Home app: Add Accessory, then scan this code, or choose More options and type it.") }),
+          el("div", { class: "code", text: bridge.setupCode }))) : null,
       el("div", { class: "import-offer" },
         el("span", { class: "import-offer-icon", "aria-hidden": "true" }, icon("upload")),
         el("div", { class: "who" },
@@ -444,6 +456,12 @@
         countBox("encrypted", count("encrypted"), t("Encrypted")),
         countBox("dropped", count("dropped"), t("Dropped"))),
       // replaceChildren takes nodes only: no null, no arrays, so each list is spread.
+      // What Apple Home will see: Homeswift is a bridge of its own, not Homebridge under a new name.
+      el("aside", { class: "import-home-note", "aria-label": t("What changes in the Home app") },
+        el("span", { class: "import-offer-icon", "aria-hidden": "true" }, icon("house")),
+        el("div", {},
+          el("h3", { text: t("What changes in the Home app") }),
+          el("p", { text: t("The Home app sees Homeswift as a new bridge: its accessories arrive as new ones, without the rooms, names, scenes and automations Homebridge's had there. Run both bridges side by side until you have moved what you need, then remove Homebridge from the Home app.") }))),
       ...(items.length === 0 ? [el("p", { class: "muted", text: t("Nothing to import: the config has no platform.") })] : []),
       ...[...groups].map(([name, list]) => el("section", { class: "import-group" },
         el("div", { class: "import-group-head" }, el("h3", { text: name }), el("span", { class: "muted", text: tn("{n} item", "{n} items", list.length) })),

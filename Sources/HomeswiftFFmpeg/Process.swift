@@ -369,8 +369,21 @@ public class FfmpegProcess: @unchecked Sendable {
             "FFmpeg (\(options.codecSupport.ffmpegVersion)) command that errored out was: \(options.codecSupport.ffmpegExec) \(redactCommandLine(commandLineArgs))"
         )
         for line in stderrLog {
-            log.error("\(redactURLPasswords(line))")
+            // A decoder's complaints about a damaged frame are not why it ended: they come by the dozen on any lossy camera
+            // stream, and filled the Errors with noise. They stay in the log, at debug.
+            if Self.isDecoderChatter(line) { log.debug("\(redactURLPasswords(line))") } else { log.error("\(redactURLPasswords(line))") }
         }
+    }
+
+    /// A line FFmpeg's decoders write about a damaged or incomplete frame (`[h264 @ 0x7f…] error while decoding MB 4 7`,
+    /// `concealing 120 DC, 120 AC, 120 MV errors in P frame`): the stream goes on after it.
+    static func isDecoderChatter(_ line: String) -> Bool {
+        let lowered = line.lowercased()
+        guard lowered.hasPrefix("["), lowered.contains(" @ 0x") else { return false }
+        return ["error while decoding", "concealing", "decode_slice_header", "non-existing pps", "no frame!", "missing picture",
+                "corrupt", "left block unavailable", "top block unavailable", "cabac decode", "mb_type", "out of range intra",
+                "invalid nal", "rtp: missed", "max delay reached", "packet mismatch", "could not find ref", "number of reference frames"]
+            .contains { lowered.contains($0) }
     }
 
     // MARK: Start

@@ -643,7 +643,7 @@
     const [state, kind] = kit.blockState(block, plugin, instance);
     const statePill = el("span", { class: `pill status ${kind}`, text: state });
     showAccount(instance?.accountState ?? null, Boolean(instance?.needsAuthorization));
-    kit.setLeaveGuard(Object.assign(async () => !dirty() || await HomeswiftCommon.confirmDialog(t("Leave without saving your changes?")), { quiet: () => !dirty() }));
+    kit.setLeaveGuard(Object.assign(async () => !dirty() || await HomeswiftCommon.confirmDialog(t("Leave without saving your changes?"), { title: t("Unsaved changes"), confirmLabel: t("Discard changes"), cancelLabel: t("Keep editing"), confirmIcon: "trash", danger: true }), { quiet: () => !dirty() }));
     app().show(main,
       app().breadcrumb([t("Plugins"), "/plugins"], ...(hasPage ? [[kit.blockTitle(block), `/plugins/${block.slug}`]] : []), [hasPage ? t("Settings") : kit.blockTitle(block)]),
       el("div", { class: "page-head settings-head" },

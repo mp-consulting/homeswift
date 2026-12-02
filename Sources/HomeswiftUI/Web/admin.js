@@ -11,16 +11,28 @@
   const app = () => window.HomeswiftApp;
   const api = (...args) => app().api(...args);
 
-  const pages = [["bridge", t("Bridge"), "bridge"], ["config", t("Config"), "code"], ["child-bridges", t("Child bridges"), "child"], ["backups", t("Backups"), "archive"], ["vault", t("Vault"), "vault"], ["notifications", t("Notifications"), "bell"], ["updates", t("Updates"), "download"], ["audit", t("Audit log"), "shield"], ["assistant", t("Assistant"), "sparkle"]];
+  const pages = [["bridge", t("Bridge"), "bridge"], ["config", t("Config"), "code"], ["child-bridges", t("Child bridges"), "child"], ["backups", t("Backups"), "archive"], ["vault", t("Vault"), "vault"], ["prices", t("Energy prices"), "bolt"], ["notifications", t("Notifications"), "bell"], ["updates", t("Updates"), "download"], ["audit", t("Audit log"), "shield"], ["assistant", t("Assistant"), "sparkle"]];
 
   const dateTime = HomeswiftI18n.dateTimeFormat({ weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
   const fullDate = HomeswiftI18n.dateTimeFormat({ year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   const when = (iso) => (iso ? dateTime.format(new Date(iso)) : "–");
   const size = (bytes) => HomeswiftCommon.byteSize(bytes);
 
-  /// The pages of Settings as a row of links, the Assistant's with its coloured sparkle.
-  const subnav = (current) => HomeswiftCommon.subnav(t("Settings pages"), "/settings",
-    pages.map(([path, text, glyph]) => [path, text, glyph === "sparkle" ? HomeswiftCommon.sparkle() : glyph]), current);
+  /// The pages of Settings as a row of links, the Assistant's with its coloured sparkle. On a phone, where nine
+  /// tabs ran off the side of the screen with nothing to say so, the row gives way to one button that names the page
+  /// shown and opens the list of them all.
+  const subnav = (current) => {
+    const glyphOf = (glyph) => glyph === "sparkle" ? HomeswiftCommon.sparkle() : glyph;
+    const row = HomeswiftCommon.subnav(t("Settings pages"), "/settings", pages.map(([path, text, glyph]) => [path, text, glyphOf(glyph)]), current);
+    const here = pages.find(([path]) => path === current);
+    const picker = el("button", { type: "button", class: "settings-page-picker", "aria-haspopup": "menu", "aria-expanded": "false",
+      "aria-label": here ? t("Settings page: {page}. Show the others", { page: here[1] }) : t("Settings pages") },
+      here ? (here[2] === "sparkle" ? HomeswiftCommon.sparkle() : HomeswiftCommon.icon(here[2])) : null,
+      el("span", { text: here ? here[1] : t("Settings pages") }), el("span", { class: "muted", text: t("{n} pages", { n: pages.length }) }), HomeswiftCommon.icon("down"));
+    picker.addEventListener("click", (event) => HomeswiftCommon.menu(picker, pages.map(([path, text, glyph]) =>
+      ({ label: text, icon: glyph === "sparkle" ? HomeswiftCommon.sparkle() : glyph, href: `/settings/${path}`, checked: path === current })), { keyboard: event.detail === 0 }));
+    return el("div", { class: "settings-pages" }, row, picker);
+  };
 
   /// A modal question for what cannot be undone (common.js's confirmAction, which plugin pages load too).
   const confirmAction = (options) => HomeswiftCommon.confirmAction(options);
@@ -33,34 +45,69 @@
   async function view(main, [page = ""] = []) {
     // Settings opens on its first page, Bridge.
     if (!page) { history.replaceState(null, "", "/settings/bridge"); page = "bridge"; }
-    const draw = { bridge: bridgePage, config: (main) => app().configPage(main, subnav("config")), "child-bridges": childBridgesPage, backups: backupsPage, vault: vaultPage, notifications: (main) => window.HomeswiftHome.notificationsView(main, subnav("notifications")), updates: updatesPage, audit: auditPage, assistant: (main) => app().assistantPage(main, subnav("assistant")) }[page];
+    const draw = { bridge: bridgePage, prices: pricesPage, config: (main) => app().configPage(main, subnav("config")), "child-bridges": childBridgesPage, backups: backupsPage, vault: vaultPage, notifications: (main) => window.HomeswiftHome.notificationsView(main, subnav("notifications")), updates: updatesPage, audit: auditPage, assistant: (main) => app().assistantPage(main, subnav("assistant")) }[page];
     if (!draw) { app().show(main, app().pageHead(t("Settings"), t("No such page.")), subnav(null)); return; }
     await draw(main);
   }
 
-  // ---- Bridge: its block, the network, pairings, caches, schedules -----------------------------------------
+  /// A section of a Settings page that is seldom needed: folded under its heading (an h2) and a line on its state,
+  /// opened when that state needs a look.
+  const foldedSection = (title, note, open, ...content) => {
+    const section = el("details", { class: "settings-fold" },
+      el("summary", {}, el("h2", { text: title }), note ? el("span", { class: "muted", text: note }) : null, HomeswiftCommon.icon("down")),
+      el("div", { class: "settings-fold-body" }, ...content));
+    section.open = open;
+    return section;
+  };
+
+  /// A card's title (its head's name) read as the section heading it is.
+  const asHeadings = (...cards) => {
+    for (const card of cards) {
+      const title = card?.querySelector(":scope > .server-head > .who > strong, :scope > form > .server-head > .who > strong, :scope > summary .who > strong");
+      title?.setAttribute("role", "heading");
+      title?.setAttribute("aria-level", "2");
+    }
+    return cards;
+  };
+
+  // ---- Bridge: its block, where the home is, the network, pairings, caches, schedules ---------------------------
 
   async function bridgePage(main) {
-    const [settings, pairings, caches, plugins, tariffs, location] = await Promise.all([
+    const [settings, pairings, caches, plugins, location] = await Promise.all([
       api("/api/settings/bridge"), api("/api/pairings"), api("/api/cached-accessories"), api("/api/plugins").catch(() => null),
-      api("/api/settings/tariffs").catch(() => ({ tariffs: [] })), api("/api/settings/location").catch(() => ({ location: null }))]);
+      api("/api/settings/location").catch(() => ({ location: null }))]);
+    const bridge = settings.bridge || {};
+    const uiBlock = plugins?.blocks.find((block) => block.platform === "HomeswiftUI");
+    const paired = pairings.bridges.filter((one) => one.paired).length;
+    const waiting = pairings.bridges.length - paired;
+    const stale = caches.accessories.filter((cached) => cached.orphaned || cached.restoredOnly).length;
+    app().show(main,
+      app().pageHead(t("Bridge"), t("Its name and setup code, where the home is, the network, its pairings with the Home app and the accessories it keeps.")),
+      subnav("bridge"),
+      ...asHeadings(bridgeForm(settings, bridge, pairings.bridges.find((one) => one.kind === "main")), locationCard(location), networkCard(settings)),
+      // Pairings and caches are for when something is wrong: folded, unless a server waits for the Home app or a cache
+      // keeps accessories no plugin added again.
+      foldedSection(t("HomeKit pairings"), waiting ? tn("{n} bridge waits for the Home app", "{n} bridges wait for the Home app", waiting)
+        : tn("{n} bridge, paired", "{n} bridges, all paired", pairings.bridges.length), waiting > 0,
+        el("p", { class: "muted", text: t("Who the Home app knows each bridge by") }),
+        el("div", { class: "grid" }, pairings.bridges.map(pairingCard))),
+      foldedSection(t("Cached accessories"), stale ? tn("{n} stale accessory", "{n} stale accessories", stale) : tn("{n} accessory, all current", "{n} accessories, all current", caches.accessories.length), stale > 0,
+        cachesSection(caches, { folded: true })),
+      schedulesCard(uiBlock),
+      dangerZone(pairings.bridges.find((one) => one.kind === "main")));
+  }
+
+  // ---- Energy prices: the Tariffs (bridge.tariffs), for the costs on the Status and Energy pages --------------
+
+  async function pricesPage(main) {
+    const tariffs = await api("/api/settings/tariffs").catch(() => ({ tariffs: [] }));
     const allTariffs = tariffs.tariffs ?? [];
     // A gas or water Tariff is offered once the bridge keeps a Meter of that kind, or has its Tariff.
     const kinds = new Set(tariffs.meterKinds ?? []);
-    const bridge = settings.bridge || {};
-    const uiBlock = plugins?.blocks.find((block) => block.platform === "HomeswiftUI");
     app().show(main,
-      app().pageHead(t("Settings"), t("The bridge, its pairings and cached accessories, child bridges, backups and the audit log.")),
-      subnav("bridge"),
-      bridgeForm(settings, bridge, pairings.bridges.find((one) => one.kind === "main")),
-      locationCard(location),
-      tariffCard(allTariffs),
-      ...["gas", "water"].filter((kind) => kinds.has(kind)).map((kind) => tariffCard(allTariffs, kind)),
-      networkCard(settings),
-      sectionHead(t("HomeKit pairings"), t("Who the Home app knows each server by")),
-      el("div", { class: "grid" }, pairings.bridges.map(pairingCard)),
-      cachesSection(caches),
-      schedulesCard(uiBlock));
+      app().pageHead(t("Energy prices"), t("What the home pays for electricity, and gas or water once a meter measures them: the costs on the Status and Energy pages come from them.")),
+      subnav("prices"),
+      ...asHeadings(tariffCard(allTariffs), ...["gas", "water"].filter((kind) => kinds.has(kind)).map((kind) => tariffCard(allTariffs, kind))));
   }
 
   // ---- The Location: a Bridge Setting (bridge.location), for sunrise and sunset and the weather ----------------
@@ -276,7 +323,8 @@
       nextInfo, searchForm, map.node,
       el("div", { class: "fields" }, field(t("Latitude"), lat), field(t("Longitude"), lon), field(t("Name"), name, t("Only for you to recognise it."))),
       el("div", { class: "actions" },
-        el("button", { actionIcon: "check", class: "primary", text: t("Save"), onclick: () => {
+        // Not primary: the page's one primary is the bridge's Save and restart.
+        el("button", { actionIcon: "check", text: t("Save the location"), onclick: () => {
           if (lat.value === "" || lon.value === "" || !lat.reportValidity() || !lon.reportValidity()) return say(line, t("Choose a location on the map or enter valid coordinates."), "error");
           say(line, t("Saving coordinates…"));
           save(typed());
@@ -289,6 +337,46 @@
   /// gas or water, by period of the day and week. It edits that kind's latest Tariff; saved with another first day, it
   /// is a new Tariff from that day and the earlier ones keep their prices, so past costs stay right. `tariffs` is every
   /// kind's, shared by the cards: a save writes them all. No restart.
+  /// The currencies a Tariff offers first; Other… takes any ISO 4217 code.
+  const commonCurrencies = ["EUR", "USD", "GBP", "CHF", "CAD", "AUD", "NZD", "JPY", "CNY", "HKD", "SGD", "INR", "KRW", "BRL", "MXN", "ZAR",
+    "SEK", "NOK", "DKK", "ISK", "PLN", "CZK", "HUF", "RON", "TRY", "ILS", "AED"];
+  /// The currency of the home's time zone, for a home with no Tariff yet (EUR for Europe/Lisbon).
+  const zoneCurrencies = { "Europe/London": "GBP", "Europe/Zurich": "CHF", "Europe/Oslo": "NOK", "Europe/Stockholm": "SEK", "Europe/Copenhagen": "DKK",
+    "Europe/Warsaw": "PLN", "Europe/Prague": "CZK", "Europe/Budapest": "HUF", "Europe/Bucharest": "RON", "Europe/Istanbul": "TRY", "Atlantic/Reykjavik": "ISK",
+    "Asia/Tokyo": "JPY", "Asia/Shanghai": "CNY", "Asia/Hong_Kong": "HKD", "Asia/Singapore": "SGD", "Asia/Kolkata": "INR", "Asia/Seoul": "KRW",
+    "Asia/Dubai": "AED", "Asia/Jerusalem": "ILS", "America/Sao_Paulo": "BRL", "America/Mexico_City": "MXN", "America/Toronto": "CAD",
+    "America/Vancouver": "CAD", "Africa/Johannesburg": "ZAR", "Pacific/Auckland": "NZD" };
+  const homeCurrency = () => {
+    const zone = HomeswiftI18n.homeTimeZone ?? "";
+    if (zoneCurrencies[zone]) return zoneCurrencies[zone];
+    if (zone.startsWith("Europe/") || /^Atlantic\/(Azores|Madeira|Canary)$/.test(zone)) return "EUR";
+    if (zone.startsWith("Australia/")) return "AUD";
+    if (zone.startsWith("America/")) return "USD";
+    return "EUR";
+  };
+  /// A currency select of the common ISO currencies, by name, with Other… for any other code. It reads and takes
+  /// its code as `value`, like the text field it replaces.
+  function currencyPicker(current) {
+    const names = new Intl.DisplayNames([HomeswiftI18n.language, "en"], { type: "currency" });
+    const initial = (current || homeCurrency()).toUpperCase();
+    const codes = commonCurrencies.includes(initial) ? commonCurrencies : [...commonCurrencies, initial];
+    const select = el("select", { "aria-label": t("Currency") },
+      codes.map((code) => el("option", { value: code, text: `${code} · ${names.of(code) ?? code}` }))
+        .sort((a, b) => a.value.localeCompare(b.value)),
+      el("option", { value: "other", text: t("Other…") }));
+    const other = el("input", { type: "text", placeholder: "EUR", maxLength: 3, pattern: "[A-Za-z]{3}", autocomplete: "off", spellcheck: false,
+      "aria-label": t("Currency code"), hidden: true });
+    select.value = initial;
+    select.addEventListener("change", () => {
+      other.hidden = select.value !== "other";
+      other.required = !other.hidden;
+      if (!other.hidden) other.focus();
+    });
+    const node = el("span", { class: "currency-picker" }, select, other);
+    Object.defineProperty(node, "value", { get: () => select.value === "other" ? other.value.trim() : select.value });
+    return node;
+  }
+
   function tariffCard(tariffs, kind = "electricity") {
     const kindOf = (one) => one.kind ?? "electricity";
     const mine = tariffs.filter((one) => kindOf(one) === kind);
@@ -303,7 +391,7 @@
     const isoToday = HomeswiftCommon.isoDay(new Date());
     const daysChoices = [["", t("Every day")], ["1,2,3,4,5", t("Weekdays")], ["6,7", t("Weekends")]];
     const start = el("input", { type: "date", value: latest?.start ?? isoToday, required: true });
-    const currency = el("input", { type: "text", value: latest?.currency ?? "", placeholder: "EUR", maxLength: 3, pattern: "[A-Za-z]{3}", autocomplete: "off", spellcheck: false });
+    const currency = currencyPicker(latest?.currency);
     const exportPrice = el("input", { type: "number", min: 0, step: "any", inputMode: "decimal", value: latest?.exportPrice ?? "", placeholder: t("Not paid") });
     const rows = el("div", { class: "tariff-periods" });
     const message = el("p", { class: "status-line muted", role: "status" });
@@ -315,6 +403,7 @@
       for (const node of units) node.textContent = `${code}/${node.per}`;
     }
     currency.addEventListener("input", showUnits);
+    currency.addEventListener("change", showUnits);
     /// A control with its own small name over it: a phone's period has no column heads (the wide one does, and the
     /// names hide there).
     const cell = (text, control, extra = null) => el("label", { class: `tariff-cell${extra ? " with-unit" : ""}` }, el("span", { class: "tariff-cell-label", text }), control, extra);
@@ -359,7 +448,7 @@
           el("div", { class: "muted", text: words[1] }))),
       el("div", { class: "fields" },
         field(t("Applies from"), start, t("Another day starts a new tariff: the days before it keep their prices.")),
-        field(t("Currency"), currency, t("A currency code, such as EUR, USD or GBP.")),
+        field(t("Currency"), currency, t("Other… takes any three-letter ISO code.")),
         electricity ? field(t("Export price"), el("span", { class: "tariff-cell with-unit" }, exportPrice, unit("kWh")), t("What a kWh sent back to the grid is paid, if it is.")) : null),
       el("div", { class: "field" }, el("span", { class: "field-title", text: t("Prices") }),
         el("span", { class: "help", text: t("Each part of the week once: a period ending before it starts runs past midnight.") }),
@@ -469,8 +558,22 @@
           button.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${direction === 1 ? "M4 10l4-4 4 4" : "M4 6l4 4 4-4"}"/></svg>`;
           return button;
         })));
+    // A field homeswift restarts to apply carries a "Restart needed" tag by its title (all but the Home Language).
+    const restartTag = () => el("span", { class: "pill restart-tag", text: t("Restart needed") });
+    const field = (title, control, help) => {
+      const node = HomeswiftCommon.field(title, control, help);
+      node.querySelector(".field-title")?.append(" ", restartTag());
+      return node;
+    };
     const initial = JSON.stringify(read());
-    const form = el("form", { class: "card form-card", onsubmit: async (event) => {
+    // The button says what saving does: the Home Language alone applies at once, anything else restarts homeswift.
+    const restartNeeded = () => {
+      const before = JSON.parse(initial), next = read();
+      return Object.keys({ ...before, ...next }).some((key) => key !== "language" && JSON.stringify(before[key]) !== JSON.stringify(next[key]));
+    };
+    const label = save.querySelector("span:not(.action-icon)") ?? save;
+    const paintSave = () => { label.textContent = restartNeeded() ? t("Save (restart needed)") : t("Save"); };
+    const form = el("form", { class: "card form-card", oninput: paintSave, onchange: paintSave, onsubmit: async (event) => {
       event.preventDefault();
       const next = read();
       if (JSON.stringify(next) === initial) { message.className = "status-line muted"; message.textContent = t("Nothing changed."); return; }
@@ -480,7 +583,7 @@
       const before = JSON.parse(initial);
       const live = Object.keys({ ...before, ...next }).filter((key) => JSON.stringify(before[key]) !== JSON.stringify(next[key])).every((key) => key === "language");
       if (!live && !(await confirmAction({ title: t("Restart homeswift with these settings?"), danger: false, confirmLabel: t("Save and restart"),
-        text: [t("The bridge block is the bridge's HomeKit identity: homeswift restarts to apply it, and every connection drops for a few seconds."),
+        text: [t("These settings are the bridge's HomeKit identity: homeswift restarts to apply them, and every connection drops for a few seconds."),
           "pin" in next ? t("A new setup code applies to new pairings only: the Home app keeps the bridge.") : ""] }))) return;
       await busy(save, async () => {
         await checkPort();
@@ -490,7 +593,7 @@
       }, (e) => { message.className = "status-line error"; message.textContent = e.message; });
     } },
       el("div", { class: "server-head" }, tile("bridge", "orange"),
-        el("div", { class: "who" }, el("strong", { text: t("Bridge") }), el("div", { class: "muted", text: t("config.json's bridge block") }))),
+        el("div", { class: "who" }, el("strong", { text: t("Bridge") }), el("div", { class: "muted", text: t("How the Home app sees this bridge") }))),
       el("div", { class: "facts lead" }, fact(t("Device ID"), settings.deviceId, { class: "mono" }), fact(t("Listening on port"), settings.listeningPort ?? "?"),
         fact(t("Home app"), main?.paired ? t("Paired · {count}", { count: main.controllers }) : t("Not paired"))),
       el("div", { class: "fields" },
@@ -499,7 +602,7 @@
         // The code and its QR code side by side, across the form: they say the same thing.
         el("div", { class: "field setup-field" },
           el("div", { class: "setup-field-main" },
-            el("label", { class: "field-title", for: "bridge-pin", text: t("Setup code") }),
+            el("label", { class: "field-title", for: "bridge-pin" }, t("Setup code"), " ", restartTag()),
             el("div", { class: "setup-code-field" }, fields.pin, copyPin, copied),
             el("span", { class: "help", text: t("The code the Home app asks for, as XXX-XX-XXX. It is never logged.") }), qrNote),
           qr),
@@ -507,22 +610,47 @@
         field(t("History kept (days)"), fields.historyDays, t("Each change of every accessory, and the Logbook. 14 days when empty.")),
         field(t("Hourly history kept (years)"), fields.historyYears, t("The hourly lowest, average and highest of numbers. 10 years when empty.")),
         field(t("Home Time"), fields.timeZone, t("The home's time zone: Tariffs, Automations, the History and the log run on it. Empty uses the host's.")),
-        field(t("Home Language"), fields.language, t("For what has no one reader: notifications on ntfy, Pushover, Telegram and the webhook, and the daily digest."))),
+        HomeswiftCommon.field(t("Home Language"), fields.language, t("For what has no one reader: notifications on ntfy, Pushover, Telegram and the webhook, and the daily digest."))),
       el("p", { class: "help", text: t("The device ID stays: a new one is a new bridge to the Home app. To pair again from scratch, reset the bridge's pairings below.") }),
       el("div", { class: "actions" }, save), message);
     portStatus.style.display = "block";
     portControl.parentElement.append(portStatus);
+    paintSave();
     return form;
   }
 
   /// What this machine runs the bridge with: its addresses and the advertiser. Homeswift listens on every
   /// interface and has no setting for the interfaces to bind or advertise on, nor another mDNS backend.
+  /// What an address (`a.b.c.d/prefix`) is: the home network, or another one the Home app does not use, with why
+  /// it is there.
+  function addressKind(address) {
+    const [a, b] = address.split(/[./]/).map(Number);
+    if (a === 169 && b === 254) return t("Link-local: no network gave this interface an address");
+    if (a === 172 && b >= 17 && b <= 31) return t("Most likely a container network (Docker)");
+    if (a === 100 && b >= 64 && b <= 127) return t("A VPN (Tailscale and others use these)");
+    if (a === 10 || (a === 192 && b === 168) || (a === 172 && b === 16)) return null;
+    return t("Not a home network address");
+  }
+
+  /// What this machine runs the bridge with: its addresses and the advertiser. Homeswift listens on every
+  /// interface and has no setting for the interfaces to bind or advertise on, nor another mDNS backend. The home
+  /// network's addresses come first; the others (a container's, link-local, a VPN's) fold away, each saying what it is.
   function networkCard(settings) {
+    const addresses = settings.addresses ?? [];
+    // 172.17–31 is Docker's, but a router may hand those out too: with no other private address, they are the home's.
+    const container = (address) => /^172\.(1[7-9]|2\d|3[01])\./.test(address);
+    const anyPrivate = addresses.some((address) => !addressKind(address));
+    const kindOf = (address) => !anyPrivate && container(address) ? null : addressKind(address);
+    const home = addresses.filter((address) => !kindOf(address));
+    const others = addresses.filter((address) => kindOf(address));
     return el("div", { class: "card server" },
       el("div", { class: "server-head" }, tile("system", "grey"),
         el("div", { class: "who" }, el("strong", { text: t("Network") }), el("div", { class: "muted", text: t("Where the Home app finds the bridge") }))),
-      el("div", { class: "facts" }, fact(t("Advertised with"), settings.advertiser), fact(t("Interfaces"), t("Every one")), fact(t("Port"), settings.listeningPort ?? "?")),
-      settings.addresses?.length ? el("div", { class: "chips" }, settings.addresses.map((address) => el("span", { class: "chip mono", text: address }))) : null,
+      el("div", { class: "facts" }, fact(t("Advertised with"), settings.advertiser), fact(t("Port"), settings.listeningPort ?? "?"),
+        fact(t("Home network"), home.length ? home.join(", ") : t("None found"), { class: "mono" })),
+      others.length ? el("details", { class: "more-options network-others" },
+        el("summary", { text: tn("{n} other interface", "{n} other interfaces", others.length) }),
+        el("ul", { class: "network-other-list" }, others.map((address) => el("li", {}, el("span", { class: "mono", text: address }), el("span", { class: "muted", text: kindOf(address) }))))) : null,
       el("p", { class: "muted note", text: t("Homeswift listens and advertises on every interface, with the system's mDNS: there is no interface or mDNS backend to choose, as Homebridge's bind and advertiser settings do.") }));
   }
 
@@ -535,10 +663,24 @@
         el("span", { class: `pill status ${bridge.paired ? "on" : "away"}`, text: bridge.paired ? t("Paired · {count}", { count: bridge.controllers }) : t("Not paired") })),
       el("div", { class: "facts" }, fact(t("Device ID"), bridge.deviceId, { class: "mono" }), fact(t("Controllers"), bridge.controllers), fact(t("Admins"), bridge.admins)),
       el("div", { class: "card-foot" },
-        el("span", { class: "muted", text: bridge.paired ? t("In the Home app") : t("Waiting to be added (setup code on the Status page)") }),
-        menuButton(t("Actions for {name}", { name: bridge.name }), () => [
-          { label: t("Reset pairings…"), icon: "key", danger: true, onSelect: () => resetPairings(bridge) },
-        ])));
+        // The main bridge's setup code is on this page, above; a child bridge's is on Child bridges.
+        el("span", { class: "muted", text: bridge.paired ? t("In the Home app") : bridge.kind === "main" ? t("Waiting to be added: its setup code is above")
+          : bridge.kind === "child" ? t("Waiting to be added: its setup code is on Child bridges") : t("Waiting to be added (setup code on the Status page)") }),
+        // Named, not behind a menu of one: what it does is on the button.
+        el("button", { type: "button", class: "small danger", actionIcon: "key", text: t("Reset pairings…"), onclick: () => resetPairings(bridge) })));
+  }
+
+  /// What cannot be taken back, in sight at the foot of the Bridge page rather than in a menu: forgetting the Home
+  /// app's pairings of the main bridge, and emptying every accessory cache.
+  function dangerZone(main) {
+    const row = (title, text, button) => el("div", { class: "danger-zone-row" }, el("div", {}, el("strong", { text: title }), el("p", { class: "muted", text })), button);
+    return el("section", { class: "danger-zone-group", "aria-labelledby": "bridge-danger-title" },
+      el("h2", { id: "bridge-danger-title", text: t("Danger zone") }),
+      el("div", { class: "card rows" },
+        main ? row(t("Reset pairings"), t("The Home app forgets {name} with its accessories, rooms, scenes and automations. Add it again with its setup code.", { name: main.name }),
+          el("button", { type: "button", class: "danger", actionIcon: "key", text: t("Reset pairings…"), onclick: () => resetPairings(main) })) : null,
+        row(t("Reset every cache"), t("Accessories leave HomeKit while the plugins add them again; their ids stay, so rooms and automations come back."),
+          el("button", { type: "button", class: "danger", actionIcon: "trash", text: t("Reset every cache…"), onclick: resetCaches }))));
   }
 
   async function resetPairings(bridge) {
@@ -552,7 +694,7 @@
   }
 
   /// The accessory caches: what each plugin's cache brings back at start, the stale ones first.
-  function cachesSection(caches) {
+  function cachesSection(caches, { folded = false } = {}) {
     const list = [...caches.accessories].sort((a, b) => (b.orphaned || b.restoredOnly) - (a.orphaned || a.restoredOnly) || a.name.localeCompare(b.name));
     const row = (cached) => el("div", { class: "row" },
       el("div", { class: "who" }, el("strong", { text: cached.name }),
@@ -562,9 +704,8 @@
       menuButton(t("Actions for {name}", { name: cached.name }), () => [
         { label: t("Remove from the cache…"), icon: "trash", danger: true, onSelect: () => removeCached(cached) },
       ]));
-    const reset = menuButton(t("Actions for every cache"), () => [
-      { label: t("Reset every cache…"), icon: "trash", danger: true, onSelect: resetCaches },
-    ]);
+    // Resetting every cache is in the page's Danger zone, named; here only the search and filters.
+    const reset = null;
     const search = el("input", { type: "search", class: "search", placeholder: t("Search cached accessories"), "aria-label": t("Search cached accessories") });
     const totalText = tn("{count} in {n} cache file", "{count} in {n} cache files", new Set(list.map((c) => c.cacheFile)).size, { count: list.length });
     const matchCount = el("span", { class: "muted", role: "status", "aria-live": "polite", text: totalText });
@@ -610,9 +751,10 @@
     filters.append(filterCount);
     search.addEventListener("input", filter);
     search.addEventListener("search", filter);
+    // Folded under its own heading, the tools need no second one.
+    const tools = el("div", { class: "cached-search-tools" }, list.length ? [search, filters] : null, reset);
     return el("section", {},
-      sectionHead(t("Cached accessories"), null, matchCount,
-        el("div", { class: "cached-search-tools" }, list.length ? [search, filters] : null, reset)),
+      folded ? el("div", { class: "section-head" }, matchCount, tools) : sectionHead(t("Cached accessories"), null, matchCount, tools),
       list.length ? [results, empty] : el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("accessory")), el("p", { class: "muted", text: t("No cached accessory.") })));
 
   }
@@ -704,10 +846,10 @@
       message.textContent = "";
       busy(event.currentTarget, async () => draw(await api("/api/updates/check", { method: "POST", body: {} })), (error) => { message.textContent = error.message; });
     } });
-    const relaunch = el("button", { type: "button", class: "link", onclick: (event) => app().restartBridge(event) }, HomeswiftCommon.icon("power"), el("span", { text: t("Restart homeswift…") }));
+    // No Restart of its own: the release's card offers Relaunch now once an update is installed and waits for it.
     draw(update);
     app().show(main,
-      app().pageHead(t("Settings"), t("The bridge, its pairings and cached accessories, child bridges, backups and the audit log.")),
+      app().pageHead(t("Updates"), t("This version, the latest release, and installing it.")),
       subnav("updates"),
       el("section", { class: "updates-settings" },
         el("div", { class: "card server" },
@@ -715,8 +857,7 @@
           el("div", { class: "update-preferences" },
             el("label", { class: "toggle" }, el("span", { class: "switch" }, automatic, el("span")),
               el("span", {}, el("span", { class: "field-title", text: t("Check for updates twice a day") }),
-                el("p", { class: "help", text: t("Asks GitHub for the latest release and says so on the Status page. The request carries only this version.") })))),
-          el("div", { class: "actions dashboard-quick-actions" }, relaunch))));
+                el("p", { class: "help", text: t("Asks GitHub for the latest release and says so on the Status page. The request carries only this version.") })))))));
   }
 
   // ---- Child bridges -------------------------------------------------------------------------------------
@@ -725,12 +866,21 @@
     const [{ childBridges }, status, plugins] = await Promise.all([api("/api/child-bridges"), api("/api/status"), api("/api/plugins")]);
     const slugs = new Map(withSlugs(status.bridges, "bridge").map((bridge) => [bridge.deviceId, bridge.slug]));
     const tone = { ok: "on", degraded: "away", stopped: "paused" };
+    // The plugins' own state (the Plugins page's): a bridge that runs can still carry a plugin whose devices do not
+    // answer, and its card says both rather than Running alone.
+    const instances = new Map((plugins.platforms ?? []).map((instance) => [instance.name, instance]));
+    const pluginTrouble = (bridge) => bridge.running ? bridge.instances.map((name) => instances.get(name)).filter(Boolean).flatMap((instance) =>
+      instance.noneResponding ? [t("{plugin}: no accessory responds", { plugin: instance.name })]
+        : instance.needsAuthorization ? [t("{plugin}: needs signing in again", { plugin: instance.name })]
+        : app().failingNow(instance.problem) ? [t("{plugin}: errors in its log", { plugin: instance.name })] : []) : [];
     const card = (bridge) => {
       const failures = Object.entries(bridge.failedPlugins ?? {});
+      const trouble = pluginTrouble(bridge);
+      const state = bridge.status === "stopped" && bridge.stoppedManually ? t("Stopped by hand") : { ok: t("Bridge running"), degraded: t("Degraded"), stopped: t("Stopped [bridge]") }[bridge.status] ?? bridge.status;
       return el("div", { class: "card server" },
         el("div", { class: "server-head" }, tile("child", "violet"),
           el("div", { class: "who" }, el("strong", { text: bridge.name }), el("div", { class: "muted", text: bridge.plugins.join(", ") || t("No plugin") })),
-          el("span", { class: `pill status ${tone[bridge.status] ?? "standby"}`, text: bridge.status === "stopped" && bridge.stoppedManually ? t("Stopped by hand") : { ok: t("Running"), degraded: t("Degraded"), stopped: t("Stopped [bridge]") }[bridge.status] ?? bridge.status })),
+          el("span", { class: `pill status ${trouble.length && bridge.status === "ok" ? "away" : tone[bridge.status] ?? "standby"}`, text: trouble.length ? [state, ...trouble].join(" · ") : state })),
         el("div", { class: "facts lead" }, fact(t("Device ID"), bridge.id, { class: "mono" }), fact(t("Port"), bridge.port ?? "–"), fact(t("Accessories"), bridge.accessories)),
         el("div", { class: "facts" }, fact(t("Up [uptime]"), bridge.uptimeSeconds == null ? "–" : app().formatDuration(bridge.uptimeSeconds)), fact(t("Restarts"), bridge.restarts),
           fact(t("Pairing"), bridge.paired ? t("Paired · {count}", { count: bridge.controllers }) : t("Not paired"))),
@@ -752,19 +902,26 @@
     const empty = (text, ...actions) => el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("child")),
       el("p", { class: "muted", text }), actions.length ? el("div", { class: "actions" }, actions) : null);
     app().show(main,
-      app().pageHead(t("Child bridges"), t("Plugins on HomeKit bridges of their own (a block with _bridge), inside this process: one can restart without the others.")),
+      app().pageHead(t("Child bridges"), t("Plugins that each run as a HomeKit bridge of their own, inside this process: one can restart without the others.")),
       subnav("child-bridges"),
       // Without a plugin there is nothing to put on a bridge of its own: one empty state, the way to add one.
+      // The child bridges first, what this page is for; then the plugins, those on a child bridge first and the
+      // ones on the main bridge folded, where one is picked to move it to a bridge of its own.
       blocks.length ? [
+        childBridges.length ? el("div", { class: "servers" }, childBridges.map(card))
+          : empty(t("No child bridges yet. Configure a plugin below to give it its own bridge.")),
         el("section", {}, sectionHead(t("Plugin bridges")),
-          el("div", { class: "card rows" }, blocks.map((block) =>
-            // A plugin on a child bridge stands out: the violet of the child bridges' cards below.
-            el("div", { class: "row" }, block.childBridge ? tile("child", "violet") : tile("bridge", "grey"),
+          ...(() => {
+            const row = (block) => el("div", { class: "row" }, block.childBridge ? tile("child", "violet") : tile("bridge", "grey"),
               el("div", { class: "who" }, el("strong", { text: block.name }),
                 block.childBridge ? el("div", {}, el("span", { class: "pill child-bridge", text: t("Child bridge") })) : el("div", { class: "muted", text: t("Main bridge") })),
-              el("button", { actionIcon: "sliders", text: t("Configure"), onclick: () => editChildBridge(block) }))))),
-        childBridges.length ? el("div", { class: "servers" }, childBridges.map(card))
-          : empty(t("No child bridges yet. Configure a plugin above to give it its own bridge.")),
+              el("button", { actionIcon: "sliders", text: t("Configure"), onclick: () => editChildBridge(block) }));
+            const own = blocks.filter((block) => block.childBridge), shared = blocks.filter((block) => !block.childBridge);
+            return [own.length ? el("div", { class: "card rows" }, own.map(row)) : null,
+              shared.length ? el("details", { class: "more-options child-bridge-main", open: !own.length },
+                el("summary", { text: tn("{n} plugin on the main bridge", "{n} plugins on the main bridge", shared.length) }),
+                el("div", { class: "card rows" }, shared.map(row))) : null];
+          })()),
       ] : empty(t("No plugins yet. Add one, then give it a HomeKit bridge of its own here."),
         el("a", { class: "button primary", href: "/plugins", actionIcon: "plus", text: t("Add a plugin") })));
   }
@@ -930,7 +1087,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       } catch (e) { detail.replaceChildren(el("p", { class: "error", text: e.message })); }
     };
     const restore = async () => {
-      if (!(await confirmAction({ title: t("Restore this config.json?"), confirmLabel: t("Restore"), text: t("It replaces config.json (which is kept as a backup first) and applies at once, as a save does: plugins reload, and the bridge block restarts homeswift.") }))) return;
+      if (!(await confirmAction({ title: t("Restore this config.json?"), confirmLabel: t("Restore"), text: t("It replaces config.json (which is kept as a backup first) and applies at once, as a save does: plugins reload, and a change to the Bridge settings restarts homeswift.") }))) return;
       await busy(null, async () => {
         const result = await api(`/api/config/backups/${encodeURIComponent(backup.name)}/restore`, { method: "POST" });
         detail.classList.remove("hidden");
@@ -973,7 +1130,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
 
   async function vaultPage(main) {
     const [vault, plan] = await Promise.all([api("/api/vault"), api("/api/vault/migration")]);
-    const add = el("button", { actionIcon: "plus", class: "primary", text: t("Add a secret"), onclick: () => entryDialog(null, vault) });
+    // One primary on the page: moving config.json's secrets in, while there are some; else adding one.
+    const add = el("button", { actionIcon: "plus", class: plan.items.length ? "" : "primary", text: t("Add a secret"), onclick: () => entryDialog(null, vault) });
     app().show(main,
       app().pageHead(t("Vault"), t("The bridge's passwords, keys and tokens by name, sealed on disk. config.json names them as vault:<name>; a saved value is never shown again.")),
       subnav("vault"),
@@ -1001,19 +1159,37 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         ["users", t("Most used"), (a, b) => b.entry.usedBy.length - a.entry.usedBy.length]],
       filters: [["all", t("All entries"), () => true],
         ["attention", t("Needs attention"), ({ entry }) => attention(entry) < 3],
-        ["unused", t("Not used yet"), ({ entry }) => unused(entry)],
+        ["unused", t("No setting names it"), ({ entry }) => unused(entry)],
         ...kinds.map(([kind, label]) => [kind, label, ({ entry }) => entry.kind === kind])],
       placeholder: t("Search the vault"), sortLabel: t("Sort entries"), filterLabel: t("Show entries"), empty: t("No entry matches."),
       counted: (shown, total) => t("{shown} of {total} entries", { shown, total }) });
   }
 
   /// When an entry expires, as a warning from 30 days before.
+  /// A date for a row that may be months or years away: its year when not this one (without it, last spring's date
+  /// read as this spring's, an entry used long ago as expired), with how far it is ("in 3 months", "2 years ago") and
+  /// the exact time in its title.
+  const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const dayThisYear = HomeswiftI18n.dateTimeFormat({ day: "numeric", month: "short" });
+  const dayAnyYear = HomeswiftI18n.dateTimeFormat({ day: "numeric", month: "short", year: "numeric" });
+  function datedWhen(iso) {
+    const date = new Date(iso);
+    const days = (date - Date.now()) / 86_400_000;
+    const far = Math.abs(days);
+    const distance = far < 1 ? relative.format(Math.round((date - Date.now()) / 3_600_000), "hour")
+      : far < 45 ? relative.format(Math.round(days), "day")
+      : far < 365 ? relative.format(Math.round(days / 30.4), "month") : relative.format(Math.round(days / 365.25), "year");
+    const day = (date.getFullYear() === new Date().getFullYear() ? dayThisYear : dayAnyYear).format(date);
+    return { text: t("{date} ({distance})", { date: day, distance }), title: fullDate.format(date) };
+  }
+
   function expiry(entry) {
     if (!entry.expires) return null;
     const date = new Date(entry.expires);
     const days = (date - Date.now()) / 86_400_000;
-    if (days < 0) return el("span", { class: "error", text: t("Expired {date}", { date: when(entry.expires) }) });
-    return el("span", { class: days < 30 ? "warning" : "muted", text: t("Expires {date}", { date: when(entry.expires) }) });
+    const { text, title } = datedWhen(entry.expires);
+    if (days < 0) return el("span", { class: "error", title, text: t("Expired {date}", { date: text }) });
+    return el("span", { class: days < 30 ? "warning" : "muted", title, text: t("Expires {date}", { date: text }) });
   }
 
   /// Each kind's glyph and tone: a list of names reads by kind at a glance.
@@ -1021,14 +1197,14 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
 
   function entryRow(entry, vault) {
     const [glyph, tone] = kindLooks[entry.kind] ?? ["key", "grey"];
-    const detail = el("div", { class: "row-detail hidden", id: `vault-users-${entry.name}` },
-      el("p", { class: "muted", text: t("config.json names it in:") }), el("pre", { class: "mono", text: entry.usedBy.join("\n") }));
+    const detail = entry.usedBy.length ? el("div", { class: "row-detail hidden", id: `vault-users-${entry.name}` },
+      el("p", { class: "muted", text: t("config.json names it in:") }), el("pre", { class: "mono", text: entry.usedBy.join("\n") })) : null;
     // Who uses it: the count opens the settings that name it, where the eye already is.
     const users = entry.usedBy.length
       ? el("button", { type: "button", class: "link vault-users", actionIcon: "search", "aria-expanded": "false", "aria-controls": detail.id,
         text: tn("Used by {n} setting", "Used by {n} settings", entry.usedBy.length),
         onclick: (event) => event.currentTarget.setAttribute("aria-expanded", String(!detail.classList.toggle("hidden"))) })
-      : el("span", { text: entry.owner ? t("Kept by {plugin}", { plugin: entry.owner }) : t("Not used yet") });
+      : el("span", { text: entry.owner ? t("Kept by {plugin}", { plugin: entry.owner }) : t("No setting names it") });
     // A login names its fields; the other kinds hold one value, which the kind already says.
     const kind = entry.kind === "login" ? `${kindNames.login} · ${entry.fields.map(fieldName).join(", ")}` : kindNames[entry.kind] ?? entry.kind;
     return el("div", { class: "row-block" },
@@ -1037,8 +1213,10 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         el("div", { class: "who" }, el("strong", { class: "mono", text: entry.name, title: entry.name }),
           el("div", { class: "muted vault-detail" }, el("span", { text: kind }), el("span", { "aria-hidden": "true", text: "·" }), users)),
         el("span", { class: "vault-when" }, entry.health === "missing" || entry.health === "failing" ? el("span", { class: "error", text: t("A setting cannot read it") })
-          // When it was last read; "Not used yet" beside the kind already says it for an entry nothing names.
-          : expiry(entry) ?? (entry.used || entry.usedBy.length ? el("span", { class: "muted", text: entry.used ? t("Used {date}", { date: when(entry.used) }) : t("Never used") }) : null)),
+          // When it was last read; "No setting names it" beside the kind already says it for an entry nothing names.
+          : expiry(entry) ?? (entry.used || entry.usedBy.length ? (entry.used
+            ? (({ text, title }) => el("span", { class: "muted", title, text: t("Last read {date}", { date: text }) }))(datedWhen(entry.used))
+            : el("span", { class: "muted", text: t("Not read since it was saved") })) : null)),
         menuButton(t("Actions for {name}", { name: entry.name }), () => [
           { label: t("Copy the reference"), icon: "copy", onSelect: () => HomeswiftCommon.copyText(`vault:${entry.name}`) },
           { label: t("Replace the value…"), icon: "edit", onSelect: () => entryDialog(entry, vault) },
@@ -1236,7 +1414,6 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   // ---- Audit log -----------------------------------------------------------------------------------------
 
   const outcomes = [["", t("Every outcome")], ["ok", t("Done [outcome]")], ["failed", t("Failed")], ["notConfirmed", t("Not confirmed")]];
-  const spans = [["24h", t("Last 24 hours")], ["7d", t("Last 7 days")], ["30d", t("Last 30 days")], ["", t("Everything kept")]];
 
   async function auditPage(main) {
     const params = new URLSearchParams(location.search);
@@ -1268,7 +1445,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       if (on) { followUI.toEnd(true); load(true); }
     } });
     const outcome = select(outcomes, params.get("outcome") ?? "", t("Outcome"));
-    const since = select(spans, params.has("since") ? params.get("since") : "7d", t("Time range"));
+    // The shared ranges (HomeswiftCommon.rangePresets), as segments, as on the Logs page and the Logbook.
+    const range = HomeswiftCommon.rangeControl(params, { fallback: "7d", earliestDays: 90, changed: () => { clearTimeout(typing); typing = setTimeout(load, 0); } });
     const count = el("span", { class: "muted count", role: "status", "aria-live": "polite" });
     const body = el("div", {});
     let loads = 0;   // the answer drawn is the last request's, however they arrive
@@ -1281,14 +1459,20 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const query = new URLSearchParams();
       if (search.value.trim()) query.set(scope.value, search.value.trim());
       if (outcome.value) query.set("outcome", outcome.value);
-      query.set("since", since.value);
-      if (!quiet) window.history.replaceState(null, "", `/settings/audit?${query}`);
-      if (!since.value) query.delete("since");
+      // The range in the address as every page keeps it (`since`, and `from`, `to` for Custom…); the server gets its bounds.
+      if (!quiet) {
+        const address = new URLSearchParams(query);
+        range.address(address);
+        window.history.replaceState(null, "", `/settings/audit${address.size ? `?${address}` : ""}`);
+      }
+      const span = range.span();
+      if (span?.[0]) query.set("since", span[0].toISOString());
+      if (span?.[1]) query.set("until", span[1].toISOString());
       if (!quiet) {
         count.textContent = t("Loading…");
-        for (const control of [outcome, since]) { control.counts.clear(); control.paint(); }
-        // The server counts each alternative against the current text and the other selected filter, in the same pass.
-        query.set("spans", spans.map(([value]) => value).join(","));
+        outcome.counts.clear(); outcome.paint();
+        // The server counts each outcome against the current text and range, in the same pass (`spans` asks for them).
+        query.set("spans", "");
       }
       let found;
       try { found = await api(`/api/audit?${query}`); } catch (e) { if (own === loads && !quiet) count.textContent = e.message; return; }
@@ -1296,13 +1480,15 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const shape = `${phone.matches}|${found.enabled}|${found.total}|${found.entries[0]?.ts ?? ""}|${found.entries.at(-1)?.ts ?? ""}|${found.entries.length}`;
       if (quiet && shape === drawn) return;
       drawn = shape;
-      if (!quiet) for (const [control, key] of [[outcome, "outcome"], [since, "since"]]) {
-        control.counts = new Map(Object.entries(found.counts?.[key] ?? {}));
-        control.paint();
+      if (!quiet) {
+        outcome.counts = new Map(Object.entries(found.counts?.outcome ?? {}));
+        outcome.paint();
       }
       if (!found.enabled) {
         count.textContent = "";
-        body.replaceChildren(el("div", { class: "card empty" }, el("p", { class: "muted", text: t("The audit log is off: the HomeswiftAiKit block's mcp.http says auditLog: false.") })));
+        body.replaceChildren(el("div", { class: "card empty" }, el("p", { class: "muted" }, t("The audit log is off, so changes are not recorded."), " ",
+          // The key stays out of the sentence: it is where config.json turns the log off.
+          el("a", { href: "/settings/config", title: "HomeswiftAiKit › mcp › http › auditLog", text: t("Show in config.json") }))));
         return;
       }
       // A refresh's count is not read out each time it changes, only one asked for.
@@ -1335,23 +1521,24 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     }
     let typing = null;
     search.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(load, 250); });
-    for (const choice of [outcome, since, scope]) choice.addEventListener("change", () => { clearTimeout(typing); typing = setTimeout(load, 0); });
+    for (const choice of [outcome, scope]) choice.addEventListener("change", () => { clearTimeout(typing); typing = setTimeout(load, 0); });
     const searchLabel = el("label", {}, el("span", { class: "visually-hidden", text: t("Search") }), search);
     const filtersCard = el("div", { class: "card audit-filters" },
       el("div", { class: "audit-filter-grid" },
-        el("label", {}, el("span", { text: t("Time range") }), since),
+        el("div", { class: "audit-range" }, el("span", { text: t("Time range") }), range.control),
         el("label", {}, el("span", { text: t("Outcome") }), outcome),
         el("div", { class: "audit-search" },
           el("label", {}, el("span", { class: "visually-hidden", text: t("Search scope") }), scope),
           searchLabel)),
       el("div", { class: "audit-filter-footer" }, count,
-        HomeswiftCommon.clearFilters([[search, ""], [outcome, ""], [since, "7d"]], { reset: () => clearTimeout(typing) })));
+        HomeswiftCommon.clearFilters([[search, ""], [outcome, ""]], { active: () => range.chosen(), events: [[range.control, "change"]],
+          reset: () => { clearTimeout(typing); range.reset(); } })));
     // A phone (as the Logs and Plugins pages): one glass bar above the tab bar, the search, Filters (the filters card as
     // a sheet over the bar, its badge counting the range and outcome that are not the defaults) and Follow.
     const filters = HomeswiftCommon.filtersToggle(filtersCard);
     const bar = el("div", { class: "audit-bar phone-bar" }, filters.button, followUI.button, HomeswiftCommon.assistantButton());
-    const showCount = () => filters.count(Number(outcome.value !== "") + Number(since.value !== "7d"));
-    for (const choice of [outcome, since]) choice.addEventListener("change", showCount);
+    const showCount = () => filters.count(Number(outcome.value !== "") + Number(range.chosen()));
+    for (const choice of [outcome, range.control]) choice.addEventListener("change", showCount);
     showCount();
     // While following, a phone reads the entries again every few seconds, unless the filters or a menu cover the page
     // or the tab is hidden. The timer goes with the page.
@@ -1375,15 +1562,79 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     await load();
   }
 
+  /// What an audit entry did, as a person says it: the web UI's routes ("PUT /api/settings/bridge") and the MCP
+  /// tools ("set_accessory") in words; the route or tool itself stays under Details.
+  const auditActions = [
+    [/^POST \/api\/restart$/, () => t("Restarted the bridge")],
+    [/^(PUT|PATCH) \/api\/settings\/bridge$/, () => t("Changed the bridge's settings")],
+    [/^(PUT|PATCH) \/api\/settings\/tariffs$/, () => t("Changed the energy prices")],
+    [/^(PUT|PATCH) \/api\/settings\/location$/, () => t("Set where the home is")],
+    [/^(PUT|PATCH) \/api\/settings\/accessories\//, () => t("Changed an accessory's settings")],
+    [/^(PUT|POST) \/api\/config$/, () => t("Saved config.json")],
+    [/^POST \/api\/config\/restore/, () => t("Restored config.json")],
+    [/^(PUT|PATCH) \/api\/notifications/, () => t("Changed the notifications")],
+    [/^POST \/api\/notifications\/test/, () => t("Sent a test notification")],
+    [/^POST \/api\/backups\/restore|^POST \/api\/restore/, () => t("Restored a backup")],
+    [/^POST \/api\/backups/, () => t("Made a backup")],
+    [/^DELETE \/api\/backups/, () => t("Deleted a backup")],
+    [/^POST \/api\/vault/, () => t("Added a secret to the vault")],
+    [/^(PUT|PATCH) \/api\/vault/, () => t("Replaced a secret in the vault")],
+    [/^DELETE \/api\/vault/, () => t("Deleted a secret from the vault")],
+    [/^POST \/api\/cached-accessories\/reset/, () => t("Reset every accessory cache")],
+    [/^POST \/api\/cached-accessories\/remove/, () => t("Removed an accessory from the cache")],
+    [/^POST \/api\/pairings/, () => t("Reset a bridge's pairings")],
+    [/^POST \/api\/child-bridges\/[^/]+\/restart/, () => t("Restarted a child bridge")],
+    [/^POST \/api\/child-bridges\/[^/]+\/stop/, () => t("Stopped a child bridge")],
+    [/^POST \/api\/child-bridges\/[^/]+\/start/, () => t("Started a child bridge")],
+    [/^POST \/api\/updates\/install/, () => t("Installed an update")],
+    [/^POST \/api\/updates\/check/, () => t("Checked for updates")],
+    [/^(PUT|POST) \/api\/updates\/automatic/, () => t("Changed automatic update checks")],
+    [/^POST \/api\/import/, () => t("Imported a configuration")],
+    [/^(PUT|PATCH|POST) \/api\/accessories\/[^/]+\/(characteristic|set|toggle|on|off|turn|press|dim)/, () => t("Controlled an accessory")],
+    [/^POST \/api\/accessories\/[^/]+\/identify/, () => t("Identified an accessory")],
+    [/^POST \/api\/scenes\/[^/]+\/(run|recall)/, () => t("Ran a scene")],
+    [/^(POST|PUT) \/api\/scenes/, () => t("Saved a scene")],
+    [/^DELETE \/api\/scenes/, () => t("Deleted a scene")],
+    [/^POST \/api\/automations\/[^/]+\/run/, () => t("Ran an automation")],
+    [/^(POST|PUT) \/api\/automations/, () => t("Saved an automation")],
+    [/^DELETE \/api\/automations/, () => t("Deleted an automation")],
+    [/^(PUT|PATCH) \/api\/layout/, () => t("Arranged the widgets")],
+    [/^POST \/api\/plugins\/[^/]+\/(pause|resume)/, () => t("Paused or resumed a plugin")],
+    [/^(POST|PUT|PATCH) \/api\/plugins/, () => t("Changed a plugin")],
+    [/^DELETE \/api\/plugins/, () => t("Removed a plugin")],
+    [/^(POST|PUT|PATCH|DELETE) \/api\/users/, () => t("Changed the users")],
+    [/^(POST|PUT|PATCH|DELETE) \/api\/account/, () => t("Changed their own account")],
+    [/^(POST|DELETE) \/api\/(tokens|oauth)/, () => t("Changed an app's access")],
+    [/^(POST|PUT|DELETE) \/api\/matter/, () => t("Changed Matter")],
+    [/^POST \/api\/cameras\/[^/]+\/talk/, () => t("Talked through a camera")],
+    [/^POST \/api\/setup\/discover$/, () => t("Looked for devices")],
+    [/^POST \/api\/setup\/[^/]+\/cancel$/, () => t("Stopped setting up a device")],
+    [/^POST \/api\/setup/, () => t("Set up a device")],
+  ];
+  function auditAction(tool) {
+    const found = auditActions.find(([pattern]) => pattern.test(tool));
+    if (found) return found[1]();
+    // Another route: what was done, by its method, to what its path names.
+    const route = /^(GET|POST|PUT|PATCH|DELETE) \/api\/(.+)$/.exec(tool);
+    if (route) {
+      const what = route[2].split("/").filter((part) => !/^[0-9a-f:-]{8,}$/i.test(part)).map((part) => decodeURIComponent(part).replaceAll("-", " ")).join(" › ");
+      return { POST: t("Did {what}", { what }), PUT: t("Changed {what}", { what }), PATCH: t("Changed {what}", { what }), DELETE: t("Removed {what}", { what }), GET: t("Read {what}", { what }) }[route[1]];
+    }
+    // An MCP tool: its name in words ("set_accessory" → "Set accessory").
+    const words = tool.replaceAll("_", " ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  }
+
   function auditRow(entry) {
     const [text, kind] = entry.notConfirmed ? [t("Not confirmed"), "away"] : entry.ok ? [t("Done [outcome]"), "on"] : [t("Failed"), "away"];
     const args = entry.args && Object.keys(entry.args).length ? JSON.stringify(entry.args) : "";
     return el("tr", {},
       el("td", { text: entry.ts ? dateTime.format(new Date(entry.ts)) : "–", title: entry.ts ?? "" }),
       el("td", {}, el("strong", { text: entry.principal ?? "?" }), el("div", { class: "muted", text: `${entry.client ?? "?"} · ${entry.scope ?? ""}` })),
-      el("td", { class: "mono", text: entry.dryRun ? t("{tool} (dry run)", { tool: entry.tool }) : entry.tool }),
+      el("td", { title: entry.tool, text: entry.dryRun ? t("{tool} (dry run)", { tool: auditAction(entry.tool ?? "") }) : auditAction(entry.tool ?? "") }),
       el("td", {}, el("span", { class: `pill status ${kind}`, text })),
-      el("td", { class: "audit-details" }, entry.error ? el("div", { class: "error", text: entry.error }) : null, args ? el("details", {}, el("summary", { text: t("Details") }), HomeswiftCommon.jsonView(entry.args)) : null));
+      el("td", { class: "audit-details" }, entry.error ? el("div", { class: "error", text: entry.error }) : null,
+        el("details", {}, el("summary", { text: t("Details") }), el("div", { class: "mono muted audit-route", text: entry.tool }), args ? HomeswiftCommon.jsonView(entry.args) : null)));
   }
 
   // ---- An accessory's history -----------------------------------------------------------------------------
@@ -1501,7 +1752,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   const accessoryIcon = (accessory) => HomeswiftWidgets.accessoryIcon(accessory) ?? "generic";
   /// A device's status for its tooltip: unavailable, else whether it is on, its brightness and its temperature when it reports them.
   function deviceStatus(accessory) {
-    if (accessory.unavailable) return t("Unavailable");
+    if (accessory.paused) return t("Paused");
+    if (accessory.unavailable) return t("No Response");
     const characteristics = (accessory.services ?? []).flatMap((service) => service.characteristics ?? []);
     const value = (type) => characteristics.find((one) => one.type === type)?.value;
     const parts = [];
@@ -1823,8 +2075,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       const shown = accessories.filter((accessory) => !accessory.hidden);
       const servers = new Set(shown.map((accessory) => accessory.bridge)).size || (status.bridges ?? []).length;
       const line = !shown.length ? ""
-        : servers === 1 ? t("{count} on one server, as the Home app sees them. Changes here reach your devices.", { count: shown.length })
-        : t("{count} on {servers} servers, as the Home app sees them. Changes here reach your devices.", { count: shown.length, servers });
+        : servers === 1 ? t("{count} on one bridge, as the Home app sees them. Changes here reach your devices.", { count: shown.length })
+        : t("{count} on {servers} bridges, as the Home app sees them. Changes here reach your devices.", { count: shown.length, servers });
       // Full screen and Add accessories after the tabs, as on the wall.
       if (card.fullScreenButton) tabs.append(card.fullScreenButton);
       if (app().isAdmin() && accessories.length) tabs.append(el("a", { class: "button primary accessories-add", href: "/setup", actionIcon: "plus",
@@ -1883,7 +2135,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     platforms: [t("Platforms"), t("The config.json platforms this bridge runs.")],
     roomPlugins: [t("Plugins"), t("The plugins whose accessories are in this room.")],
     state: [t("State"), t("Running, or paused: a paused plugin's accessories stay in HomeKit but do not respond.")],
-    unavailable: [t("Unavailable"), t("Accessories whose device does not answer right now.")],
+    unavailable: [t("No Response"), t("Accessories whose device does not answer right now.")],
     categories: [t("Categories"), t("Its accessories by HomeKit category.")],
     version: [t("Version"), t("The homeswift version running.")],
     bridges: [t("Bridges"), t("The bridges homeswift runs, child bridges included.")],
@@ -2186,7 +2438,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     let by = params.get("by") === "bridge" || !rooms.length ? "bridge" : "room";
     const chosen = { from: params.get("from"), bridges: new Set(params.getAll("bridge")), categories: new Set(params.getAll("type")),
       unavailable: params.get("unavailable") === "1" };
-    // Online and Unavailable exclude each other, as on the wall.
+    // Online and No Response exclude each other, as on the wall.
     chosen.online = !chosen.unavailable && params.get("online") === "1";
     const search = el("input", { type: "search", class: "search", placeholder: t("Search accessories"), "aria-label": t("Search accessories"),
       value: params.get("q") ?? "" });
@@ -2296,7 +2548,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       el("button", { type: "button", actionIcon: "restore", text: t("Reset view"), "aria-label": t("Reset view"), title: t("Reset view"), onclick: () => animateTo(home()) }));
     // Only what the drawing cannot say itself: a plugin is named by its icon, its tooltip and its card.
     const legend = el("ul", { class: "overview-legend" },
-      el("li", {}, el("i", { class: "legend-mark hollow" }), el("span", { text: t("Unavailable") })),
+      el("li", {}, el("i", { class: "legend-mark hollow" }), el("span", { text: t("No Response") })),
       el("li", {}, el("i", { class: "legend-mark status paused" }), el("span", { text: t("Paused") })),
       el("li", {}, el("i", { class: "legend-mark status warn" }), el("span", { text: t("Not paired") })));
     // Full screen: the graph and its zoom alone, the search and the filters in a panel from the one button left, and

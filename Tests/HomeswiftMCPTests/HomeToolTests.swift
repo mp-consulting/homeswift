@@ -626,6 +626,42 @@ struct NotificationTests {
         _ = try catalog.subscribeToPush(["endpoint": "https://updates.push.services.mozilla.com/wpush/v2/x", "keys": keys], username: "other")
     }
 
+    @Test func securityAlertsGoOutOnceWhileTheyLast() {
+        let lock = Service(.lockMechanism, name: "Front", isPrimary: true)
+        let gate = Service(.garageDoorOpener, name: "Gate")
+        let alarm = Service(.securitySystem, name: "Alarm")
+        let accessory = Accessory(id: "Home:entry", name: "Entry", category: .door, services: [lock, gate, alarm])
+        lock.characteristic(.lockCurrentState).value = .int(HAPConstants.LockCurrentState.secured)
+        gate.characteristic(.currentDoorState).value = .int(HAPConstants.CurrentDoorState.closed)
+        alarm.characteristic(.securitySystemCurrentState).value = .int(HAPConstants.SecuritySystemCurrentState.awayArm)
+        #expect(SecurityAlerts.current(accessory).isEmpty)
+
+        // A jam and an alarm go out at the next look, once; an open gate only after 10 minutes.
+        var seen: [String: (since: Date, notified: Bool)] = [:]
+        let start = utc("2024-06-21T08:00:00Z")
+        lock.characteristic(.lockCurrentState).value = .int(HAPConstants.LockCurrentState.jammed)
+        alarm.characteristic(.securitySystemCurrentState).value = .int(HAPConstants.SecuritySystemCurrentState.alarmTriggered)
+        gate.characteristic(.currentDoorState).value = .int(HAPConstants.CurrentDoorState.open)
+        let first = SecurityAlerts.due(SecurityAlerts.current(accessory), seen: &seen, now: start)
+        #expect(Set(first.map(\.event)) == [.lockJammed, .alarmTriggered])
+        #expect(first.first { $0.event == .lockJammed }?.serviceName == "Front")
+        #expect(SecurityAlerts.due(SecurityAlerts.current(accessory), seen: &seen, now: start.addingTimeInterval(60)).isEmpty)
+        let open = SecurityAlerts.due(SecurityAlerts.current(accessory), seen: &seen, now: start.addingTimeInterval(SecurityAlerts.openGrace))
+        #expect(open.map(\.event) == [.doorLeftOpen])
+
+        // Cleared, it is forgotten: jammed again, it goes out again. A gate closed before its 10 minutes says nothing.
+        lock.characteristic(.lockCurrentState).value = .int(HAPConstants.LockCurrentState.secured)
+        gate.characteristic(.currentDoorState).value = .int(HAPConstants.CurrentDoorState.closed)
+        #expect(SecurityAlerts.due(SecurityAlerts.current(accessory), seen: &seen, now: start.addingTimeInterval(700)).isEmpty)
+        lock.characteristic(.lockCurrentState).value = .int(HAPConstants.LockCurrentState.jammed)
+        gate.characteristic(.currentDoorState).value = .int(HAPConstants.CurrentDoorState.open)
+        #expect(SecurityAlerts.due(SecurityAlerts.current(accessory), seen: &seen, now: start.addingTimeInterval(760)).map(\.event) == [.lockJammed])
+        gate.characteristic(.currentDoorState).value = .int(HAPConstants.CurrentDoorState.closed)
+        #expect(SecurityAlerts.due(SecurityAlerts.current(accessory), seen: &seen, now: start.addingTimeInterval(1000)).isEmpty)
+        // The settings page lists the three, on by default.
+        #expect([NotificationEvent.doorLeftOpen, .lockJammed, .alarmTriggered].allSatisfy { NotificationEvent.configurable.contains($0) && $0.onByDefault })
+    }
+
     @Test func notificationsOpenPagesOnTheBridgeOnly() {
         #expect(WebPush.localPath("/notifications") == "/notifications")
         #expect(WebPush.localPath("/logs/homeswift?since=24h") == "/logs/homeswift?since=24h")

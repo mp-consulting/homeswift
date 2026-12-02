@@ -624,13 +624,31 @@ public struct HomeswiftCatalog: Sendable {
             ?? [AIConfiguration.platform: Self.assistantIcon, "HomeswiftMatter": Self.matterIcon, "HomeswiftUI": Self.webUIIcon][canonical]
     }
 
+    /// How far back a plugin's errors count as a problem now.
+    static let problemWindow: TimeInterval = 3 * 3600
+
+    /// Each plugin instance's latest error in the log (its lines carry its name as their label) within `problemWindow`,
+    /// with how many there were since the first of them, by instance name: one read of the log for them all.
+    func problems(now: Date) -> [String: JSONValue] {
+        let errors = Dictionary(grouping: logs.since(now.addingTimeInterval(-Self.problemWindow), level: .error), by: \.label)
+        // Oldest first: the last is the latest.
+        return errors.compactMapValues { lines in
+            guard let latest = lines.last, let first = lines.first else { return nil }
+            return ["text": .string(latest.text), "time": .string(Timestamp.iso8601(latest.date)), "count": .number(Double(lines.count)),
+                    "since": .string(Timestamp.iso8601(first.date))]
+        }
+    }
+
     /// The plugins compiled in and the instances running. Each instance says where its account stands (`accountState`:
     /// `none`, `setUp`, `notSetUp` or `refused`), `needsAuthorization` when someone has to set it up (again) before its
-    /// devices work, and `noneResponding` when it has accessories and every one shows No Response while it runs.
-    public func pluginsJSON() async -> JSONValue {
+    /// devices work, and `noneResponding` when it has accessories and every one shows No Response while it runs. A
+    /// running one whose log has errors in the last `problemWindow` gives the latest as `problem` (`text`, `time`, `count`
+    /// of errors since `since`): what the Plugins page says instead of Running, and why.
+    public func pluginsJSON(now: Date = Date()) async -> JSONValue {
         let configured = Set(host.configuration.platforms.map(\.platform))
         let running = host.platforms
         let accounts = await host.accountStates()
+        let problems = problems(now: now)
         let platforms: [JSONValue] = running.map { instance in
             let account = accounts["\(instance.platform)/\(instance.name)"] ?? AccountState.none
             let requirement = host.registry.entry(for: instance.platform)?.accountRequirement ?? .required
@@ -642,7 +660,9 @@ public struct HomeswiftCatalog: Sendable {
                 "accountState": .string(account.rawValue), "needsAuthorization": .bool(!instance.paused && account.needsAuthorization(requirement)),
                 "noneResponding": .bool(!accessories.isEmpty && accessories.allSatisfy(\.showsNoResponse)),
             ]
-            return .object(fields)
+            var object = fields
+            if !instance.paused, let problem = problems[instance.name] { object["problem"] = problem }
+            return .object(object)
         }
         let unknown: [JSONValue] = configured.subtracting(running.map(\.platform)).subtracting(Self.systemPlatforms).sorted().map(JSONValue.string)
         var plugins: [JSONValue] = host.registry.entries.map { entry in
@@ -1131,7 +1151,7 @@ public struct HomeswiftCatalog: Sendable {
                 description: "The platform instances running, on which bridge and with how many accessories, and the platforms in config.json that no plugin provides. "
                     + "An instance's accountState is none (no account), setUp, notSetUp or refused (the account refused its credentials); needsAuthorization (never while paused) says its account "
                     + "must be set up (again) with start_setup before its devices work (a plugin's accountRequired false: its devices work without it, accountAdds says what it adds; addByAddress, that start_setup can add one of its devices by address); "
-                    + "noneResponding, that every one of its accessories shows No Response.",
+                    + "noneResponding, that every one of its accessories shows No Response; problem, its latest error in the log in the last 3 hours (text, time, count since).",
                 outputSchema: Output.plugins, scope: .read, idempotent: true
             ) { _ in .json(await catalog.pluginsJSON()) },
             MCPTool(

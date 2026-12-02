@@ -27,7 +27,7 @@
     "Target Heater-Cooler State": [t("Auto"), t("Heat"), t("Cool")], "Current Heater-Cooler State": [t("Inactive"), t("Idle"), t("Heating"), t("Cooling")],
     "Target Fan State": [t("Manual"), t("Auto")], "Current Fan State": [t("Inactive"), t("Idle"), t("Blowing")], "Rotation Direction": [t("Clockwise"), t("Counter-clockwise")],
     "Swing Mode": [t("Disabled"), t("Enabled")], "Programmable Switch Event": [t("Single press"), t("Double press"), t("Long press")],
-    "Contact Sensor State": [t("Contact"), t("No contact")], "Temperature Display Units": ["Celsius", "Fahrenheit"],
+    "Contact Sensor State": [t("Closed"), t("Open")], "Temperature Display Units": ["Celsius", "Fahrenheit"],
     "Air Quality": [t("Unknown"), t("Excellent"), t("Good"), t("Fair"), t("Inferior"), t("Poor")], "Charging State": [t("Not charging"), t("Charging"), t("Not chargeable")],
     "Status Low Battery": [t("Normal"), t("Low")], "Leak Detected": [t("Dry"), t("Leak")], "Smoke Detected": [t("Clear [smoke]"), t("Smoke")], "Carbon Monoxide Detected": [t("Normal"), t("Abnormal")],
     "Carbon Dioxide Detected": [t("Normal"), t("Abnormal")], "Target Air Purifier State": [t("Manual"), t("Auto")], "Current Air Purifier State": [t("Inactive"), t("Idle"), t("Purifying")],
@@ -51,6 +51,8 @@
   const rowLabels = {
     "Active Identifier": t("Input"), "Remote Key": t("Remote"), "Volume Selector": t("Volume"),
     "HomeKit Camera Active": t("On in the Home app"), "Camera Operating Mode Indicator": t("Status light"),
+    // One vocabulary for a contact sensor: its tile, its sheet and its history all say Open or Closed.
+    "Contact Sensor State": t("Open or closed"),
   };
 
   const serviceKey = (service) => service.subtype || service.type;
@@ -215,10 +217,10 @@
       if (turnsOffOutput && !held) {
         if (!await HomeswiftCommon.confirmDialog(t("Turn off {output} on {name}? Connected devices will lose power.", {
           output: shortName(accessory, service), name: accessory.name,
-        }))) { ctx.paint(); return; }
+        }), { title: t("Turn off {output}?", { output: shortName(accessory, service) }), confirmLabel: t("Turn off"), confirmIcon: "power", danger: true })) { ctx.paint(); return; }
       } else if (characteristic.security && !held) {
         const label = characteristic.format === "bool" ? (value ? t("On") : t("Off")) : labelFor(characteristic.type, value);
-        if (!await HomeswiftCommon.confirmDialog(t("Set {setting} of {name} to {value}?", { setting: typeName(characteristic.type).toLowerCase(), name: accessory.name, value: label }))) { ctx.paint(); return; }
+        if (!await HomeswiftCommon.confirmDialog(t("Set {setting} of {name} to {value}?", { setting: typeName(characteristic.type).toLowerCase(), name: accessory.name, value: label }), { title: t("Change {name}?", { name: accessory.name }), confirmLabel: t("Set it"), confirmIcon: "lock" })) { ctx.paint(); return; }
       }
       const before = characteristic.value;
       const write = (writeCounts.get(characteristic) || 0) + 1;
@@ -470,20 +472,32 @@
   }
 
   /// A temperature to reach: − the value +, written after a pause so a few presses make one write.
-  function setpoint({ label, min, max, step }, onChange) {
+  /// `target` ("heat", "cool" or none) names the buttons for a screen reader: "Lower the cooling target, now 22°".
+  function setpoint({ label, target, min, max, step }, onChange) {
     let value = min, timer = null;
     const number = el("b");
     const caption = el("span", { text: label });
-    const show = (next) => { value = clamp(Math.round(next / step) * step, min, max); number.textContent = degrees(+value.toFixed(2)); };
+    const names = {
+      heat: [(v) => t("Lower the heating target, now {value}", { value: v }), (v) => t("Raise the heating target, now {value}", { value: v })],
+      cool: [(v) => t("Lower the cooling target, now {value}", { value: v }), (v) => t("Raise the cooling target, now {value}", { value: v })],
+      none: [(v) => t("Lower the target, now {value}", { value: v }), (v) => t("Raise the target, now {value}", { value: v })],
+    };
+    const name = () => {
+      const [lower, raise] = names[target] ?? names.none;
+      lowerButton.setAttribute("aria-label", lower(number.textContent));
+      raiseButton.setAttribute("aria-label", raise(number.textContent));
+    };
+    const show = (next) => { value = clamp(Math.round(next / step) * step, min, max); number.textContent = degrees(+value.toFixed(2)); name(); };
     const bump = (delta) => {
       show(value + delta);
       clearTimeout(timer);
       timer = setTimeout(() => { timer = null; onChange(value); }, 600);
     };
-    const round = (glyph, text, delta) => el("button", { type: "button", class: "round", "aria-label": text, onclick: () => bump(delta) }, icon(glyph));
-    const node = el("div", { class: "setpoint" }, round("minus", t("Lower {setting}", { setting: label.toLowerCase() }), -step),
-      el("div", { class: "sp-value", "aria-live": "polite" }, number, caption), round("plus", t("Raise {setting}", { setting: label.toLowerCase() }), step));
-    return { node, set: (next) => { if (!timer) show(next); } };
+    const round = (glyph, delta) => el("button", { type: "button", class: "round", onclick: () => bump(delta) }, icon(glyph));
+    const lowerButton = round("minus", -step), raiseButton = round("plus", step);
+    name();
+    const node = el("div", { class: "setpoint" }, lowerButton, el("div", { class: "sp-value", "aria-live": "polite" }, number, caption), raiseButton);
+    return { node, set: (next) => { if (!timer) show(next); }, retarget: (next) => { target = next; name(); } };
   }
 
   /// A 240° arc from `min` to `max`: the reading as a dot, a target as a tick, the band between them in the mode's colour.
@@ -1079,13 +1093,21 @@
     const active = ctx.char(service, "Status Active");
     const value = () => {
       const v = main.value;
+      // A reading the device is not giving: its sensor says it is not active (Status Active off), or its plugin is
+      // paused or the device does not answer and the value is the range's floor (−40 °C, 0 %), which is HomeKit's
+      // placeholder rather than a measure. A dash, not a reading someone could act on.
       const inactive = active && active.value === false;
+      const silent = ctx.accessory.paused || ctx.accessory.unavailable;
+      const unknown = typeof v !== "number" || inactive || (silent && main.minValue !== undefined && v <= main.minValue);
+      const figure = (text, unit) => unknown ? { text: "–", unit, tone: "muted" } : { text, unit, tone: silent ? "muted" : "" };
       switch (service.type) {
-        case "TemperatureSensor": return { text: typeof v === "number" ? HomeswiftCommon.temperature(v).value.toFixed(1).replace(".", decimal) : "–", unit: HomeswiftCommon.temperature(0).unit, tone: inactive ? "muted" : "" };
-        case "HumiditySensor": return { text: typeof v === "number" ? String(Math.round(v)) : "–", unit: "%", tone: inactive ? "muted" : "" };
-        case "LightSensor": return { text: typeof v === "number" ? String(Math.round(v)) : "–", unit: "lx" };
-        case "CarbonDioxideSensor": return { text: typeof v === "number" ? String(Math.round(v)) : "–", unit: "ppm" };
-        case "AirQualitySensor": return { text: labelFor(main.type, v), tone: v >= 4 ? "warn" : v >= 1 ? "ok" : "muted", scale: v >= 1 ? 6 - v : 0 };
+        case "TemperatureSensor": return figure(unknown ? "" : HomeswiftCommon.temperature(v).value.toFixed(1).replace(".", decimal), HomeswiftCommon.temperature(0).unit);
+        case "HumiditySensor": return figure(unknown ? "" : String(Math.round(v)), "%");
+        case "LightSensor": return figure(unknown ? "" : String(Math.round(v)), "lx");
+        case "CarbonDioxideSensor": return figure(unknown ? "" : String(Math.round(v)), "ppm");
+        // A paused or silent device's air quality is not judged: no green "Excellent" from a value nobody measured.
+        case "AirQualitySensor": return silent || inactive ? { text: "–", tone: "muted", scale: 0 }
+          : { text: labelFor(main.type, v), tone: v >= 4 ? "warn" : v >= 1 ? "ok" : "muted", scale: v >= 1 ? 6 - v : 0 };
         case "ContactSensor": return { text: v === 0 ? t("Closed") : t("Open"), tone: v === 0 ? "" : "warn" };
         default: return { text: labelFor(main.type, v), tone: isOn(main) ? "warn" : "" };
       }
@@ -1229,7 +1251,8 @@
   function setpointControls(ctx, parts) {
     const labels = new Map([[parts.heat, t("Heat to")], [parts.cool, t("Cool to")], [parts.single, t("Set to")]]);
     const controls = [...labels.keys()].filter((c) => canWrite(c)).map((characteristic) => {
-      const control = setpoint({ label: labels.get(characteristic), min: characteristic.minValue ?? 10, max: characteristic.maxValue ?? 35, step: characteristic.minStep || 0.5 },
+      const target = characteristic === parts.heat ? "heat" : characteristic === parts.cool ? "cool" : null;
+      const control = setpoint({ label: labels.get(characteristic), target, min: characteristic.minValue ?? 10, max: characteristic.maxValue ?? 35, step: characteristic.minStep || 0.5 },
         (v) => ctx.write(parts.service, characteristic, v));
       ctx.watch(() => control.set(numberOf(characteristic)));
       return { characteristic, control };
@@ -1240,7 +1263,10 @@
         for (const { characteristic, control } of controls) control.node.hidden = !list.includes(characteristic);
         // One setpoint per mode with a single target: "Heat to" or "Cool to" rather than "Set to".
         const single = controls.find((one) => one.characteristic === parts.single);
-        if (single) single.control.node.querySelector(".sp-value span").textContent = { heat: t("Heat to"), cool: t("Cool to") }[parts.mode()] ?? t("Set to");
+        if (single) {
+          single.control.node.querySelector(".sp-value span").textContent = { heat: t("Heat to"), cool: t("Cool to") }[parts.mode()] ?? t("Set to");
+          single.control.retarget(["heat", "cool"].includes(parts.mode()) ? parts.mode() : null);
+        }
       },
     };
   }
@@ -2450,6 +2476,8 @@
     return () => {
       const paused = ctx.accessory.paused ? [ctx.accessory.platformName ? t("Paused · {plugin}", { plugin: ctx.accessory.platformName }) : t("Paused · its plugin"), "warn"] : null;
       const unavailable = ctx.accessory.unavailable ? [t("No Response"), "bad"] : null;
+      // A widget that does not answer is drawn quiet, its last values as they were, rather than lit as if it worked.
+      status.closest(".widget")?.classList.toggle("unavailable", Boolean(unavailable) && !paused);
       const [text, tone] = ctx.flashing ? [ctx.flashing, "bad"] : paused ?? unavailable ?? (built.status ? built.status() : [""]);
       status.textContent = text;
       if (tone) status.dataset.tone = tone; else delete status.dataset.tone;

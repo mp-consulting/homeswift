@@ -160,7 +160,7 @@
       const form = auth.mode === "form";
       HomeswiftCommon.menu(user, [
         form ? { heading: shownName(), detail: auth.admin ? t("{username} · Administrator", { username: auth.username }) : auth.username } : { heading: t("No sign-in"), detail: t("Anyone who opens this web UI uses it") },
-        { label: form ? t("Your account") : t("Account"), icon: "user", href: "/account" },
+        { label: t("Account"), icon: "user", href: "/account" },
         { label: t("Appearance"), icon: "sliders", href: "/appearance" },
         form && auth.admin ? { label: t("Users and tokens"), icon: "users", href: "/users" } : null,
         // Homeswift's health, version and updates, which the side menu holds on a wide window.
@@ -246,7 +246,7 @@
       userName.textContent = name;
       userRole.textContent = auth.mode !== "form" ? t("No sign-in") : auth.admin ? t("Administrator") : t("User");
       const form = auth.mode === "form";
-      you.replaceChildren(...[link("/account", form ? t("Your account") : t("Account"), "user"), link("/appearance", t("Appearance"), "sun"),
+      you.replaceChildren(...[link("/account", t("Account"), "user"), link("/appearance", t("Appearance"), "sun"),
         form && auth.admin ? link("/users", t("Users and tokens"), "users") : null,
         form ? el("button", { type: "button", class: "side-action", onclick: signOut }, HomeswiftCommon.icon("logout"), el("span", { text: t("Sign out") })) : null].filter(Boolean));
       drawAbout();
@@ -276,6 +276,8 @@
 
   const trail = el("ol", {});
   const pageTitle = document.title;
+  // The tab says whose page it is, as the app's own pages do ("eWeLink · Homeswift").
+  if (pageTitle && !/Homeswift/.test(pageTitle)) document.title = `${pageTitle} · Homeswift`;
   let opened = null;   // { text, close } of a panel open on the page
   /// Shows what is open on the page as the last crumb; `close` runs when the crumb before it is clicked. null
   /// takes it away.
@@ -312,8 +314,11 @@
         onclick: () => act(toggle, () => HomeswiftCommon.setPaused(platform, name, !instance.paused).then(() => location.reload())),
       });
       toggle.setAttribute("aria-description", toggle.dataset.tip);
-      nav.append(toggle);
+      // Paused, the note below carries the one Resume; the page's own controls (Sign in again, Refresh) and what
+      // they would answer (the server's "no running instance") have nothing to act on, so they step aside.
+      if (!instance.paused) nav.append(toggle);
       if (instance.paused) {
+        main.classList.add("plugin-paused");
         main.querySelector(".breadcrumb").after(el("div", { class: "card page-note paused-note" },
           el("p", {}, el("strong", { text: t("Paused.") }), " ", t("The plugin makes no calls to its devices, and they show No Response in the Home app. This page needs it running.")),
           el("button", { actionIcon: "play", class: "primary", text: t("Resume"), onclick: (event) => act(event.currentTarget, () => HomeswiftCommon.setPaused(platform, name, false).then(() => location.reload())) })));

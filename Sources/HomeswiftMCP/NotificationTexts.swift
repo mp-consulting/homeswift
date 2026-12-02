@@ -108,5 +108,24 @@ enum NotificationTexts {
         ],
         "Open in Homeswift": ["fr": "Ouvrir dans Homeswift", "es": "Abrir en Homeswift", "pt": "Abrir no Homeswift"],
         "Choose in Homeswift": ["fr": "Choisir dans Homeswift", "es": "Elegir en Homeswift", "pt": "Escolher no Homeswift"],
+        // Security (`SecurityAlerts`).
+        "{name} is jammed": ["fr": "{name}\u{00A0}: verrou bloqué", "es": "{name}: cerradura atascada", "pt": "{name}: fechadura encravada"],
+        "{name} could not lock or unlock. Check the door.": [
+            "fr": "{name} n'a pu ni verrouiller ni déverrouiller. Vérifiez la porte.",
+            "es": "{name} no ha podido bloquear ni desbloquear. Revisa la puerta.",
+            "pt": "{name} não conseguiu trancar nem destrancar. É necessário verificar a porta.",
+        ],
+        "The alarm went off": ["fr": "L'alarme s'est déclenchée", "es": "La alarma ha saltado", "pt": "O alarme disparou"],
+        "{name} reports its alarm triggered.": [
+            "fr": "{name} signale que son alarme s'est déclenchée.",
+            "es": "{name} indica que su alarma ha saltado.",
+            "pt": "{name} indica que o seu alarme disparou.",
+        ],
+        "{name} is open": ["fr": "Toujours ouvert\u{00A0}: {name}", "es": "Sigue abierto: {name}", "pt": "Continua aberto: {name}"],
+        "{name} has been open for 10 minutes.": [
+            "fr": "{name}\u{00A0}: ouvert depuis 10 minutes.",
+            "es": "{name}: abierto desde hace 10 minutos.",
+            "pt": "{name}: aberto há 10 minutos.",
+        ],
     ]
 }

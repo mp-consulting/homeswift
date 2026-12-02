@@ -201,3 +201,21 @@ import Testing
         #expect(LogArchive.line(Data(#"{"t":1,"l":"info","n":"L"}"#.utf8)) == nil)
     }
 }
+
+@Suite struct LogBufferSinceTests {
+    /// The lines of a window, read back from the newest: one line dated out of order (the clock set back) does not end
+    /// the read, a run of older lines does.
+    @Test func readsTheWindowPastALineOutOfOrder() {
+        let buffer = LogBuffer(capacity: 500)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        for minute in stride(from: 300, to: 0, by: -1) {
+            buffer.append(LogBuffer.Line(date: now.addingTimeInterval(Double(-minute) * 60), level: .info, label: "Old", text: "\(minute)"))
+        }
+        buffer.append(LogBuffer.Line(date: now.addingTimeInterval(-30), level: .error, label: "Hue", text: "first"))
+        buffer.append(LogBuffer.Line(date: now.addingTimeInterval(-7200), level: .error, label: "Hue", text: "out of order"))
+        buffer.append(LogBuffer.Line(date: now.addingTimeInterval(-10), level: .error, label: "Hue", text: "latest"))
+        let errors = buffer.since(now.addingTimeInterval(-3600), level: .error)
+        #expect(errors.map(\.text) == ["first", "latest"])
+        #expect(buffer.since(now.addingTimeInterval(-3600)).count == 60 + 2)
+    }
+}

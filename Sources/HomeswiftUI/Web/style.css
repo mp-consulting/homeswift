@@ -28,16 +28,18 @@
   --control: rgba(255, 255, 255, 0.82); --field: rgba(255, 255, 255, 0.72);
   /* A search field's fill: white glass, as Apricot frost's fields, its edge on focus. */
   --search-fill: rgba(255, 255, 255, 0.66); --search-glyph: rgba(60, 60, 67, 0.6);
+  /* A field's placeholder: at least 4.5:1 on its field (5:1 on #f8f4f1), lighter than the text it stands for. */
+  --placeholder: #646873;
   --search-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a92' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6'/%3E%3Cpath d='m15 15 5 5'/%3E%3C/svg%3E");
   --edge: rgba(255, 255, 255, 0.85); --edge-light: rgba(255, 255, 255, 0.6);
   --shadow-thick: 0 18px 44px rgba(60, 40, 30, 0.14); --shadow: 0 8px 24px rgba(60, 40, 30, 0.08); --shadow-control: 0 2px 8px rgba(60, 40, 30, 0.08);
   --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0) 45%);
-  --text: #1d2433; --muted: #575c69; --line: rgba(29, 36, 51, 0.09);
+  --text: #1d2433; --muted: #4a4f5b; --line: rgba(29, 36, 51, 0.09);
   --accent: #d9733a; --accent-2: #eba57a; --accent-text: #ffffff; --ok: #23704f; --warn: #85520a; --error: #ad2222; --paused: #5856d6; --child: #6a3ec9;
   /* Orange that carries text, held to WCAG AA (4.5:1): --accent-ink for orange words on light glass, and
      --accent-fill-top to --accent-fill for orange surfaces under white words (a button, the current tab, the avatar).
      The bright --accent stays for what is not read: borders, focus rings, switches, glows. */
-  --accent-ink: #9c4216; --accent-fill-top: #c95e28; --accent-fill: #b0501d;
+  --accent-ink: #9c4216; --accent-fill-top: #bf5722; --accent-fill: #b0501d;
   /* Chart series, slots 1 and 2 of a palette checked for colour-blind separation and contrast, each mode its own step. */
   --series-1: #2a78d6; --series-2: #eb6834;
   /* Slots 3 to 7, the same validated palette (aqua, yellow, magenta, green, violet), for the Energy section's roles and
@@ -45,6 +47,8 @@
   --series-3: #1baf7a; --series-4: #eda100; --series-5: #e87ba4; --series-6: #008300; --series-7: #6250d6;
   /* Blue that carries small text (the Encrypted pill) at 4.5:1 on its tint; --series-1 stays for marks and bars. */
   --series-1-ink: #1d5fae;
+  /* Blue under white text (the largest Where it goes block): 4.67:1; --series-1 is 4.42:1, enough for marks only. */
+  --series-1-fill: #2774d0;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --radius: 22px; --blur-thick: 32px; --blur: 20px;
@@ -84,14 +88,14 @@
     --attention: #0d0c0c; --attention-text: #ffffff; --attention-muted: #c9c4c2;
     --attention-glow: radial-gradient(circle at 100% 0%, rgba(232, 140, 80, 0.4), rgba(232, 140, 80, 0) 55%);
     --control: rgba(82, 72, 68, 0.75); --field: rgba(0, 0, 0, 0.28);
-    --search-fill: rgba(118, 118, 128, 0.26); --search-glyph: rgba(235, 235, 245, 0.6);
+    --search-fill: rgba(118, 118, 128, 0.26); --search-glyph: rgba(235, 235, 245, 0.6); --placeholder: #a39a94;
     --search-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a7a7b0' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6'/%3E%3Cpath d='m15 15 5 5'/%3E%3C/svg%3E");
     --edge: rgba(255, 255, 255, 0.16); --edge-light: rgba(255, 255, 255, 0.14);
     --shadow-thick: 0 18px 44px rgba(0, 0, 0, 0.5); --shadow: 0 10px 30px rgba(0, 0, 0, 0.36); --shadow-control: 0 2px 8px rgba(0, 0, 0, 0.3);
     --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0) 45%);
     --text: #f6efe9; --muted: #b9aea7; --line: rgba(255, 255, 255, 0.1);
     --warn: #e9a04a; --paused: #8e8cff; --ok: #3ccf7a; --error: #ff6b6b; --accent-ink: #f29a62; --child: #b9a2ff;
-    --series-1: #3987e5; --series-2: #d95926; --series-1-ink: #6aa6ee;
+    --series-1: #3987e5; --series-2: #d95926; --series-1-ink: #6aa6ee; --series-1-fill: #2672cd;
     --series-3: #199e70; --series-4: #c98500; --series-5: #d55181; --series-6: #008300; --series-7: #9085e9;
   }
 }
@@ -110,14 +114,14 @@
   --attention: #0d0c0c; --attention-text: #ffffff; --attention-muted: #c9c4c2;
   --attention-glow: radial-gradient(circle at 100% 0%, rgba(232, 140, 80, 0.4), rgba(232, 140, 80, 0) 55%);
   --control: rgba(82, 72, 68, 0.75); --field: rgba(0, 0, 0, 0.28);
-  --search-fill: rgba(118, 118, 128, 0.26); --search-glyph: rgba(235, 235, 245, 0.6);
+  --search-fill: rgba(118, 118, 128, 0.26); --search-glyph: rgba(235, 235, 245, 0.6); --placeholder: #a39a94;
   --search-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a7a7b0' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6'/%3E%3Cpath d='m15 15 5 5'/%3E%3C/svg%3E");
   --edge: rgba(255, 255, 255, 0.16); --edge-light: rgba(255, 255, 255, 0.14);
   --shadow-thick: 0 18px 44px rgba(0, 0, 0, 0.5); --shadow: 0 10px 30px rgba(0, 0, 0, 0.36); --shadow-control: 0 2px 8px rgba(0, 0, 0, 0.3);
   --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0) 45%);
   --text: #f6efe9; --muted: #b9aea7; --line: rgba(255, 255, 255, 0.1);
   --warn: #e9a04a; --paused: #8e8cff; --ok: #3ccf7a; --error: #ff6b6b; --accent-ink: #f29a62; --child: #b9a2ff;
-  --series-1: #3987e5; --series-2: #d95926; --series-1-ink: #6aa6ee;
+  --series-1: #3987e5; --series-2: #d95926; --series-1-ink: #6aa6ee; --series-1-fill: #2672cd;
   --series-3: #199e70; --series-4: #c98500; --series-5: #d55181; --series-6: #008300; --series-7: #9085e9;
 }
 * { box-sizing: border-box; }
@@ -248,6 +252,8 @@ header nav a svg { display: none; }
   #app > .chat-open .sparkle { width: 36px; height: 36px; }
   html .chat { top: auto; bottom: 120px; right: calc(max(var(--space-24), (100vw - 1360px) / 2) + var(--space-24)); height: min(740px, calc(100dvh - 160px)); transform-origin: bottom right; }
   #app:has(.chat-open) .settings-bar { margin-right: calc(var(--float-button) + var(--space-20)); }
+  /* The page scrolls clear of the floating buttons: its last card's foot never stays under them. */
+  #app:has(> .chat-open:not([hidden])) > main { padding-bottom: calc(var(--float-button) + var(--space-24) * 3); }
   /* Notifications' Save bar, in the page: clear of the Assistant's button by 10 px at least. */
   #app:has(.chat-open) .notification-save { margin-right: calc(var(--float-button) + var(--space-20) + var(--space-10)); }
 }
@@ -327,6 +333,8 @@ header nav a svg { display: none; }
 }
 .page-note { display: flex; align-items: center; gap: var(--space-14); justify-content: space-between; margin: 0 0 var(--space-14); padding: var(--space-12) var(--space-16) var(--space-12) var(--space-18); }
 .page-note p { margin: 0; font-size: var(--text-md); }
+/* A paused plugin's own page: only its breadcrumb and the Paused note with its Resume; the rest needs it running. */
+main.plugin-paused > :not(.breadcrumb, .paused-note, script) { display: none !important; }
 .page-note .button, .danger-zone button { flex: none; white-space: nowrap; }
 /* A plugin card's name opens its page; Pause sits at the right of a plugin page's breadcrumb. */
 .card-title { color: inherit; text-decoration: none; }
@@ -363,6 +371,13 @@ button.small.pause-toggle.action-with-icon::before { width: 12px; height: 12px; 
 .settings-bar > .dirty, .save-bar > .dirty { color: var(--warn); font-weight: var(--weight-medium); }
 .danger-zone { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16); margin: 32px 0 0; }
 .danger-zone p { margin: var(--space-4) 0 0; font-size: var(--text-md); }
+/* Settings › Bridge's Danger zone: each action a row with what it does and its named button. */
+.danger-zone-group { margin-top: var(--space-24); }
+.danger-zone-group > h2 { color: var(--error); }
+.danger-zone-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16); padding: var(--space-12) var(--space-16); }
+.danger-zone-row p { margin: var(--space-4) 0 0; font-size: var(--text-md); }
+.danger-zone-row > button { flex: none; white-space: nowrap; }
+@media (max-width: 640px) { .danger-zone-row { flex-direction: column; align-items: stretch; gap: var(--space-10); } .danger-zone-row > button { align-self: flex-start; } }
 button.danger { color: var(--error); border-color: rgba(208, 56, 59, 0.35); }
 @media (hover: hover) and (pointer: fine) { button.danger:hover:not(:disabled) { background: rgba(208, 56, 59, 0.08); } }
 
@@ -388,6 +403,12 @@ details.more-options[open] > summary { margin-bottom: var(--space-4); }
 .panel-head h2 { margin: 0 0 var(--space-4); }
 .panel-head p { margin: 0; font-size: var(--text-sm); }
 .panel-columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-20); align-items: start; }
+/* A touch screen reaches every button and tab with a 44 px target, drawn or not: a small control keeps its look and
+   gets an invisible margin around it (inset: centred, 44 px where the control is smaller, its own size where larger). */
+@media (pointer: coarse) {
+  :where(button, a.button, a.bar-button, [role="tab"]) { position: relative; }
+  :where(button, a.button, a.bar-button, [role="tab"]):not(.busy, .has-value)::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
+}
 button.busy::after {
   content: ""; display: inline-block; width: 0.9em; height: 0.9em; margin-left: var(--space-8); vertical-align: -0.12em;
   border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite;
@@ -673,6 +694,11 @@ label > input, label > select { margin-top: 5px; }
 /* A plugin on a child bridge, in the lists of plugins: the violet of the child bridge tile. */
 .pill.child-bridge { color: var(--child); border-color: color-mix(in srgb, var(--child) 40%, transparent); }
 .pill.child-bridge::before { background: currentColor; }
+/* A Tariff's currency: the select, and the code field Other… shows beside it. */
+.currency-picker { display: flex; gap: var(--space-8); align-items: center; }
+.currency-picker > input { width: 6em; text-transform: uppercase; }
+/* A Bridge setting homeswift restarts to apply, beside its field's title. */
+.pill.restart-tag { margin-left: var(--space-6); padding: 0 var(--space-6); font-weight: var(--weight-regular, 400); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
 
 /* Tiles: an icon on a colour, like the Home app's (common.js's tile()): the accent by default, and tone-* classes
    that no control's class can collide with. */
@@ -762,7 +788,8 @@ input[type=search] {
   background: var(--search-fill) var(--search-icon) no-repeat 12px center / 16px 16px; border-color: transparent; box-shadow: none;
 }
 input[type=search]:focus { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
-input[type=search]::placeholder { color: var(--search-glyph); }
+/* Every field's placeholder, search fields' too: the --placeholder token, at least 4.5:1 on the field. */
+input::placeholder, textarea::placeholder { color: var(--placeholder); opacity: 1; }
 input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 .note { margin: 0; font-size: var(--text-sm); }
 .spacer { flex: 1; }
@@ -916,7 +943,8 @@ input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 .keys { display: flex; flex-wrap: wrap; gap: var(--space-6); justify-content: flex-end; }
 .keys button { padding: 5px 11px; font-size: var(--text-sm); }
 .more > summary { font-size: var(--text-sm); padding: var(--space-4) 0; }
-.service-name, .remote-channel { font-size: var(--text-xs); font-weight: var(--weight-semibold); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); margin: var(--space-12) 0 2px; }
+/* Sentence case, as every other label: a small heading in the muted tone, not an uppercase eyebrow. */
+.service-name, .remote-channel { font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--muted); margin: var(--space-12) 0 2px; }
 .card-remote { padding: var(--space-8) 0 2px; display: flex; justify-content: center; }
 .card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-10); padding-top: var(--space-10); border-top: 1px solid var(--line); font-size: var(--text-sm); }
 .card-foot .link { padding: 0; font-size: inherit; }
@@ -1056,6 +1084,12 @@ input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
   .widget:not(.widget-full) .menu-button { position: relative; }
   .widget:not(.widget-full) .menu-button::after { content: ""; position: absolute; inset: -8px; }
   .edit-bar button { min-width: 36px; height: 36px; }
+  /* The rest of a tile's small controls answer over 44px under a finger, their look unchanged: a round button's area
+     grows to 44px around it, a fan's bars reach from under the shortest to above the tallest. */
+  .widget .round, .widget .steps > button, .widget-climate .climate-modes > button, .wall.editing .edit-bar button { position: relative; }
+  .widget .round::after, .widget-climate .climate-modes > button::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px)); }
+  .widget .steps > button::after { content: ""; position: absolute; left: calc(var(--space-6) / -2); right: calc(var(--space-6) / -2); bottom: calc(var(--space-10) * -1); height: 44px; }
+  .wall.editing .edit-bar button::after { content: ""; position: absolute; inset: calc(var(--space-10) * -1) 0; }
 }
 
 /* Summary tiles: a tap anywhere acts (or a hold confirms); the whole tile lights up when on, as the Home app's do. */
@@ -1141,6 +1175,13 @@ input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 .widget.paused > :not(.w-corner):not(.w-bottom):not(.w-head):not(.w-footer), .widget.paused .w-footer > .chips, .widget.paused .w-bottom .who, .widget.paused .w-head > .tile, .widget.paused .w-head > .switch { opacity: 0.45; filter: grayscale(1); }
 .widget.paused.widget-summary.on { background-color: var(--material); color: var(--text); }
 .widget.paused .w-hit { cursor: default; }
+/* An accessory showing No Response: its last values stay, faded and grey, and it is never drawn lit or on, so a lamp
+   that cannot answer does not look like one that is shining. The status line says No Response in red. */
+.widget.unavailable > :is(.w-body, .w-main, .w-split, .camera-view), .widget.unavailable .w-head > .tile, .widget.unavailable .w-head > .switch, .widget.unavailable .w-bottom .who { opacity: 0.5; filter: grayscale(1); }
+.widget.unavailable.lit:not(.widget-summary) { background-color: var(--material); }
+.widget.unavailable.widget-summary.on { background-color: var(--material); background-image: none; color: var(--text); }
+.widget.unavailable.widget-summary.on :is(.status:not([data-tone]), .w-hero small) { color: var(--muted); }
+.widget.unavailable .status[data-tone="bad"] { color: var(--error); }
 
 /* Medium and large bodies */
 .w-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-10); min-width: 0; min-height: 32px; }
@@ -1231,6 +1272,31 @@ input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 
 /* Edit: each widget shows its sizes and arrows; the widget itself rests, and drags into place. */
 .wall.editing > .widget { cursor: grab; }
+/* Select (app.js): a toggle over each tile, its check badge in the corner; the chosen tiles ringed in the accent.
+   Groups are not chosen one by one: dimmed while selecting. */
+.wall-select-toggle { position: absolute; inset: 0; z-index: 2; display: block; width: auto; height: auto; min-height: 0; margin: 0; padding: 0;
+  border: 0; border-radius: inherit; background: none; box-shadow: none; cursor: pointer; }
+.wall-select-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.wall-select-badge { position: absolute; top: var(--space-8); right: var(--space-8); display: grid; place-items: center; width: 24px; height: 24px;
+  border-radius: 50%; border: 2px solid var(--edge-strong, var(--edge)); background: var(--control); color: transparent;
+  transition: background-color var(--fast) ease, border-color var(--fast) ease; }
+.wall-select-badge svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 2.4; fill: none; }
+.wall > .widget.selected { box-shadow: 0 0 0 2px var(--accent), var(--shadow-control); }
+.wall > .widget.selected .wall-select-badge { background: var(--accent-fill); border-color: transparent; color: var(--accent-text); }
+.accessory-walls.selecting .wall > .accessory-group { opacity: .45; pointer-events: none; }
+.wall-select-bar { position: sticky; bottom: var(--space-16); z-index: var(--layer-panel); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8);
+  width: fit-content; max-width: 100%; margin: var(--space-16) auto 0; padding: var(--space-8) var(--space-8) var(--space-8) var(--space-16);
+  border: 1px solid var(--edge); border-radius: var(--radius-pill); background-color: var(--material-chrome);
+  -webkit-backdrop-filter: blur(var(--blur-thick)) saturate(180%); backdrop-filter: blur(var(--blur-thick)) saturate(180%); box-shadow: var(--shadow-thick); }
+.wall-select-bar[hidden] { display: none; }
+.wall-select-count { font-weight: var(--weight-medium); margin-right: var(--space-4); }
+@media (pointer: coarse) { .wall-select-bar button { min-height: 44px; } .wall-select-badge { width: 28px; height: 28px; } }
+/* A phone: over its page bar, which stays at the bottom. */
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
+  .wall-select-bar { position: fixed; left: max(14px, env(safe-area-inset-left)); right: max(14px, env(safe-area-inset-right)); bottom: calc(var(--page-bar-top) + var(--space-10));
+    z-index: calc(var(--layer-tabbar) + 1); width: auto; margin: 0; border-radius: var(--radius-lg); justify-content: center; }
+  .wall-select-count { flex: 1 1 100%; text-align: center; margin: 0; }
+}
 .wall.editing > .widget > :not(.edit-bar):not(.resize-handle) { pointer-events: none; }
 .wall.editing > .widget::after { content: ""; position: absolute; inset: 0; z-index: 2; border-radius: inherit; background: color-mix(in srgb, var(--bg) 40%, transparent); pointer-events: none; }
 .edit-bar { position: absolute; z-index: 3; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; gap: 0; padding: var(--space-4); border-radius: var(--radius-pill); max-width: calc(100% - 8px); width: max-content;
@@ -1434,11 +1500,10 @@ input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 .widget-valve.size-medium:has(.w-middle) .tile { width: 24px; height: 24px; }
 .widget-valve.size-medium:has(.w-middle) .tile svg { width: 16px; height: 16px; }
 .widget-valve.size-medium .valve-flap { min-width: 46px; height: 48px; font-size: 30px; }
-/* The narrow wall's shorter tile has no room for the captions; the timer's label still says the time. */
-@container (max-width: 520px) { .widget-valve.size-medium .valve-clock-part small { display: none; } }
-.widget-valve.size-medium .valve-clock-part small { font-size: 9px; }
+/* The medium tile has no room for readable captions (they were 9px): the timer's label still says the time. */
+.widget-valve.size-medium .valve-clock-part small { display: none; }
 .valve-clock-part { display: grid; justify-items: center; gap: var(--space-4); }
-.valve-clock-part small { font-size: 10px; font-weight: var(--weight-semibold); color: var(--accent-ink); text-transform: uppercase; letter-spacing: .04em; }
+.valve-clock-part small { font-size: var(--text-2xs); font-weight: var(--weight-semibold); color: var(--accent-ink); text-transform: uppercase; letter-spacing: .04em; }
 .valve-flap { position: relative; display: grid; place-items: center; min-width: 64px; height: 66px; padding-inline: var(--space-4); box-sizing: border-box; border-radius: var(--radius-sm); color: #f5f5f5; background: linear-gradient(#444 0%, #303030 49%, #1c1c1c 50%, #252525 100%); border: 1px solid #616161; box-shadow: inset 0 1px 0 #ffffff26, 0 3px 5px #0003; font-size: 40px; line-height: 1; font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; letter-spacing: -2px; }
 .valve-flap::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: #000b; box-shadow: 0 1px #ffffff18; }
 /* The extra-large tile and the sheet show the countdown large. */
@@ -1586,24 +1651,13 @@ textarea.short { min-height: 220px; }
 .mono { font-family: var(--mono); font-size: var(--text-sm); letter-spacing: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-6); }
 .chip { padding: 3px var(--space-10); border-radius: var(--radius-pill); font-size: var(--text-sm); background: var(--material-thin); border: 1px solid var(--line); }
-/* A bridge's plugins as a cloud (app.js pluginCloud): a tag's size and weight grow with its share of the accessories
-   (--weight, 0 to 1), each tinted with a series colour. */
-.plugin-cloud { justify-content: center; align-items: center; gap: var(--space-6) var(--space-8); }
-.cloud-tag { --tag: var(--series-1); display: inline-flex; align-items: center; gap: 0.4em; font-size: calc(var(--text-xs) + var(--weight, 0) * 0.95rem); font-weight: calc(480 + var(--weight, 0) * 260);
-  padding: calc(2px + var(--weight, 0) * 5px) calc(var(--space-8) + var(--weight, 0) * 8px); line-height: 1.25;
-  color: color-mix(in srgb, var(--tag) 78%, var(--text)); background: color-mix(in srgb, var(--tag) 13%, transparent); border-color: color-mix(in srgb, var(--tag) 32%, transparent); }
-/* Its accessories, as a badge in the tag's colour. */
-.cloud-count { min-width: 1.5em; padding: 0.1em 0.45em; border-radius: var(--radius-pill); font-size: 0.72em; font-weight: var(--weight-semibold);
-  font-variant-numeric: tabular-nums; text-align: center; line-height: 1.3; color: #fff; background: var(--tag); }
-.cloud-tag.tone-2 { --tag: var(--series-2); }
-.cloud-tag.tone-3 { --tag: var(--series-3); }
-.cloud-tag.tone-4 { --tag: var(--series-4); }
-.cloud-tag.tone-5 { --tag: var(--series-5); }
-.cloud-tag.tone-6 { --tag: var(--series-6); }
-.cloud-tag.tone-7 { --tag: var(--series-7); }
-.cloud-tag[href] { text-decoration: none; }
-.cloud-tag[href]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-@media (hover: hover) { .cloud-tag[href]:hover { background: color-mix(in srgb, var(--tag) 24%, transparent); } }
+/* A bridge's plugins (app.js pluginCloud): a list in columns, the name then its accessories in a right-aligned figure. */
+.plugin-counts { list-style: none; margin: var(--space-12) 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); column-gap: var(--space-24); }
+.plugin-counts a { display: flex; justify-content: space-between; gap: var(--space-12); padding: var(--space-6) var(--space-4); border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; font-size: var(--text-sm); }
+.plugin-counts-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-counts-n { color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (hover: hover) and (pointer: fine) { .plugin-counts a:hover .plugin-counts-name { color: var(--accent-ink); } }
+.plugin-counts a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-xs); }
 /* A chip with a remove button (the Matter card's ecosystems, for an administrator). */
 .chip.removable { display: inline-flex; align-items: center; gap: 2px; padding-right: 2px; }
 /* A chip's remove button stays a 22-point disc (no button minimum stretches it) with a 40-point tap around it. */
@@ -1678,6 +1732,8 @@ textarea.short { min-height: 220px; }
 .health.on { color: var(--ok); }
 .health.away { color: var(--warn); }
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-12); margin: 0 0 var(--space-14); }
+/* The overview's cards (accessories not responding, an update) stand apart from the figures under them: a .server card has no margin of its own. */
+.dash-widget[data-widget="overview"] > .card { margin-bottom: var(--space-14); }
 .stat {
   padding: var(--space-14) var(--space-16); border-radius: var(--radius-lg); background: var(--material); border: 1px solid var(--edge);
   box-shadow: var(--shadow-control), inset 0 1px 0 var(--edge-light);
@@ -1686,6 +1742,8 @@ textarea.short { min-height: 220px; }
 a.stat { touch-action: manipulation; transition: transform var(--fast) var(--ease-out), background-color var(--fast) ease; }
 a.stat:active { transform: scale(0.97); transition-duration: 80ms; }
 @media (hover: hover) and (pointer: fine) { a.stat:hover { background-color: color-mix(in srgb, var(--text) 4%, var(--material)); } }
+/* A figure that is not a place (Controllers, Up): flat on the page, so only the raised ones read as links. */
+.stat.fact { background: color-mix(in srgb, var(--material) 45%, transparent); box-shadow: none; border-color: var(--line); }
 /* The Status page's figures: the icon on a tile at the left, the figure and its name beside it. */
 .stat:has(> .tile) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-12); align-items: center; }
 .stat > .tile { grid-column: 1; grid-row: 1 / span 2; }
@@ -1812,6 +1870,7 @@ a.stat:active { transform: scale(0.97); transition-duration: 80ms; }
 .energy-devices li b { font-size: var(--text-base); font-weight: var(--weight-figure); }
 .energy-device-bar { grid-column: 1 / -1; height: 4px; border-radius: var(--radius-pill); background: linear-gradient(90deg, var(--series-1) var(--share), var(--line) var(--share)); }
 .energy-devices li small { grid-column: 1 / -1; font-size: var(--text-2xs); color: var(--muted); }
+.energy-devices li.energy-device-rest .energy-device-icon { color: var(--muted); }
 /* The day's phases: a band of today, a colour where each source covered most of the home's use, a mark at now. */
 .energy-day { display: grid; gap: var(--space-6); padding-top: var(--space-10); border-top: 1px solid var(--line); }
 .energy-day-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-4) var(--space-12); font-size: var(--text-sm); }
@@ -1850,6 +1909,12 @@ a.stat:active { transform: scale(0.97); transition-duration: 80ms; }
   .energy-total b { font-size: var(--text-lg); }
   .energy .range-control button { flex: 1 0 auto; padding-inline: var(--space-10); }
 }
+/* On a phone the time range's choices wrap into rows rather than scroll out of sight, each a 44px target. */
+@media (max-width: 640px) {
+  .range-control, .energy .range-control { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); width: 100%; overflow: visible;
+    border-radius: var(--radius-md); -webkit-mask-image: none; mask-image: none; }
+  .group.range-control > button, .energy .range-control button { min-height: 44px; padding-inline: var(--space-6); border-radius: var(--radius-sm); }
+}
 .energy .chart-table { margin-top: var(--space-12); }
 /* Gas and water under them, apart by the same space as every row of the section. */
 .chart-grid.energy-utilities { margin-top: var(--space-14); }
@@ -1870,6 +1935,8 @@ a.stat:active { transform: scale(0.97); transition-duration: 80ms; }
 .energy-import progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; transition: width var(--normal) var(--ease-out); }
 .energy-import progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
 .energy-import.failed { color: var(--warn); }
+.energy-sources { margin-top: var(--space-12); }
+.energy-sources-list { display: grid; gap: var(--space-6); padding-top: var(--space-6); }
 
 /* The period's totals over the bars: a muted label with its colour key over a proportional figure. */
 /* The period's summary: the home's use and the share each source covered, then where the energy flowed. */
@@ -1920,7 +1987,7 @@ a.stat:active { transform: scale(0.97); transition-duration: 80ms; }
 .where-block > span { font-size: var(--text-xs); font-weight: var(--weight-semibold); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .where-block.action-with-icon::before { position: absolute; top: var(--space-8); right: var(--space-8); width: 14px; height: 14px; opacity: 0.7; }
 .where-block:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
-.where-block.shade-0 { background: var(--series-1); color: #fff; }
+.where-block.shade-0 { background: var(--series-1-fill); color: #fff; }
 .where-block.shade-1 { background: color-mix(in srgb, var(--series-1) 62%, var(--material)); }
 .where-block.shade-2 { background: color-mix(in srgb, var(--series-1) 42%, var(--material)); }
 .where-block.shade-3 { background: color-mix(in srgb, var(--series-1) 28%, var(--material)); }
@@ -2170,7 +2237,9 @@ a.stat:active { transform: scale(0.97); transition-duration: 80ms; }
 .auth .auth-languages button[aria-pressed="true"] { background: var(--material-thin); border-color: var(--line); }
 .menu-flag { width: 18px; flex: none; text-align: center; font-size: var(--text-lg); line-height: 1; }
 /* The OAuth sign-in page (authorize.html): one choice per scope, each saying what it allows; Deny and Allow side by side. */
-.auth .scopes { display: grid; gap: var(--space-8); margin: var(--space-14) 0 var(--space-8); padding: 0; border: 0; background: none; }
+/* Room around the choices for the checked one's 3px ring, which sat against the fieldset's edge. */
+.auth .scopes { display: grid; gap: var(--space-8); margin: var(--space-10) 0 var(--space-4); padding: var(--space-4); border: 0; background: none; }
+.auth .scope-note { margin: 0 0 var(--space-8); font-size: var(--text-sm); }
 .auth .scopes legend { padding: 0; margin-bottom: 2px; }
 .auth .scope {
   display: grid; grid-template-columns: auto 1fr; gap: 2px var(--space-10); align-items: start; margin: 0; padding: var(--space-10) var(--space-12); cursor: pointer;
@@ -2265,7 +2334,7 @@ button.menu-filter[aria-pressed="true"] { background: var(--accent-fill); border
 button.menu-filter:active { transform: scale(0.96); }
 .menu-filter-count { opacity: 0.7; font-variant-numeric: tabular-nums; }
 button.menu-filter.action-with-icon::before { width: 12px; height: 12px; }
-.menu-group-heading { padding: var(--space-8) var(--space-12) calc(var(--space-4) / 2); font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.menu-group-heading { padding: var(--space-8) var(--space-12) calc(var(--space-4) / 2); font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--muted); }
 /* A finger's pill: taller, as every button on a touch screen, without crowding the menu's first row. */
 @media (pointer: coarse) { button.menu-filter { min-height: 36px; padding-inline: var(--space-12); } }
 @media (prefers-reduced-motion: reduce) { button.menu-filter:active { transform: none; } }
@@ -2436,6 +2505,11 @@ dd { margin: 0; }
 .chat-answer .chat-text > :last-child { margin-bottom: 0; }
 .chat-step { display: flex; align-items: flex-start; gap: var(--space-8); font-size: var(--text-sm); color: var(--muted); line-height: 1.35; }
 .chat-step + .chat-step { margin-top: -6px; }
+.chat-steps { font-size: var(--text-sm); color: var(--muted); }
+.chat-steps > summary { cursor: pointer; width: fit-content; padding: 2px 0; list-style-position: inside; }
+.chat-steps.has-failed > summary { color: var(--error); }
+.chat-steps[open] > summary { margin-bottom: var(--space-8); }
+.chat-steps > .chat-step + .chat-step { margin-top: var(--space-4); }
 .chat-step-title { color: var(--text); font-weight: var(--weight-medium); }
 .chat-step-summary { overflow-wrap: anywhere; }
 .chat-step-mark {
@@ -3104,6 +3178,13 @@ pre.diff .diff-same { display: block; opacity: 0.7; }
 .editor-row .grow { flex: 1; }
 .group-inline { display: inline-flex; align-items: center; gap: var(--space-8); flex-wrap: wrap; }
 .value-slot { display: inline-flex; }
+.quick-empty-hint { display: none; }
+.dash-editing .quick-empty-hint { display: grid; gap: var(--space-6); }
+.quick-empty-hint h2, .quick-empty-hint p { margin: 0; }
+fieldset > .entry-search { width: 100%; max-width: 22rem; margin-bottom: var(--space-10); }
+fieldset > .entry-show-all { display: block; margin: var(--space-8) 0; }
+/* An editor's pickers never push the page wider than a phone: a long accessory name is cut, not the layout. */
+:is(.automation-editor, .scene-editor) select { max-width: 100%; min-width: 0; }
 .days { display: inline-flex; gap: var(--space-4); flex-wrap: wrap; }
 .day { position: relative; display: inline-grid; place-items: center; width: 34px; height: 30px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--control); font-size: var(--text-xs); font-weight: var(--weight-semibold); cursor: pointer; }
 .day input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
@@ -3164,6 +3245,37 @@ main > .subnav > a { flex: 1 1 0; min-width: max-content; justify-content: cente
   .subnav a span { white-space: nowrap; }
   .subnav svg { width: 22px; height: 22px; }
 }
+/* Settings' pages: the row of tabs, and on a phone one button naming the page shown that lists them all (nine tabs
+   ran off the screen's side there). */
+.settings-pages { margin: -6px 0 var(--space-18); }
+.settings-pages > .subnav { display: flex; width: 100%; margin: 0; }
+.settings-pages > .subnav > a { flex: 1 1 0; min-width: max-content; justify-content: center; }
+.settings-page-picker { display: none; }
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
+  .settings-pages > .subnav { display: none; }
+  .settings-page-picker { display: flex; align-items: center; gap: var(--space-10); width: 100%; min-height: 48px; padding: var(--space-8) var(--space-16);
+    border-radius: var(--radius-pill); background: var(--material-thin); border: 1px solid var(--edge); box-shadow: inset 0 1px 0 var(--edge-light);
+    color: var(--text); font-weight: var(--weight-semibold); text-align: left; }
+  .settings-page-picker > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .settings-page-picker > .muted { font-weight: var(--weight-regular); font-size: var(--text-sm); }
+  .settings-page-picker svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .settings-page-picker svg:first-child { color: var(--accent-ink); }
+  .settings-page-picker svg.sparkle { stroke: none; }
+}
+/* A Settings section seldom needed (pairings, caches): its heading and state on one line, a chevron turning as it opens. */
+.settings-fold { margin: 26px 0 var(--space-10); }
+.settings-fold > summary { display: flex; align-items: baseline; gap: var(--space-12); list-style: none; cursor: pointer; border-radius: var(--radius-sm); }
+.settings-fold > summary::-webkit-details-marker { display: none; }
+.settings-fold > summary h2 { margin: 0; }
+.settings-fold > summary .muted { margin-right: auto; }
+.settings-fold > summary svg { flex: none; align-self: center; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  color: var(--muted); transform: rotate(-90deg); transition: transform var(--normal) var(--ease-out); }
+.settings-fold[open] > summary svg { transform: none; }
+.settings-fold-body { margin-top: var(--space-10); }
+.settings-fold-body > p.muted { margin: 0 0 var(--space-10); }
+.settings-fold-body .section-head { margin-top: 0; }
+.network-other-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-6); }
+.network-other-list li { display: flex; flex-wrap: wrap; gap: var(--space-6) var(--space-12); align-items: baseline; }
 .card.rows { padding: var(--space-4) 0; }
 .rows > .row, .rows > .row-block > .row { display: flex; align-items: center; gap: var(--space-12); padding: var(--space-10) var(--space-16); min-width: 0; }
 .rows > * + * { border-top: 1px solid var(--line); }
@@ -3462,6 +3574,12 @@ pre.diff .diff-fold { display: block; color: var(--muted); font-style: italic; }
 .vault-detail .vault-users { padding: 0; font: inherit; color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
 @media (hover: hover) and (pointer: fine) { .vault-detail .vault-users:hover { color: var(--text); } }
 span.warning, .vault-problem .warning { color: var(--warn); }
+.notification-address-note:empty { display: none; }
+.commit-note { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--accent-ink); }
+.connected-app-stale { color: var(--warn); font-size: var(--text-sm); }
+.audit-route { margin: var(--space-4) 0 var(--space-6); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.notification-address-note { display: grid; justify-items: start; gap: var(--space-4); margin-top: var(--space-6); }
+.notification-address-note .warning { margin: 0; color: var(--warn); font-size: var(--text-sm); }
 .vault-when { flex-shrink: 0; white-space: nowrap; }
 /* A long name (a plugin's file, plugin.Dirigera-…hubs.json) ends in an ellipsis rather than running under the menu. */
 .vault-row .who > strong { display: block; }
@@ -3493,6 +3611,18 @@ span.warning, .vault-problem .warning { color: var(--warn); }
 }
 /* The Status page's vault widget: a head that says whether anything needs doing (its button on the right), then a row
    per problem, each a link to the Vault page: a dot for how pressing, the entry, what is wrong, a chevron. */
+/* An automation's last run: the steps it could not do, each in the error tone with its reason. */
+.automation-failed-steps { display: grid; gap: var(--space-6); margin: 0; padding: 0; list-style: none; color: var(--error); font-size: var(--text-sm); }
+.automation-failed-steps li { display: flex; gap: var(--space-8); align-items: baseline; }
+.automation-failed-steps svg { flex-shrink: 0; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; transform: translateY(2px); }
+.automation-editor-last-run { display: grid; gap: var(--space-8); }
+.automation-editor-last-run .automation-last-run { margin: 0; }
+/* The Plugins inspector's latest error: the log line as it was written, then what to do. */
+.plugin-problem { display: grid; gap: var(--space-12); }
+.plugin-problem p { margin: 0; }
+.plugin-problem-text { font-size: var(--text-sm); overflow-wrap: anywhere; padding: var(--space-10) var(--space-12); border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text) 6%, transparent); }
+.plugin-problem .actions { margin: 0; }
 .vault-status { display: grid; gap: var(--space-12); }
 .vault-status .server-head { align-items: center; }
 .vault-status .server-head > .button { flex-shrink: 0; margin-left: auto; }
@@ -3557,6 +3687,11 @@ span.warning, .vault-problem .warning { color: var(--warn); }
 .audit-filter-grid label { display: flex; flex-direction: column; gap: var(--space-8); min-width: 0; margin: 0; }
 .audit-filter-grid label > span { color: var(--muted); font-size: var(--text-xs); font-weight: var(--weight-semibold); }
 .audit-filter-grid .search { width: 100%; min-width: 0; }
+/* The Audit log's time range: the shared segments (HomeswiftCommon.rangePresets), a row of their own over the outcome and search. */
+.audit-filter-grid:has(> .audit-range) { grid-template-columns: 1fr 2fr; }
+.audit-range { grid-column: 1 / -1; display: flex; flex-direction: column; gap: var(--space-8); min-width: 0; }
+.audit-range > span { color: var(--muted); font-size: var(--text-xs); font-weight: var(--weight-semibold); }
+.audit-range > .range-control { align-self: flex-start; max-width: 100%; }
 .audit-picker { display: flex; justify-content: space-between; align-items: center; gap: var(--space-10); min-height: 38px; text-align: left; }
 .audit-picker svg { width: 14px; height: 14px; }
 .audit-filter-footer { display: flex; align-items: center; gap: var(--space-12); margin-top: var(--space-8); padding: 0; font-size: var(--text-sm); }
@@ -3756,7 +3891,10 @@ select:disabled { opacity: .5; cursor: not-allowed; }
 @media (max-width: 600px) { .catalog-toolbar { grid-template-columns: minmax(0, 1fr); } .catalog-toolbar .popup { justify-self: start; } }
 /* With a filter: the search, the filter and the order on one row; on a phone, the search over the two menus. */
 .catalog-toolbar.with-filter { grid-template-columns: minmax(0, 1fr) auto auto; }
-@media (max-width: 600px) { .catalog-toolbar.with-filter { grid-template-columns: auto auto; justify-content: start; } .catalog-toolbar.with-filter .search { grid-column: 1 / -1; } }
+/* The two menus share the row under the search; they shrink rather than push the page sideways (a long choice's name
+   ran it 18px past a 375px screen). */
+@media (max-width: 600px) { .catalog-toolbar.with-filter { grid-template-columns: minmax(0, auto) minmax(0, auto); justify-content: start; } .catalog-toolbar.with-filter .search { grid-column: 1 / -1; }
+  .catalog-toolbar.with-filter .popup { min-width: 0; max-width: 100%; } }
 .devices .catalog-toolbar { margin-bottom: var(--space-4); }
 /* A running plugin's state: a green dot where the other states have a pill. */
 .status-dot { flex: none; align-self: center; width: 9px; height: 9px; margin: 0 var(--space-6); border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
@@ -3929,7 +4067,7 @@ select:disabled { opacity: .5; cursor: not-allowed; }
   .scene-around .hub-scene-tile.compact .quick-scene-label > svg { width: 16px; height: 16px; flex: none; }
   .scene-around .hub-scene-tile.compact > .hub-scene-actions { padding-right: var(--space-8); }
   .scene-around .hub-scene-tile.compact .hub-scene-actions > button { --round-target: 36px; width: 36px; height: 36px; min-height: 36px; }
-  .scene-around .hub-scene-tile.compact > .scene-run.active { box-shadow: inset 3px 0 0 var(--accent); }
+  .scene-around .hub-scene-tile.compact > .scene-run.active { box-shadow: none; background: color-mix(in srgb, var(--accent) 12%, transparent); }
   .scene-around .hub-scene-tile.compact:has(> .scene-run:active:not(:disabled)) { transform: none; background: var(--material-thin); }
 }
 .hub-scenes > p.muted { margin-top: calc(var(--space-8) * -1); }
@@ -4094,6 +4232,13 @@ svg.icon-trash, button svg.icon-trash, .menu svg.icon-trash {
 .accessories-toolbar > button:not(.menu-button):not(.icon-button) { display: inline-flex; align-items: center; gap: 7px; }
 .accessories-toolbar button > svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .accessories-toolbar .search { width: clamp(180px, 22vw, 300px); }
+.accessories-grouping button { display: inline-flex; align-items: center; gap: var(--space-6); }
+.accessories-grouping svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+/* Its words stay down to a tablet's width; narrower, the icons alone, named by their labels for a screen reader. Under a
+   finger, each choice is a 44px target. */
+@media (max-width: 860px) { .accessories-grouping span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .accessories-grouping button { padding: var(--space-6) var(--space-10); } }
+@media (pointer: coarse) { .group.accessories-grouping button { min-height: 44px; min-width: 44px; justify-content: center; } }
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) { .accessories-grouping { display: none; } }
 .toolbar-count { display: grid; place-items: center; min-width: 19px; height: 19px; border-radius: var(--radius-sm); background: var(--accent-fill); color: var(--accent-text); font-size: var(--text-xs); }
 .accessories-toolbar .accessory-options-button { display: grid; place-items: center; width: 36px; height: 36px; color: var(--muted); background: var(--material-thin); box-shadow: none; }
 .accessories-toolbar .accessory-options-button svg { fill: none; stroke: currentColor; stroke-width: 1.6; width: 19px; height: 19px; }
@@ -4461,6 +4606,9 @@ fieldset > .help { margin-bottom: var(--space-10); }
 .menu-item-label { min-width: 0; flex: 1; }
 .menu-item-count { flex: none; min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: var(--text-sm); }
 .menu-item-count + .menu-toggle { margin-left: var(--space-8); }
+/* An item that opens more choices (an accessory's Advanced): a chevron at its end. */
+.menu-chevron { flex: none; margin-left: auto; display: inline-flex; color: var(--muted); }
+.menu-chevron .icon { width: 14px; height: 14px; }
 .menu [role]:hover > .menu-item-count, .menu [role]:focus-visible > .menu-item-count { color: inherit; }
 /* Keep the search and both menu triggers aligned when the header wraps. */
 .section-head:has(.cached-search-tools) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
@@ -5006,6 +5154,14 @@ select option:disabled { color: var(--muted); }
 .import-offer-icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .import-offer .actions { margin-top: 0; flex-wrap: wrap; }
 .import-welcome > .fine { margin: var(--space-14) 0 0; font-size: var(--text-sm); }
+.import-home-note { display: flex; gap: var(--space-12); align-items: flex-start; margin: var(--space-12) 0; padding: var(--space-14); border-radius: var(--radius-lg); border: 1px solid var(--line); background: var(--material-thin); }
+.import-home-note h3 { margin: 0 0 var(--space-4); font-size: var(--text-base); }
+.import-home-note p { margin: 0; color: var(--muted); }
+.import-home-note .import-offer-icon { flex: none; }
+.import-tick.todo { color: var(--accent-ink); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.import-todo { font-weight: var(--weight-semibold); }
+.import-pair { margin: 0 0 var(--space-18); padding: var(--space-16); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--material-thin); }
+.import-pair h2 { margin: 0 0 var(--space-6); font-size: var(--text-lg); }
 .import-offer-card .actions { justify-content: center; flex-wrap: wrap; }
 .import-offer-title { font-weight: var(--weight-semibold); font-size: var(--text-lg); }
 @media (max-width: 520px) {
@@ -5275,6 +5431,30 @@ select option:disabled { color: var(--muted); }
 .artwork-picker { margin-block: var(--space-16); }
 .artwork-picker > button { margin-bottom: var(--space-16); }
 .artwork-picker summary { cursor: pointer; padding-block: var(--space-12); }
+/* Folded: the chosen image as a thumbnail beside its title. */
+.artwork-picker > summary { list-style: none; display: flex; align-items: center; gap: var(--space-12); min-height: 44px; }
+.artwork-picker > summary::-webkit-details-marker { display: none; }
+.artwork-picker > summary .artwork-preview { flex: none; width: 64px; max-width: none; aspect-ratio: 16 / 10; border-radius: var(--radius-sm); overflow: hidden; background: var(--material-thin); }
+.artwork-picker > summary .artwork-preview img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.artwork-picker > summary .field-title { flex: 1; margin: 0; }
+.artwork-picker > summary > svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; color: var(--muted); transition: transform var(--fast) var(--ease-out); }
+.artwork-picker[open] > summary > svg { transform: rotate(180deg); }
+/* A scene of values as a list: its actions, then its optional animation folded. */
+.scene-steps { display: grid; gap: var(--space-16); margin: var(--space-20) 0; }
+.scene-step { display: grid; gap: var(--space-10); }
+.scene-step-head, .scene-step.optional > summary { display: flex; align-items: center; gap: var(--space-10); }
+.scene-step h2 { margin: 0; font-size: var(--text-base); }
+.scene-step svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; color: var(--accent-ink); }
+.scene-step > p.muted { margin: 0; }
+.scene-step.optional { border-top: 1px solid var(--line); padding-top: var(--space-12); }
+.scene-step.optional > summary { list-style: none; cursor: pointer; min-height: 44px; }
+.scene-step.optional > summary::-webkit-details-marker { display: none; }
+.scene-step.optional > summary > .muted { flex: 1; font-size: var(--text-sm); }
+.scene-step.optional > summary > svg:last-child { color: var(--muted); transition: transform var(--fast) var(--ease-out); }
+.scene-step.optional[open] > summary > svg:last-child { transform: rotate(180deg); }
+.scene-step.optional[open] > :not(summary) { margin-top: var(--space-10); }
+.scene-actions-empty { margin: 0; padding: var(--space-14) var(--space-16); border: 1px dashed var(--line); border-radius: var(--radius-md); }
+.scene-action-adders { display: flex; flex-wrap: wrap; gap: var(--space-8); align-items: center; }
 .artwork-grid, .template-buttons.artwork-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--space-12); max-height: 520px; overflow: auto; padding: var(--space-8) 3px; }
 /* The Hue scene widget: a full-bleed picture and its name over a bottom scrim. */
 .scene.artwork-choice, .template-button.scene.artwork-choice { width: 100%; aspect-ratio: 16 / 9; min-height: 110px; display: grid; align-content: end; justify-content: stretch; padding: var(--space-12) var(--space-14); border-radius: var(--radius-lg); gap: 0; color: #fff; white-space: normal; }
@@ -5389,7 +5569,11 @@ select option:disabled { color: var(--muted); }
 .location-search-results button { text-align: left; justify-content: flex-start; white-space: normal; min-height: 44px; }
 
 @media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
-  :is(.scene-editor, .automation-editor) > .save-bar { position: fixed; left: max(14px, env(safe-area-inset-left)); right: calc(max(14px, env(safe-area-inset-right)) + 64px); bottom: max(14px, env(safe-area-inset-bottom)); margin: 0; padding: var(--space-4); gap: var(--space-4); }
+  /* Over the tab bar, where a page's bar sits (--page-bar-bottom), above it in the stack: under it, Save and Cancel
+     were out of reach. */
+  :is(.scene-editor, .automation-editor) > .save-bar { position: fixed; z-index: var(--layer-tabbar); left: max(14px, env(safe-area-inset-left)); right: max(14px, env(safe-area-inset-right)); bottom: var(--page-bar-bottom); margin: 0; padding: var(--space-4); gap: var(--space-4); }
+  #app:has(> .chat-open:not([hidden])) :is(.scene-editor, .automation-editor) > .save-bar { right: calc(max(14px, env(safe-area-inset-right)) + var(--float-button) + var(--space-10)); }
+  .scene-editor, .automation-editor { padding-bottom: calc(var(--page-bar-top) + var(--space-24)); }
 }
 @media (max-width: 400px) {
   :is(.scene-editor, .automation-editor) > .save-bar > :is(button, a) { flex-direction: column; gap: var(--space-4); padding-inline: var(--space-4); }
@@ -5466,6 +5650,11 @@ select option:disabled { color: var(--muted); }
 .message-dialog input:not([type="checkbox"]) { width: 100%; min-width: 0; }
 .message-dialog .toggle { margin: var(--space-4) 0 var(--space-6); }
 .message-dialog .toggle .help { display: block; font-size: var(--text-sm); margin-top: 2px; }
+/* The keyboard shortcuts ("?"): each key as a keycap beside what it does. */
+.shortcut-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-10) var(--space-14); align-items: center; margin: var(--space-4) 0 var(--space-16); }
+.shortcut-list dt, .shortcut-list dd { margin: 0; }
+.shortcut-list kbd { display: inline-block; min-width: 28px; padding: 2px var(--space-8); border: 1px solid var(--edge); border-bottom-width: 2px; border-radius: var(--radius-xs);
+  background: var(--material-thin); font: var(--weight-semibold) var(--text-sm)/1.4 var(--mono); text-align: center; color: var(--text); }
 
 /* The Accessories wall full screen (?full=1): the widgets alone over the backdrop, for a wall tablet. Grouped by room
    or plugin, each group is a page of a strip that snaps, swiped with the finger's momentum (or the arrow keys, the dots,
@@ -5596,6 +5785,13 @@ html.wall-full:not(.wall-awake) #app > .chat-open:not([aria-expanded="true"]) { 
 .wall-dots button[aria-current="true"] { width: calc(var(--slot) + 8px); }
 .wall-dots button[aria-current="true"]::before { width: calc(min(6px, calc(var(--slot) - 4px)) + 8px); opacity: 1; }
 html.wall-full:not(.wall-awake) .wall-dots { opacity: 0.6; }
+.wall-page-name {
+  position: fixed; z-index: var(--layer-tabbar); left: 50%; bottom: calc(var(--wall-base, 16px) + var(--float-button) / 2 + 18px); transform: translateX(-50%);
+  max-width: calc(100vw - 2 * (var(--float-button) + var(--wall-edge, 16px) + var(--space-8))); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 2px var(--space-10); border-radius: var(--radius-pill); background: var(--material-thick); font-size: var(--text-sm); font-weight: var(--weight-semibold);
+  -webkit-backdrop-filter: blur(var(--blur)); backdrop-filter: blur(var(--blur)); transition: opacity 400ms ease;
+}
+html.wall-full:not(.wall-awake) .wall-page-name { opacity: 0.6; }
 .wall-dots { transition: opacity 400ms ease; }
 @media (prefers-reduced-motion: reduce) {
   html.wall-full #view { animation: none; }
@@ -5800,6 +5996,14 @@ button.settings-open > svg { width: 16px; height: 16px; flex: none; fill: none; 
 .automation-head .who, .automation-section-head .who { display: grid; gap: 2px; min-width: 0; }
 .automation-section-head h3 { margin: 0; }
 .automation-section-head p { margin: 0; }
+/* Advanced: the run mode, folded under the triggers and actions; its summary says the mode in force. */
+.automation-advanced > summary { display: flex; align-items: center; gap: var(--space-10); min-height: 44px; cursor: pointer; list-style: none; }
+.automation-advanced > summary::-webkit-details-marker { display: none; }
+.automation-advanced > summary .muted { flex: 1 1 auto; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.automation-advanced > summary > svg { flex: none; width: 18px; height: 18px; color: var(--muted); }
+.automation-advanced > summary > svg:last-child { transition: transform var(--fast) ease; }
+.automation-advanced[open] > summary > svg:last-child { transform: rotate(180deg); }
+.automation-advanced[open] > .fields { margin-top: var(--space-12); }
 .automation-section-head p a { color: var(--accent-ink); text-decoration: none; font-weight: var(--weight-medium); }
 @media (hover: hover) and (pointer: fine) { .automation-section-head p a:hover { text-decoration: underline; } }
 .automation-card .note { display: flex; gap: var(--space-6); align-items: center; margin: 0; }
@@ -5916,11 +6120,8 @@ button.settings-open > svg { width: 16px; height: 16px; flex: none; fill: none; 
     padding: var(--space-24) var(--flow-pad) var(--space-24) calc(var(--space-24) + var(--space-16)); box-shadow: -4px 0 20px rgba(0, 0, 0, 0.08); }
   .energy-house-badge { top: var(--space-24); left: -22px; }
   .energy-house-readings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  /* The panel is narrow: the House/Diagram switch shows its icons alone, so it fits on the title's row. */
-  .energy-house-title-row { flex-wrap: nowrap; }
-  .energy-house-title-row .chart-head { flex: 1 1 auto; }
-  .energy-house-title-row .energy-flow-bar button { width: 40px; min-width: 40px; height: 32px; min-height: 32px; padding: 0; justify-content: center; }
-  .energy-house-title-row .energy-flow-bar button span { display: none; }
+  /* The panel is narrow: the House/Diagram switch keeps its words, compact, and goes under the title when it must. */
+  .energy-house-title-row .energy-flow-bar button { height: 32px; min-height: 32px; padding: 0 var(--space-10); }
 }
 /* The details under the card slide down on demand: a grid row from 0fr to 1fr animates the height without measuring it. */
 .energy-more { display: grid; gap: var(--space-14); padding: var(--space-14) 0 var(--space-18); }
@@ -5990,12 +6191,13 @@ button.settings-open > svg { width: 16px; height: 16px; flex: none; fill: none; 
 .energy-value.tone-7 i { background: var(--series-7); color: var(--series-7); }
 .energy-value.tone-3 i { background: var(--series-3); color: var(--series-3); }
 .energy-value.tone-1 i { background: var(--series-1); color: var(--series-1); }
-/* A round button, the icon alone: 36px, as a toolbar's (40px on a touch screen, where every button grows). */
-.energy-values-toggle { position: absolute; top: var(--space-12); left: var(--space-12); z-index: 2; width: 36px; height: 36px; min-width: 36px;
-  min-height: 36px; padding: 0; border-radius: 50%; display: grid; place-items: center; color: var(--text);
+/* A pill, the icon and its name: 36px high, as a toolbar's (44px on a touch screen, where every button grows). */
+.energy-values-toggle { position: absolute; top: var(--space-12); left: var(--space-12); z-index: 2; height: 36px; min-height: 36px;
+  padding: 0 var(--space-12) 0 var(--space-10); border-radius: var(--radius-pill); display: inline-flex; align-items: center; gap: var(--space-6); color: var(--text);
+  font-size: var(--text-sm); font-weight: var(--weight-semibold);
   background: var(--material-thick, var(--material-solid)); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); box-shadow: var(--shadow-control); }
 .energy-values-toggle svg { width: 20px; height: 20px; }
-@media (pointer: coarse), (max-width: 640px) { .energy-values-toggle { width: 40px; height: 40px; min-width: 40px; min-height: 40px; } }
+@media (pointer: coarse), (max-width: 640px) { .energy-values-toggle { height: 44px; min-height: 44px; } }
 .energy-values-toggle.on { color: #fff; background: var(--accent); }
 .energy-house.diagram .energy-values-toggle, .energy-house:not(.photo):not(.simple) .energy-values-toggle { display: none; }
 
@@ -6042,6 +6244,8 @@ button.settings-open > svg { width: 16px; height: 16px; flex: none; fill: none; 
 .chip.warn { color: var(--warn); border-color: currentColor; }
 .remote-group + .remote-group { margin-top: var(--space-10); }
 .remote .remote-channel { margin: 0 0 var(--space-6); }
+.remote-idle > summary { font-size: var(--text-sm); color: var(--accent-ink); font-weight: var(--weight-medium); padding: var(--space-6) 0; cursor: pointer; }
+.remote-idle[open] > summary { margin-bottom: var(--space-4); }
 .remote-parts { display: grid; gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
 .remote-part {
   display: flex; align-items: center; gap: var(--space-12); width: 100%; min-height: 0; margin: 0; padding: var(--space-10) var(--space-12);
@@ -6193,11 +6397,12 @@ button.remote-part:focus-visible { outline: 2px solid var(--accent); outline-off
 
 /* Worth knowing and the Energy log, side by side on a wide screen. */
 .insights { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-8); }
-.insight { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; align-items: center; gap: var(--space-12); padding: var(--space-12) var(--space-14); border-radius: var(--radius-md); background: var(--material-thin); }
-.insight-bar { align-self: stretch; border-radius: 3px; background: var(--series-7); }
+.insight { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: var(--space-12); padding: var(--space-12) var(--space-14); border-radius: var(--radius-md); background: var(--material-thin); }
+/* Its kind as a dot beside the label, not a stripe down the card's side. */
+.insight-bar { align-self: start; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--series-7); }
 .insight.tone-2 .insight-bar { background: var(--series-2); }
 .insight > div { display: grid; gap: 2px; min-width: 0; }
-.insight small { font-size: var(--text-2xs); font-weight: var(--weight-semibold); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.insight small { font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--muted); }
 .insight > div > span { font-size: var(--text-base); line-height: 1.35; }
 .energy-log-kinds { display: flex; flex-wrap: wrap; width: fit-content; max-width: 100%; margin-bottom: var(--space-10); }
 .energy-log { display: grid; gap: var(--space-14); }
@@ -6213,6 +6418,11 @@ button.remote-part:focus-visible { outline: 2px solid var(--accent); outline-off
 .energy-log-row.tone-7 > i { background: var(--series-7); }
 .energy-log-text { display: grid; gap: 2px; font-size: var(--text-base); line-height: 1.35; }
 .energy-log-text small { font-size: var(--text-xs); color: var(--muted); }
+.energy-log-runs > details > summary { display: grid; gap: 2px; cursor: pointer; list-style: none; }
+.energy-log-runs > details > summary::-webkit-details-marker { display: none; }
+.energy-log-runs > details > summary > span { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.energy-log-runs > details > ol { margin-top: var(--space-6); }
+.energy-log-runs > details .energy-log-row:first-child { border-top: 0; }
 @media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
   .energy-log-kinds { width: 100%; flex-wrap: nowrap; overflow-x: auto; }
   .energy-log-kinds button { flex: none; }
@@ -6261,6 +6471,17 @@ button.remote-part:focus-visible { outline: 2px solid var(--accent); outline-off
 .where-caption { margin-top: var(--space-14); margin-bottom: var(--space-6); font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--muted); }
 .where-split + .where-map { margin-top: var(--space-14); }
 .where-map.single { height: auto; overflow: visible; }
+.where-map.list { height: auto; overflow: visible; }
+.where-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.where-row { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: var(--space-12); min-height: 44px;
+  padding: var(--space-8) var(--space-4); border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.where-list > li:first-child .where-row { border-top: 0; }
+.where-row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.where-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.where-row.action-with-icon::before { order: 4; color: var(--muted); width: 14px; height: 14px; }
+.where-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.where-row > b { font-weight: var(--weight-figure); font-variant-numeric: tabular-nums; }
+.where-row > small { min-width: 7ch; text-align: right; font-size: var(--text-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
 .where-single { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); padding: var(--space-14) var(--space-16);
   border: 0; border-radius: var(--radius-md); background: color-mix(in srgb, var(--series-1) 16%, var(--material-thin)); color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .where-single:hover { background: color-mix(in srgb, var(--series-1) 24%, var(--material-thin)); }
@@ -6363,6 +6584,7 @@ main.energy-page.dash-grid > .subnav, main.energy-page.dash-grid > .page-head { 
 .energy-device-row.head { border-top: 0; min-height: 0; padding-block: var(--space-6); font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--muted); }
 .energy-device-row.head > span:nth-child(n+3) { text-align: right; }
 button.energy-device-row { cursor: pointer; }
+.devices-item { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 button.energy-device-row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
 button.energy-device-row.on { background: color-mix(in srgb, var(--series-1) 12%, transparent); }
 button.energy-device-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -6376,6 +6598,12 @@ button.energy-device-row:focus-visible { outline: 2px solid var(--accent); outli
 .device-share, .device-cost { text-align: right; font-size: var(--text-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
 .energy-device-row.rest .device-name strong, .energy-device-row.silent .device-name strong { color: var(--muted); }
 .devices-sources { margin: var(--space-10) var(--space-4) 0; font-size: var(--text-sm); }
+/* A load that failed: what, the bridge's message under it, and Try again. */
+.load-failed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-12); padding: var(--space-14) var(--space-18); }
+.load-failed p { display: grid; gap: 2px; margin: 0; min-width: 0; }
+.load-failed small { font-size: var(--text-xs); overflow-wrap: anywhere; }
+.devices-table > .load-failed { grid-column: 1 / -1; }
+.device-detail .load-failed { padding: 0; }
 /* The chosen device's panel: its figures, then when it used energy this week, a cell per hour, a row per day. */
 .device-detail { margin: 0; display: grid; gap: var(--space-12); position: sticky; top: var(--space-14); }
 .device-detail-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-10); }
@@ -6418,6 +6646,7 @@ button.energy-device-row:focus-visible { outline: 2px solid var(--accent); outli
 }
 @media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
   .devices-table { display: block; }
+  .devices-item { display: block; }
   .energy-device-row { grid-template-columns: minmax(0, 1fr) auto 18px; min-width: 0; padding-inline: var(--space-14); }
   .energy-device-row > .device-share, .energy-device-row > .device-cost { display: none; }
   .energy-device-row > .consumer-sparkline { grid-area: auto; grid-column: 1 / -1; grid-row: 2; }
@@ -6490,6 +6719,15 @@ button.plugins-name { padding: 0; min-height: 40px; border: 0; border-radius: 4p
 .plugins-panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-16); margin-bottom: 22px; }
 .plugins-panel h2 { margin: 0; }
 button.plugins-close { width: 40px; height: 40px; min-height: 40px; padding: 0; flex-shrink: 0; border-radius: 50%; }
+@media (pointer: coarse) { button.plugins-close { width: 44px; height: 44px; min-height: 44px; } }
+/* Logs: Save payloads, a setting of the bridge under the log, its help in view. */
+.log-setting { margin-top: var(--space-16); }
+.log-setting > .toggle { margin: 0; }
+.log-setting .field-title .pill { margin-left: var(--space-6); }
+.log-setting .help { display: block; margin-top: var(--space-4); }
+/* Add a plugin: the inspector's header, the title beside its Close. */
+.setup-picker-head { margin-bottom: var(--space-12); }
+.setup-picker-head h2 { margin: 0; }
 .plugins-tabs { display: flex; gap: calc(var(--space-4) / 2); padding: 5px; border: 1px solid var(--line); border-radius: calc(var(--radius-xl) + 2px); background: color-mix(in srgb, var(--text) 5%, transparent); overflow-x: auto; }
 .plugins-tabs button { flex: 1 0 auto; padding: var(--space-10) var(--space-12); border: 0; box-shadow: none; background: none; font-size: 13px; white-space: nowrap; }
 .plugins-tabs [aria-selected="true"] { background: var(--material-solid); box-shadow: var(--shadow-control); }
@@ -6546,6 +6784,11 @@ button.plugins-close { width: 40px; height: 40px; min-height: 40px; padding: 0; 
 .plugins-settings-actions > .button:only-child { border-radius: var(--radius-md); }
 .plugins-settings-actions > .button.danger { margin-top: 22px; border: 1px solid var(--line); border-radius: var(--radius-md); background: none; }
 .plugins-settings-actions > .button > svg { flex: 0 0 18px; width: 18px; height: 18px; }
+/* The inspector's Settings tab: Remove in a danger group of its own, under the other actions. */
+.plugins-danger { margin-top: var(--space-24); padding-top: var(--space-16); border-top: 1px solid var(--line); }
+.plugins-danger > h3 { margin: 0 0 var(--space-4); color: var(--error); font-size: var(--text-md); }
+.plugins-danger > p { margin: 0 0 var(--space-12); font-size: var(--text-sm); }
+.plugins-danger > .button.danger { justify-content: flex-start; }
 @media (hover: hover) { .plugins-settings-actions > .button:hover { background: color-mix(in srgb, var(--accent) 8%, var(--material-solid)); } }
 
 /* Reset never creates an otherwise empty toolbar row. */
@@ -6639,8 +6882,9 @@ button.plugins-close { width: 40px; height: 40px; min-height: 40px; padding: 0; 
   .log-card:has(> .log-histogram) > .log { grid-row: 3; }
 }
 @media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
-  /* A phone: the histogram stays under the header while the log scrolls by, as the Logbook's does. */
-  .log-card > .log-histogram { position: sticky; top: 76px; z-index: 2; padding: var(--space-6) var(--space-12) var(--space-4); }
+  /* A phone: the histogram scrolls away with the page (held under the header, it and the bars took 300 of 844px from
+     the lines); it waits at the top, where a span is picked. */
+  .log-card > .log-histogram { padding: var(--space-6) var(--space-12) var(--space-4); }
 }
 /* The log draws its newest lines: the next ones before them come with this, or by scrolling up to it. */
 .log-card .log > .log-earlier { display: flex; margin: var(--space-6) auto var(--space-12); color: #f3f4f7; background: rgba(255, 255, 255, 0.1);
@@ -6909,10 +7153,12 @@ button.plugins-close { width: 40px; height: 40px; min-height: 40px; padding: 0; 
   .tabbar-tabs { display: flex; gap: 2px; padding: 5px; border-radius: var(--radius-pill); background-color: var(--material-chrome); background-image: var(--sheen);
     -webkit-backdrop-filter: blur(var(--blur-thick)) saturate(180%); backdrop-filter: blur(var(--blur-thick)) saturate(180%);
     border: 1px solid var(--edge); box-shadow: var(--shadow-thick), inset 0 1px 0 var(--edge-light); }
-  .tabbar .tabbar-tabs > :is(a, button) { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 54px;
-    padding: var(--space-6) 2px 5px; border: 0; border-radius: var(--radius-pill); background: none; box-shadow: none; color: var(--text); font-size: 11px; font-weight: var(--weight-semibold);
-    letter-spacing: 0.01em; text-decoration: none; transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out); }
+  /* Each tab as wide as its label, then the room left shared: five tabs fit "Automatizaciones" beside "Más". */
+  .tabbar .tabbar-tabs > :is(a, button) { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 54px;
+    padding: var(--space-6) var(--space-4) 5px; border: 0; border-radius: var(--radius-pill); background: none; box-shadow: none; color: var(--text); font-size: 11px; font-weight: var(--weight-semibold);
+    letter-spacing: 0; text-decoration: none; transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out); }
   .tabbar .tabbar-tabs > :is(a, button) span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.1; }
+  .tabbar .tabbar-tabs > [hidden] { display: none; }
   .tabbar .tabbar-tabs svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .tabbar .tabbar-tabs > a.active, .tabbar .tabbar-more:is(.active, [aria-expanded="true"]) { background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--accent-ink); }
   .tabbar .tabbar-tabs > :is(a, button):active { background: color-mix(in srgb, var(--text) 8%, transparent); }
@@ -6927,6 +7173,11 @@ button.plugins-close { width: 40px; height: 40px; min-height: 40px; padding: 0; 
      its buttons tinted circles (the one that adds or asks in the accent, one switched on tinted with it), a badge on
      Filters; it rises with the keyboard. #app outweighs the toolbars' own rules on wider windows. */
   #app > main:has(.phone-bar) { padding-bottom: calc(var(--page-bar-top) + var(--space-24)); }
+  /* Tucked while the wall scrolls down (app.js): the tab bar slides away, the page's bar takes its place. */
+  .tabbar, #app .phone-bar { transition: transform 260ms var(--ease-out); }
+  html.chrome-tucked .tabbar { transform: translateY(calc(100% + 24px)); }
+  html.chrome-tucked #app .phone-bar { transform: translateY(calc(var(--page-bar-bottom) - max(14px, env(safe-area-inset-bottom)))); }
+  @media (prefers-reduced-motion: reduce) { .tabbar, #app .phone-bar { transition: none; } }
   #app .phone-bar {
     position: fixed; z-index: calc(var(--layer-tabbar) + 1); top: auto; margin: 0; left: max(14px, env(safe-area-inset-left)); right: max(14px, env(safe-area-inset-right));
     bottom: var(--page-bar-bottom); display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-6); padding: var(--page-bar-padding);

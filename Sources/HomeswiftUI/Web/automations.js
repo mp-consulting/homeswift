@@ -62,10 +62,20 @@
     return !shown && automation.lastRun?.reason ? `${text} · ${HomeswiftI18n.message(automation.lastRun.reason)}` : text;
   }
 
+  /// The steps its last run could not do, each with what went wrong, in the error tone: "with errors" alone sends the
+  /// person to the log to find which.
+  function failedSteps(automation, record = automation.lastRun) {
+    const failed = (record?.steps ?? []).filter((step) => !step.ok && !step.skipped);
+    if (!failed.length || !record || (automation.lastSkipped && automation.lastSkipped.at > record.at)) return null;
+    return el("ul", { class: "automation-failed-steps" }, failed.map((step) =>
+      el("li", {}, HomeswiftCommon.icon("warning"), el("span", { text: step.note ? t("Step {n}: {problem}", { n: step.step, problem: HomeswiftI18n.message(step.note) }) : t("Step {n} failed", { n: step.step }) }))));
+  }
+
   function card(automation, names, admin) {
     const { describeTrigger, triggerIcons } = home();
     const first = automation.triggers[0];
     const status = el("p", { class: "muted automation-last-run", text: lastRun(automation) });
+    let failures = failedSteps(automation);
     const enabled = el("input", { type: "checkbox", role: "switch", checked: automation.enabled, disabled: !admin, "aria-label": t("{name}: on", { name: automation.name }) });
     enabled.addEventListener("change", async () => {
       try { await api(`/api/automations/${encodeURIComponent(automation.id)}`, { method: "PUT", body: { name: automation.name, enabled: enabled.checked } }); }
@@ -74,7 +84,13 @@
     const run = el("button", { type: "button", actionIcon: "play", text: t("Run now"), onclick: async () => {
       await HomeswiftCommon.busyButton(run, async () => {
         const answer = await api(`/api/automations/${encodeURIComponent(automation.id)}/run`, { method: "POST", body: {} });
-        if (answer.lastRun) status.textContent = lastRun({ ...automation, lastRun: answer.lastRun, lastSkipped: null });
+        if (answer.lastRun) {
+          status.textContent = lastRun({ ...automation, lastRun: answer.lastRun, lastSkipped: null });
+          const next = failedSteps({ ...automation, lastSkipped: null }, answer.lastRun);
+          if (failures) failures.replaceWith(next ?? document.createTextNode(""));
+          else if (next) status.after(next);
+          failures = next;
+        }
       }, { report: (e) => HomeswiftCommon.showAlert(e.message) });
     } });
     return el("article", { class: "card automation-card" },
@@ -87,7 +103,7 @@
             automation.homeKit ? t("In the Home app") : null].filter(Boolean).join(" · ") })),
         el("label", { class: "toggle compact" }, el("span", { class: "switch" }, enabled, el("span")))),
       automation.security ? el("p", { class: "muted note" }, HomeswiftCommon.icon("lock"), el("span", { text: t("It watches or names a lock, a door or an alarm: those are never changed by it.") })) : null,
-      status,
+      status, failures,
       el("div", { class: "actions start" }, run, admin ? el("a", { class: "button", href: `/automations/${encodeURIComponent(automation.id)}`, actionIcon: "edit", text: t("Edit") }) : null));
   }
 
@@ -176,7 +192,7 @@
     const snapshot = () => { try { return JSON.stringify(read()); } catch { return null; } };
     const initial = isNew && fromDraft ? null : snapshot();
     let saved = false;
-    app().setLeaveGuard(async () => saved || snapshot() === initial || HomeswiftCommon.confirmDialog(t("Leave without saving the automation?")));
+    app().setLeaveGuard(async () => saved || snapshot() === initial || HomeswiftCommon.confirmDialog(t("Leave without saving the automation?"), { title: t("Unsaved changes"), confirmLabel: t("Discard changes"), cancelLabel: t("Keep editing"), confirmIcon: "trash", danger: true }));
     const form = el("form", { class: "automation-editor", onsubmit: async (event) => {
       event.preventDefault();
       await HomeswiftCommon.busyButton(save, async () => {
@@ -188,9 +204,11 @@
     } },
       fromDraft ? el("p", { class: `card note ${fromDraft.problem ? "error" : ""}`, text: fromDraft.problem ? t("The Assistant's draft needs a change before it saves: {problem}", { problem: fromDraft.problem })
         : t("The Assistant's draft: check each part, then save it.") }) : null,
-      el("div", { class: "card form-card" }, el("div", { class: "fields" }, field(t("Name"), name), field(t("Mode"), mode)),
+      el("div", { class: "card form-card" }, el("div", { class: "fields" }, field(t("Name"), name)),
         toggle(enabled, t("On"), t("Off, its triggers do nothing; Run now still runs it.")),
         toggle(homeKit, t("A switch in the Home app"), t("On the Homeswift Scenes accessory: the switch turns the automation on and off."))),
+      // Its last run where it is edited, with the steps that failed: the fix happens here.
+      isNew ? null : el("div", { class: "card automation-editor-last-run" }, el("p", { class: "muted automation-last-run", text: lastRun(automation) }), failedSteps(automation)),
       section(t("Triggers"), "play", [t("Any of these starts it. {place}", { place }), setLocation && " ", setLocation, homeTimeNote && " ", homeTimeNote], triggerList,
         el("button", { actionIcon: "plus", type: "button", text: t("Add a trigger"), onclick: () => addTrigger() })),
       section(t("Conditions"), "shield", t("A trigger's run goes ahead only when all of these hold. Run now ignores them."), conditionList,
@@ -198,6 +216,17 @@
       section(t("Steps"), "workflow", t("Run in order. Locks, garage doors and alarms are left out: the last run says so."),
         toggle(parallel, t("Run the steps at the same time"), t("The steps between two waits start together rather than one after the other. A wait still holds back the steps after it.")), stepList,
         el("button", { actionIcon: "plus", type: "button", text: t("Add a step"), onclick: () => addStep() })),
+      // What happens when a trigger fires during a run: the default (Restart) suits nearly every automation, so the
+      // choice waits under Advanced, after what the automation does. Open when it is not the default.
+      (() => {
+        const advanced = el("details", { class: "card automation-advanced" },
+          el("summary", {}, HomeswiftCommon.icon("sliders"), el("span", { class: "field-title", text: t("Advanced") }),
+            el("span", { class: "muted", text: modes().find(([value]) => value === mode.value)?.[1] ?? "" }), HomeswiftCommon.icon("down")),
+          el("div", { class: "fields" }, field(t("When a trigger fires during a run"), mode)));
+        advanced.open = mode.value !== "restart";
+        mode.addEventListener("change", () => { advanced.querySelector("summary > .muted").textContent = modes().find(([value]) => value === mode.value)?.[1] ?? ""; });
+        return advanced;
+      })(),
       el("div", { class: "save-bar" }, save, el("a", { class: "button", actionIcon: "close", href: "/automations", text: t("Cancel") }),
         isNew ? null : el("span", { class: "spacer" }),
         isNew ? null : el("button", { actionIcon: "trash", type: "button", class: "danger", text: t("Delete"), onclick: async () => {
@@ -248,7 +277,7 @@
           const pick = {};
           const operator = el("select", { "aria-label": t("Comparison") }, operators.map(([value, text]) => el("option", { value, text })));
           operator.value = shown.operator || "eq";
-          const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, service: shown.service, characteristic: shown.characteristic, value: shown.value, list: readable });
+          const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, service: shown.service, characteristic: shown.characteristic, value: shown.value, list: readable, tree: true });
           const minutes = el("input", { type: "number", min: 1, max: 1440, step: 1, value: Math.max(1, Math.round((shown.seconds ?? 3600) / 60)), "aria-label": t("At most (minutes)") });
           body.replaceChildren(field(t("Accessory"), accessory), field(t("Control"), kind), field(t("Comparison"), operator), field(t("Value"), holder), field(t("At most (minutes)"), minutes));
           row.readBody = () => ({ ...pick.read(), operator: operator.value, value: pick.value.read(), seconds: Math.max(1, Math.round(Number(minutes.value) || 1)) * 60 });
@@ -317,7 +346,7 @@
           row.readBody = () => ({ scene: scene.value });
         } else if (shown.type === "set") {
           const pick = {};
-          const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, service: shown.service, characteristic: shown.characteristic, value: shown.value, list: writable });
+          const [accessory, kind, holder] = characteristicPicker(accessories, pick, { id: shown.id, service: shown.service, characteristic: shown.characteristic, value: shown.value, list: writable, tree: true });
           fields.replaceChildren(field(t("Accessory"), accessory), field(t("Control"), kind), field(t("Value"), holder));
           row.readBody = () => ({ ...pick.read(), value: pick.value.read() });
         } else {

@@ -292,7 +292,12 @@ struct Structure: Sendable {
         return PluginScene(
             id: scene.id, name: scene.name, room: rooms.count == 1 ? rooms.first : nil,
             accessoryIDs: accessories.filter(mirrored.contains).map { homeswiftID($0) }, colours: Self.colours(scene.actions),
-            capabilities: capabilities)
+            capabilities: capabilities, security: Self.isSecurity(scene.actions))
+    }
+
+    /// Whether an Apple Home scene sets a lock, a door (a gate, a garage) or an alarm: its run is confirmed first.
+    static func isSecurity(_ actions: [WingmanAPI.Action]) -> Bool {
+        actions.contains { action in action.type.map { Characteristic.securityControls.contains(HAPUUID($0)) } ?? false }
     }
 
     /// The lights' colours, up to five: from Hue and Saturation, else Color Temperature.

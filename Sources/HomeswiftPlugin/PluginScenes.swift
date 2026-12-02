@@ -34,9 +34,13 @@ public struct PluginScene: Sendable, Equatable {
     /// Up to five CSS colours that draw its tile (`#ff8800`).
     public var colours: [String]
     public var capabilities: Set<Capability>
+    /// Whether it unlocks, opens or disarms (a lock's, a door's or an alarm's target among its actions): a person
+    /// confirms before Homeswift recalls it, as for Homeswift's own scenes. A plugin that cannot tell leaves it false.
+    public var security: Bool
 
-    public init(id: String, name: String, room: String? = nil, accessoryIDs: [String] = [], active: Bool? = nil, colours: [String] = [], capabilities: Set<Capability> = [.recall]) {
+    public init(id: String, name: String, room: String? = nil, accessoryIDs: [String] = [], active: Bool? = nil, colours: [String] = [], capabilities: Set<Capability> = [.recall], security: Bool = false) {
         self.id = id
+        self.security = security
         self.name = name
         self.room = room
         self.accessoryIDs = accessoryIDs

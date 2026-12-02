@@ -128,7 +128,7 @@
   const supplies = (f, has) => [["solar", f.sh], ["battery", f.bh], ["grid", f.gh]].filter(([role]) => has(role));
 
   /// The card. `format` has `watts`, `kWh` and `percent`. `update(report)` takes the Energy section's report: its roles,
-  /// its power points and levels, today, and the day's sunrise and sunset. With `details`, today's biggest users and the
+  /// its power points and levels, today, and the day's sunrise and sunset. With `details`, today's measured devices and the
   /// day's band under it.
   function card(format, { details: withDetails = false } = {}) {
     const saved = remembered();
@@ -159,15 +159,15 @@
     const note = el("div", { class: "muted" });
     const scene = el("div", { class: "energy-house-scene" });
     // Values: the figures on the picture, on or off, kept in this browser; on the house alone.
-    // Round, the icon alone (a pulse: the live figures); its name for whoever cannot see it.
-    const valuesButton = el("button", { type: "button", class: "energy-values-toggle", "aria-label": t("Values"), title: t("Show the figures on the picture"),
+    // A pill: the icon (a pulse: the live figures) and its name, which says what it switches.
+    const valuesButton = el("button", { type: "button", class: "energy-values-toggle", title: t("Show the figures on the picture"),
       "aria-pressed": String(state.values), onclick: () => {
         state.values = !state.values;
         remember({ values: state.values });
         valuesButton.setAttribute("aria-pressed", String(state.values));
         valuesButton.classList.toggle("on", state.values);
         draw();
-      } }, HomeswiftCommon.icon("pulse"));
+      } }, HomeswiftCommon.icon("pulse"), el("span", { text: t("Values") }));
     valuesButton.classList.toggle("on", state.values);
     const frame = el("div", { class: "energy-house" }, scene, valuesButton);
     const readings = el("div", { class: "energy-house-readings" });
@@ -180,7 +180,7 @@
       readings, supply);
     const devices = el("div", { class: "energy-devices", hidden: true });
     const day = el("div", { class: "energy-day", hidden: true });
-    // Today's biggest users and the day's band, under the card in the version with details.
+    // Today's measured devices and the day's band, under the card in the version with details.
     const more = el("div", { class: "energy-more" }, devices, day);
     // Nothing to show (no home use, no meters, no reading today): no space kept for it.
     const fold = () => { more.hidden = devices.hidden && day.hidden; };
@@ -290,15 +290,18 @@
         found = await api(`/api/metrics/consumption?${new URLSearchParams({ hours: ((Date.now() - midnight) / 36e5).toFixed(3), kind: "electricity",
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })}`);
       } catch { devices.hidden = true; return; }
-      const top = (found.meters ?? []).filter((one) => !one.role && (one.kind ?? "electricity") === "electricity" && one.consumption > 0)
-        .sort((a, b) => b.consumption - a.consumption).slice(0, 6);
+      const measured = (found.meters ?? []).filter((one) => !one.role && (one.kind ?? "electricity") === "electricity" && one.consumption > 0);
+      const top = [...measured].sort((a, b) => b.consumption - a.consumption).slice(0, 6);
       const home = report.days[0]?.home ?? null;
-      const key = JSON.stringify([top.map((one) => [one.name, one.label, format.kWh(one.consumption)]), home && Math.round(home * 10)]);
+      // The rest of the home's use, which no meter measures on its own: beside the devices, so a device at a fraction
+      // of a percent does not read as a big user.
+      const rest = home > 0 ? Math.max(0, home - measured.reduce((sum, one) => sum + one.consumption, 0)) : null;
+      const key = JSON.stringify([top.map((one) => [one.name, one.label, format.kWh(one.consumption)]), home && Math.round(home * 10), rest && Math.round(rest * 10)]);
       devices.hidden = !top.length;
       if (!top.length || key === devicesShown) return;
       devicesShown = key;
       const most = top[0].consumption;
-      devices.replaceChildren(el("strong", { class: "energy-devices-title", text: t("Today's biggest users") }),
+      devices.replaceChildren(el("strong", { class: "energy-devices-title", text: t("Measured devices today") }),
         el("ul", {}, top.map((one) => {
           const name = one.label ? `${one.name} · ${one.label}` : one.name;
           const share = home > 0 ? Math.min(100, one.consumption / home * 100) : null;
@@ -307,7 +310,9 @@
             el("b", { text: format.kWh(one.consumption) }),
             el("i", { class: "energy-device-bar", style: `--share: ${(one.consumption / most * 100).toFixed(1)}%`, "aria-hidden": "true" }),
             share != null ? el("small", { text: t("{share} of the home", { share: format.percent(share) }) }) : null);
-        })));
+        }), rest > 0 ? el("li", { class: "energy-device-rest" }, el("span", { class: "energy-device-icon", "aria-hidden": "true" }, icon("outlet")),
+          el("span", { class: "energy-device-name", text: t("Unmetered") }), el("b", { text: format.kWh(rest) }),
+          el("small", { text: t("{share} of the home", { share: format.percent(Math.min(100, rest / home * 100)) }) })) : null));
     }
 
     // The day's phases ------------------------------------------------------------------------------------------------------

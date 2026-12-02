@@ -35,6 +35,12 @@ public enum NotificationEvent: String, CaseIterable, Sendable, Codable {
     /// Something new stands out in the energy (`EnergyStory`): a charging state or an outlet switching on and off, the
     /// night floor; at most once a day each.
     case energyInsight
+    /// A door or gate (a Garage Door Opener, a Door) has stayed open 10 minutes (`SecurityAlerts`).
+    case doorLeftOpen
+    /// A lock reports itself jammed.
+    case lockJammed
+    /// A Security System's alarm went off.
+    case alarmTriggered
     case test
 
     /// What the settings page calls it.
@@ -50,6 +56,9 @@ public enum NotificationEvent: String, CaseIterable, Sendable, Codable {
         case .dailyDigest: "Daily digest from the Assistant"
         case .automationMessage: "A message from an automation"
         case .energyInsight: "Something stands out in the energy use"
+        case .doorLeftOpen: "A door or gate was left open"
+        case .lockJammed: "A lock is jammed"
+        case .alarmTriggered: "The alarm went off"
         case .test: "Test"
         }
     }
@@ -634,6 +643,7 @@ extension HomeswiftCatalog {
                          message: NotificationText("{name} has answered No Response for 5 minutes.", ["name": "\(located.accessory.name)\(located.platform.map { " (\($0.name))" } ?? "")"]),
                          path: "/accessories", subject: located.accessory.id, now: now)
         }
+        await checkSecurity(now: now)
         // Something new standing out in the energy, every 15 minutes at most.
         await checkEnergyStory(now: now, timeZone: calendar.timeZone)
         // The daily digest, once a day at its time.
@@ -651,6 +661,26 @@ extension HomeswiftCatalog {
             } catch {
                 logger.warning("Could not make the daily digest notification: \(error)")
             }
+        }
+    }
+
+    /// A jammed lock, an alarm that went off, a door or gate left open (`SecurityAlerts`), from accessories that answer
+    /// and whose plugin is not paused: urgent, and once while each lasts.
+    func checkSecurity(now: Date) async {
+        let watched = located().filter { !$0.accessory.showsNoResponse && $0.platform?.paused != true }
+        let names = Dictionary(watched.map { ($0.accessory.id, $0.layout?.name ?? $0.accessory.name) }, uniquingKeysWith: { first, _ in first })
+        let alerts = watched.flatMap { SecurityAlerts.current($0.accessory) }
+        let due = home.dispatch.withLockedValue { SecurityAlerts.due(alerts, seen: &$0.security, now: now) }
+        for alert in due {
+            let id = String(alert.key.prefix { $0 != "#" })
+            let accessory = names[id] ?? id
+            let name = alert.serviceName.map { $0 == accessory ? accessory : "\(accessory) (\($0))" } ?? accessory
+            let (title, message): (NotificationText, NotificationText) = switch alert.event {
+            case .lockJammed: (NotificationText("{name} is jammed", ["name": name]), NotificationText("{name} could not lock or unlock. Check the door.", ["name": name]))
+            case .alarmTriggered: (NotificationText("The alarm went off", [:]), NotificationText("{name} reports its alarm triggered.", ["name": name]))
+            default: (NotificationText("{name} is open", ["name": name]), NotificationText("{name} has been open for 10 minutes.", ["name": name]))
+            }
+            await notify(alert.event, title: title, message: message, urgent: true, path: "/accessories", subject: alert.key, now: now)
         }
     }
 

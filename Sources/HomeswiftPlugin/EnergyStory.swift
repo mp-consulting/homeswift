@@ -249,7 +249,8 @@ public struct EnergyStory: Sendable, Equatable {
                 return a.accessory != b.accessory && abs(x - y) <= 0.03 * max(x, y)
             }
             if let (a, b) = pair {
-                worth.append(Insight(code: Code.countedTwice, values: ["first": .string(a.name), "second": .string(b.name)], severity: .info))
+                // The second unit's accessory: setting its energy role is how the pages offer to fix it.
+                worth.append(Insight(code: Code.countedTwice, values: ["first": .string(a.name), "second": .string(b.name)], accessory: b.accessory, severity: .info))
             }
         }
 

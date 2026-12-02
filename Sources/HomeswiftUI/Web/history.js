@@ -1,6 +1,6 @@
 // The History and the Logbook (GLOSSARY.md): an accessory's History tab, on its sheet beside its controls (a chart per
 // characteristic over 24 hours, a week or a year), and the /logbook page, what changed in the home and who changed it,
-// filtered by room, accessory and Change Source.
+// filtered by room, accessory and who changed it.
 (() => {
   "use strict";
 
@@ -190,7 +190,8 @@
     }
   }
   /// The Logbook's time ranges (HomeswiftCommon.rangeControl): hours or days back, Everything kept, or Custom… for any days kept.
-  const rangeChoices = [["24h", t("24 hours")], ["3d", t("3 days")], ["7d", t("7 days")], ["all", t("Everything kept")]];
+  // The shared ranges (HomeswiftCommon.rangePresets), and Everything kept, the Logbook's own.
+  const rangeChoices = HomeswiftCommon.rangePresets({ after: [["all", t("Everything kept")]] });
 
   async function logbookView(main) {
     const params = new URLSearchParams(location.search);
@@ -206,7 +207,7 @@
     const room = select("room", t("Room"), [["", t("All rooms")], ...rooms.map((name) => [name, name])], params.get("room") ?? "");
     const accessory = select("accessory", t("Accessory"), [["", t("All accessories")],
       ...[...accessories].sort((a, b) => a.name.localeCompare(b.name, HomeswiftI18n.locale)).map((one) => [one.id, one.name])], params.get("accessory") ?? "");
-    const source = select("source", t("Change Source"), sourceKinds, params.get("source") ?? "");
+    const source = select("source", t("Who changed it"), sourceKinds, params.get("source") ?? "");
     const controls = [room, accessory, source];
     /// The days the Logbook keeps: the first Custom… day offered, from the first read.
     let kept = 30;
@@ -231,7 +232,7 @@
     const panel = el("div", { class: "log-filter-panel logbook-toolbar" },
       el("div", { class: "log-scope-row" },
         el("div", { class: "log-time" }, timeHead, range.control, histogram.chip),
-        ...[[t("Room"), room], [t("Accessory"), accessory], [t("Change Source"), source]].map(([label, control]) =>
+        ...[[t("Room"), room], [t("Accessory"), accessory], [t("Who changed it"), source]].map(([label, control]) =>
           el("label", {}, el("span", { text: label }), control))));
     // A phone (as the Logs page and the Audit log): one bar above the tab bar, a search through the entries shown, Filters
     // (the panel as a sheet over the bar, its badge counting the filters that are not the defaults) and the Assistant.
@@ -473,13 +474,15 @@
     }
 
     /// The day's header: its date, and its entries' count (or how many of them are read so far).
+    /// How many entries rows stand for: a folded row (the same write repeated) counts each one.
+    const entryCount = (rows) => [...rows].reduce((n, row) => n + Number(row.dataset.count ?? 1), 0);
     function summaryText(key, rows, byDay) {
       const all = byDay.get(key);
       return all && all > rows ? t("{shown} of {total}", { shown: rows, total: all }) : tn("{n} entry", "{n} entries", rows);
     }
     function daySection(key, date, rows, byDay) {
       const section = el("details", { class: "logbook-day", "data-day": key },
-        el("summary", {}, el("span", { text: dayFormat.format(date) }), el("span", { class: "logbook-day-total", text: summaryText(key, rows.length, byDay) })),
+        el("summary", {}, el("span", { text: dayFormat.format(date) }), el("span", { class: "logbook-day-total", text: summaryText(key, entryCount(rows), byDay) })),
         el("ul", { class: "logbook-list" }, rows));
       section.open = true;
       return section;
@@ -488,16 +491,24 @@
     const timeFormat = HomeswiftI18n.dateTimeFormat({ hour: "2-digit", minute: "2-digit", hour12: false });
     const exactFormat = HomeswiftI18n.dateTimeFormat({ hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
-    /// `entries` (newest first), grouped by day in the list's order: newest first, or on a phone oldest first.
+    /// `entries` (newest first), grouped by day in the list's order: newest first, or on a phone oldest first. Entries
+    /// in a row that say the same thing (the same value written again and again to the same accessory, by the same
+    /// source: a program that sends it every minute), each within 15 minutes of the one before, fold into one row that
+    /// counts them.
     function byDay(entries) {
       const newestLast = phone.matches;
       const groups = [];
+      const same = (a, b) => a.accessory === b.accessory && a.characteristic === b.characteristic && Boolean(a.write) === Boolean(b.write)
+        && JSON.stringify(a.value) === JSON.stringify(b.value) && a.source.kind === b.source.kind && a.source.name === b.source.name;
       for (const entry of newestLast ? [...entries].reverse() : entries) {
         const date = new Date(entry.time), key = dayKey(date);
-        if (groups.at(-1)?.key !== key) groups.push({ key, date, rows: [] });
-        groups.at(-1).rows.push(row(entry, date));
+        if (groups.at(-1)?.key !== key) groups.push({ key, date, runs: [] });
+        const runs = groups.at(-1).runs;
+        // A run goes on while the repeats come close together: the same write twelve hours apart is two events.
+        const close = runs.length && Math.abs(Date.parse(runs.at(-1).at(-1).time) - date.getTime()) <= 15 * 60_000;
+        if (close && same(runs.at(-1)[0], entry)) runs.at(-1).push(entry); else runs.push([entry]);
       }
-      return groups;
+      return groups.map(({ key, date, runs }) => ({ key, date, rows: runs.map((run) => row(run[0], new Date(run[0].time), run)) }));
     }
 
     function draw(mode) {
@@ -532,7 +543,7 @@
         if (section) {
           const ul = section.querySelector(".logbook-list");
           if (older !== newestLast) ul.append(...rows); else ul.prepend(...rows);
-          section.querySelector(".logbook-day-total").textContent = summaryText(key, ul.children.length, dayCounts);
+          section.querySelector(".logbook-day-total").textContent = summaryText(key, entryCount(ul.children), dayCounts);
         } else if (older !== newestLast) {
           // The foot: before Show all on a wider window; after the last day on a phone.
           if (newestLast) list.append(daySection(key, date, rows, dayCounts)); else earlierRow.before(daySection(key, date, rows, dayCounts));
@@ -557,16 +568,32 @@
       return kinds.get(key);
     }
 
-    function row(entry, date) {
+    /// What an entry says, as a sentence: a state in its own words ("No motion", "Locked"), a figure with what it
+    /// measures ("Brightness: 40%"), and a write as what was asked for.
+    function sentence(entry, series) {
+      const value = valueText(series, entry.value);
+      const worded = typeof entry.value === "boolean" || series.validValues != null || !/\d/.test(value);
+      if (!worded) return entry.write ? t("{characteristic} set to {value}", { characteristic: HomeswiftWidgets.characteristicName(entry.characteristic), value })
+        : t("{characteristic}: {value}", { characteristic: HomeswiftWidgets.characteristicName(entry.characteristic), value });
+      return entry.write || entry.characteristic.startsWith("Target") ? t("Asked for {value}", { value }) : value;
+    }
+
+    /// One row of the Logbook: an entry, or `run` (newest first in the list's order) of the same entry repeated.
+    function row(entry, date, run = [entry]) {
       const series = { characteristic: entry.characteristic, kind: typeof entry.value === "number" ? "number" : "state" };
       const characteristic = kindOf(entry);
       if (characteristic) Object.assign(series, { unit: characteristic.unit, minValue: characteristic.minValue, maxValue: characteristic.maxValue, validValues: characteristic.validValues });
-      const what = t("{characteristic}: {value}", { characteristic: HomeswiftWidgets.characteristicName(entry.characteristic), value: valueText(series, entry.value) });
-      return el("li", { class: "logbook-entry" },
-        el("time", { datetime: entry.time, title: exactFormat.format(date), text: timeFormat.format(date) }),
+      const what = sentence(entry, series);
+      const repeated = run.length > 1;
+      const span = repeated ? [new Date(run[0].time), new Date(run.at(-1).time)].sort((a, b) => a - b) : null;
+      const repeats = repeated ? el("span", { class: "pill logbook-repeats", title: t("{n} times, from {from} to {to}", { n: run.length, from: exactFormat.format(span[0]), to: exactFormat.format(span[1]) }),
+        text: t("×{n}", { n: run.length }) }) : null;
+      return el("li", { class: "logbook-entry", "data-count": run.length },
+        el("time", { datetime: entry.time, title: repeated ? t("{from} to {to}", { from: exactFormat.format(span[0]), to: exactFormat.format(span[1]) }) : exactFormat.format(date),
+          text: repeated ? t("{from}–{to}", { from: timeFormat.format(span[0]), to: timeFormat.format(span[1]) }) : timeFormat.format(date) }),
         el("span", { class: "tile", "aria-hidden": "true" }, HomeswiftCommon.icon(icons.get(entry.accessory) ?? "accessory")),
-        el("div", { class: "who" }, el("strong", { text: entry.name }), el("span", { class: "muted", text: [what, entry.room].filter(Boolean).join(" · ") })),
-        el("span", { class: `pill source source-${entry.source.kind}`, title: entry.source.kind === "homeApp" ? t("Pairing {id}", { id: entry.source.name }) : sourceText(entry.source) },
+        el("div", { class: "who" }, el("strong", { text: entry.name }, repeats), el("span", { class: "muted", text: [what, entry.room].filter(Boolean).join(" · ") })),
+        el("span", { class: `pill source source-${entry.source.kind}`, title: entry.source.kind === "homeApp" ? t("A device paired with the Home app ({id})", { id: entry.source.name }) : sourceText(entry.source) },
           HomeswiftCommon.icon(sourceIcons[entry.source.kind] ?? "accessory"), el("span", { text: sourceText(entry.source) })));
     }
     reload();

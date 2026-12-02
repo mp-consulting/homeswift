@@ -197,6 +197,10 @@ extension UIServer {
                     guard let date = Self.date(iso: since) ?? HomeswiftCatalog.parseTimeBound(since) else { return .error(400, "since: an ISO time, or 1h, 24h, 7d") }
                     query.since = date
                 }
+                if let until = request.query["until"]?.nonEmpty {
+                    guard let date = Self.date(iso: until) else { return .error(400, "until: an ISO time") }
+                    query.until = date
+                }
                 // `spans=24h,7d,30d,` (an empty name for everything): the counts the page shows by each choice.
                 if let spans = request.query["spans"] {
                     for name in spans.split(separator: ",", omittingEmptySubsequences: false).map(String.init).prefix(12) {

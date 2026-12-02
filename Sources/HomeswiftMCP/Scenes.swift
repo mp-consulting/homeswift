@@ -559,7 +559,7 @@ extension HomeswiftCatalog {
         if let scene = savedScene(reference: reference) { return try await run(scene, trigger: trigger, allowSecurity: allowSecurity) }
         // Not one of Homeswift's: a scene of a plugin's hub.
         guard let found = await pluginScene(reference) else { return try await run(try scene(reference), trigger: trigger, allowSecurity: allowSecurity) }
-        return try await runPluginScene(found, by: "scene \(trigger.rawValue)")
+        return try await runPluginScene(found, by: "scene \(trigger.rawValue)", allowSecurity: allowSecurity)
     }
 
     /// Runs a scene, saved or not (a plan: `runPlan`). Its changes are kept for `LightShowRules.undoSeconds` under its id,
@@ -604,7 +604,7 @@ extension HomeswiftCatalog {
                 do {
                     guard let found = await pluginScene(recall) else { throw CatalogError("the hub's scene is gone") }
                     result["name"] = .string(found.scene.name)
-                    _ = try await runPluginScene(found, by: "scene \(scene.name)", holdAs: scene.id)
+                    _ = try await runPluginScene(found, by: "scene \(scene.name)", holdAs: scene.id, allowSecurity: allowSecurity)
                     result["ok"] = true
                 } catch {
                     failed += 1
