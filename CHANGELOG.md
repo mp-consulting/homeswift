@@ -18,10 +18,11 @@ All notable changes to this project are documented here. The format follows
   now use the platform's only block, and ask which one when it has several.
 - Daikin Cloud: a unit that dropped off Daikin's cloud for a moment refused HomeKit until the next poll, up to an hour
   later while the WebSocket is connected, since the WebSocket never says a unit is back. A write to a unit last seen
-  offline now reads the units again first (at most once a minute) and goes through when it is back.
+  offline now reads the units again first (at most once a minute, failed reads included, and not with fewer than 20
+  calls left today) and goes through when it is back.
 - The Assistant's chat: a message saying something does not work ("I cannot start the heating") no longer makes it
-  change the device on its own; it looks for the cause and offers the change. After setting a device, it reads it back
-  before saying what the device is doing.
+  change the device on its own; it looks for the cause and offers the change. After setting a device, it says what the
+  device was set to rather than what it is doing, which the device has not reported yet.
 
 ## [0.38.4] - 2026-12-01
 
