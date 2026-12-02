@@ -264,6 +264,22 @@ public final class HTTPClient: HTTPSending, Sendable {
         }
     }
 
+    /// Whether the TLS handshake refused the server's certificate: not one the trust accepts (another CA's, one not
+    /// naming the server name the trust asks for, another than the pinned one). The server answered: it is not the one
+    /// expected, which a plugin says differently from one it cannot reach.
+    public static func isCertificateRefusal(_ error: any Error) -> Bool {
+        switch error {
+        case let error as HTTPClientError:
+            if case .certificateMismatch = error { return true }
+            return false
+        case let error as NIOSSLExtraError: return error == .failedToValidateHostname
+        case let error as NIOSSLError:
+            guard case .handshakeFailed(let failure) = error else { return false }
+            return "\(failure)".contains("CERTIFICATE_VERIFY_FAILED")
+        default: return false
+        }
+    }
+
     /// NIOSSL's error for a connection closed during the TLS handshake.
     private static func closedDuringHandshake(_ error: any Error) -> Bool {
         guard let error = error as? NIOSSLError else { return false }

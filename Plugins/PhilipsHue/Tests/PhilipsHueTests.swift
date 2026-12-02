@@ -43,6 +43,8 @@ final class FakeBridge: HueTransport, @unchecked Sendable {
     var puts: [Sent] { sent.filter { $0.method == "PUT" } }
     func pressLinkButton() { state.withLockedValue { $0.linkButton = true } }
     func refuseKey() { state.withLockedValue { $0.refuseKey = true } }
+    /// Fails every connection as a certificate the trust refuses would: another device on the bridge's address.
+    let refusesCertificate = NIOLockedValueBox(false)
     /// Answers `/api/config` as another bridge would.
     func answer(asBridge id: String) { state.withLockedValue { $0.bridgeID = id } }
     /// Changes a resource as the Hue app would.
@@ -71,6 +73,7 @@ final class FakeBridge: HueTransport, @unchecked Sendable {
     }
 
     func stream(_ request: HomeswiftNetwork.HTTPRequest) async throws -> HTTPStreamingResponse {
+        if refusesCertificate.withLockedValue({ $0 }) { throw HTTPClientError.certificateMismatch(expected: "aa", observed: "bb") }
         let refused = state.withLockedValue { request.header("hue-application-key") != $0.key || $0.refuseKey }
         let (body, continuation) = AsyncThrowingStream.makeStream(of: [UInt8].self, throwing: (any Error).self)
         if refused {
@@ -85,6 +88,7 @@ final class FakeBridge: HueTransport, @unchecked Sendable {
     }
 
     func send(_ request: HomeswiftNetwork.HTTPRequest) async throws -> HomeswiftNetwork.HTTPResponse {
+        if refusesCertificate.withLockedValue({ $0 }) { throw HTTPClientError.certificateMismatch(expected: "aa", observed: "bb") }
         let path = request.url.path
         let body = request.body.flatMap { try? JSONValue(data: $0) } ?? .null
         let snapshot = state.withLockedValue { state in
@@ -194,13 +198,20 @@ final class TestEnvironment: Sendable {
 
     var plugin: PhilipsHuePlugin? { plugins.withLockedValue { $0.last } }
 
-    /// Starts the host; `paired`, the bridge's key is in the vault as Setup leaves it.
-    func start(settings: [String: Any] = ["host": "192.0.2.10"], paired: Bool = true) async throws -> PluginHost {
+    /// The clients' trust, in the order the plugin made them.
+    let tls = NIOLockedValueBox<[HTTPClient.TLS]>([])
+
+    /// Starts the host; `paired`, the bridge's key is in the vault as Setup leaves it, for `pairedHost` (else the
+    /// settings' host) and `bridgeID` (the fake bridge's own, as Setup keeps it, by default).
+    func start(
+        settings: [String: Any] = ["host": "192.0.2.10"], paired: Bool = true, pairedHost: String? = nil, bridgeID: String? = "C42996FFFEC76C08"
+    ) async throws -> PluginHost {
         var registry = PluginRegistry()
         let bridge = bridge
         registry.register(platform: PhilipsHuePlugin.platform, name: PhilipsHuePlugin.name) { json, context in
             let configuration = try JSONDecoder().decode(PhilipsHuePlugin.Configuration.self, from: json)
-            let dependencies = PhilipsHuePlugin.Dependencies(transport: { _ in bridge }, discover: { ["192.0.2.10"] }, settleTime: hueSettleTime)
+            let dependencies = PhilipsHuePlugin.Dependencies(
+                transport: { tls in self.tls.withLockedValue { $0.append(tls) }; return bridge }, discover: { ["192.0.2.10"] }, settleTime: hueSettleTime)
             let plugin = PhilipsHuePlugin(configuration: configuration, context: context, dependencies: dependencies)
             self.plugins.withLockedValue { $0.append(plugin) }
             return plugin
@@ -210,7 +221,7 @@ final class TestEnvironment: Sendable {
         let options = PluginHost.Options(advertise: false, logger: testLogger) { _ in MemoryStorage() }
         let host = try PluginHost(configuration: configuration, registry: registry, storageDirectory: directory, options: options)
         if paired {
-            let stored = PhilipsHuePlugin.StoredBridge(host: settings["host"] as? String ?? "192.0.2.10", applicationKey: "app-key-1")
+            let stored = PhilipsHuePlugin.StoredBridge(host: pairedHost ?? settings["host"] as? String ?? "192.0.2.10", bridgeID: bridgeID, applicationKey: "app-key-1")
             try host.context(platform: PhilipsHuePlugin.platform, name: PhilipsHuePlugin.name)?.saveCredentials(stored)
         }
         try await host.start()
@@ -282,21 +293,70 @@ struct PhilipsHueTests {
         await host.stop()
     }
 
-    /// A bridge ID is public, so an address that changes never gets the key: it is dropped, and no resource is read
-    /// with it until Setup pairs again.
-    @Test func aMovedBridgeLosesItsKeyUntilPairedAgain() async throws {
+    /// The bridge is trusted by Philips' CAs and its ID, never a pinned certificate: a firmware update that renews the
+    /// certificate changes nothing, and the same bridge at a new address keeps its key, since only it can show a
+    /// certificate naming its ID.
+    @Test func theBridgeIsTrustedByItsIDNotAPinnedCertificate() async throws {
         let first = try await environment.start()
         _ = try await accessory(first, stripID)
-        #expect(await eventually { await environment.plugin?.storedBridge.bridgeID != nil })
+        #expect(environment.tls.withLockedValue { $0.last } == .authority(pem: HueCertificate.rootsPEM, serverName: "C42996FFFEC76C08"))
         await first.stop()
         let host = try await environment.start(settings: ["host": "192.0.2.11"], paired: false)
         let plugin = try #require(environment.plugin)
         #expect(await eventually { await plugin.storedBridge.host == "192.0.2.11" })
-        #expect(await plugin.storedBridge.applicationKey == nil)
+        #expect(await plugin.storedBridge.applicationKey == "app-key-1")
+        #expect(await eventually { environment.bridge.sent.contains { $0.host == "192.0.2.11" && $0.key == "app-key-1" } })
+        await host.stop()
+    }
+
+    /// A bridge that answers with a certificate not naming its ID is not reported as unreachable: the person is told it
+    /// is not the bridge paired here, and to set it up again. Setup says the device is not a Hue Bridge.
+    @Test func aRefusedCertificateSaysToSetTheBridgeUpAgain() async throws {
+        let host = try await environment.start()
+        let strip = try await accessory(host, stripID)
+        let plugin = try #require(environment.plugin)
+        environment.bridge.refusesCertificate.withLockedValue { $0 = true }
+        await plugin.refresh()
+        #expect(await plugin.lastError?.contains("is not the bridge C42996FFFEC76C08 paired here") == true)
+        #expect(strip.isUnavailable)
+        let refused = await #expect(throws: SetupError.self) { try await plugin.authorize(SetupRequest(target: .account)) }
+        #expect(refused.map { "\($0)".contains("is not a Hue Bridge") } == true)
+        await host.stop()
+    }
+
+    /// A bridge whose configuration gives no ID: Setup takes it from the bridge's resources, read with the new key.
+    @Test func setUpTakesTheBridgeIDFromItsResourcesWhenItsConfigurationHasNone() async throws {
+        let host = try await environment.start(paired: false)
+        let plugin = try #require(environment.plugin)
+        environment.bridge.answer(asBridge: "")
+        environment.bridge.pressLinkButton()
+        guard case .done(let outcome) = try await plugin.authorize(SetupRequest(target: .account)) else { Issue.record("expected done"); return }
+        #expect(outcome.credentials?["bridgeID"] == "c42996fffec76c08")
+        await host.stop()
+    }
+
+    @Test func theRootCertificatesArePhilipss() throws {
+        let blocks = HueCertificate.rootsPEM.components(separatedBy: "-----END CERTIFICATE-----").dropLast()
+        let fingerprints = try blocks.map { block in
+            let base64 = block.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("-----") }.joined()
+            return HTTPClient.fingerprint(der: [UInt8](try #require(Data(base64Encoded: base64))))
+        }
+        #expect(fingerprints == HueCertificate.rootFingerprints.map(HTTPClient.normalizeFingerprint))
+        #expect(HueCertificate.tls(bridgeID: " c42996fffec76c08 ") == .authority(pem: HueCertificate.rootsPEM, serverName: "C42996FFFEC76C08"))
+        #expect(HueCertificate.tls(bridgeID: nil) == .authority(pem: HueCertificate.rootsPEM, serverName: nil))
+        #expect(HueCertificate.tls(bridgeID: "") == .authority(pem: HueCertificate.rootsPEM, serverName: nil))
+    }
+
+    /// A key kept without its bridge's ID could go to any Hue Bridge at the address, as could one whose bridge moved:
+    /// it is dropped, and no resource is read with it until Setup pairs again.
+    @Test(arguments: ["192.0.2.10", "192.0.2.11"]) func aKeyWithoutItsBridgeIDIsDroppedUntilPairedAgain(newHost: String) async throws {
+        let host = try await environment.start(settings: ["host": newHost], pairedHost: "192.0.2.10", bridgeID: nil)
+        let plugin = try #require(environment.plugin)
+        #expect(await eventually { let stored = await plugin.storedBridge; return stored.host == newHost && stored.applicationKey == nil })
         // Nothing the plugin sends to the new address carries the dropped key (it waits for Setup). The window can miss
         // a late request, never fail on an early one.
         try await Task.sleep(for: .milliseconds(500))
-        #expect(!environment.bridge.sent.contains { $0.host == "192.0.2.11" && $0.key != nil })
+        #expect(!environment.bridge.sent.contains { $0.key != nil })
         await host.stop()
     }
 

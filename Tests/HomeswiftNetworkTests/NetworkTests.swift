@@ -300,12 +300,17 @@ struct HTTPClientTests {
         let named = try await HTTPClient(tls: .authority(pem: root, serverName: "localhost")).send(HTTPRequest(url: url))
         #expect(named.status == 200)
 
-        await #expect(throws: (any Error).self) {
+        // Both refused, and told apart from a server that does not answer: a certificate refusal.
+        let otherName = await #expect(throws: (any Error).self) {
             try await HTTPClient(tls: .authority(pem: root, serverName: "C43212345678")).send(HTTPRequest(url: url))
         }
-        await #expect(throws: (any Error).self) {
+        let otherCA = await #expect(throws: (any Error).self) {
             try await HTTPClient(tls: .authority(pem: TestClientCertificate.certificatePEM, serverName: nil)).send(HTTPRequest(url: url))
         }
+        #expect(otherName.map(HTTPClient.isCertificateRefusal) == true)
+        #expect(otherCA.map(HTTPClient.isCertificateRefusal) == true)
+        #expect(HTTPClient.isCertificateRefusal(HTTPClientError.certificateMismatch(expected: "a", observed: "b")))
+        #expect(!HTTPClient.isCertificateRefusal(HTTPClientError.timeout))
     }
 
     @Test func sendsAnAllDigitServerNameAsSNI() {
