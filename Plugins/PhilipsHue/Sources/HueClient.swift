@@ -3,8 +3,8 @@ import HomeswiftNetwork
 import HomeswiftPlugin
 
 /// A Hue Bridge's local API v2 (CLIP v2) over HTTPS: `hue-application-key` on every request, the resources under
-/// `/clip/v2/resource`, pairing still on v1's `POST /api`. The bridge serves a certificate of its own CA, pinned on first
-/// use (`HTTPClient.TrustOnFirstUse`). It refuses more than three requests at a time with 429, so they wait their turn,
+/// `/clip/v2/resource`, pairing still on v1's `POST /api`. The bridge serves a certificate of Philips' CAs naming its
+/// bridge ID (`HueCertificate`). It refuses more than three requests at a time with 429, so they wait their turn,
 /// and 429 or 503 is retried a few times, as aiohue does.
 actor HueClient {
     enum Failure: Error, CustomStringConvertible, Equatable {
@@ -166,19 +166,4 @@ actor HueClient {
 /// What the client talks to the bridge with: requests, and the event stream.
 protocol HueTransport: HTTPSending, HTTPStreaming {}
 
-/// `HTTPClient` with the bridge's certificate pinned once seen: the first connection takes any, the next only that one.
-struct PinningTransport: HueTransport {
-    let trust: HTTPClient.TrustOnFirstUse
-
-    func send(_ request: HTTPRequest) async throws -> HTTPResponse {
-        let response = try await trust.client.send(request)
-        trust.observe(response.certificateFingerprint)
-        return response
-    }
-
-    func stream(_ request: HTTPRequest) async throws -> HTTPStreamingResponse {
-        let response = try await trust.client.stream(request)
-        trust.observe(response.certificateFingerprint)
-        return response
-    }
-}
+extension HTTPClient: HueTransport {}

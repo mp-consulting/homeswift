@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Philips Hue: a bridge whose certificate a firmware update renewed could not be reached, and could not be paired again:
+  the plugin pinned the certificate it first saw, and Setup kept that pin. The bridge is now trusted by Philips' bridge
+  CAs and its bridge ID, so a renewed certificate changes nothing, and the same bridge at a new address keeps its key.
+  Another device answering on the bridge's address is reported as such (set the bridge up again), not as a bridge
+  that cannot be reached. A key kept without its bridge ID (from `bridge.json`) is dropped: set the bridge up again.
+- The Assistant: `start_setup` and `discover_devices` without a block name took the platform's name for it. A plugin
+  whose only block has another name ("Philips Hue" for PhilipsHue) got a second block, with every device twice. They
+  now use the platform's only block, and ask which one when it has several.
+
 ## [0.38.4] - 2026-12-01
 
 ### Fixed

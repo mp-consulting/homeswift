@@ -15,9 +15,11 @@ extension PhilipsHuePlugin {
     public func discover() async throws -> [DiscoveredDevice] {
         var snapshot = self.snapshot
         // The key Setup just saved, when this plugin started without one.
-        let key = stored.applicationKey ?? context.credentials(as: StoredBridge.self)?.applicationKey
-        if snapshot.lights.isEmpty, snapshot.sensors.isEmpty, let key, let host = await bridgeHost() {
-            snapshot = HueSnapshot(resources: try await HueClient(host: host, applicationKey: key, transport: dependencies.transport(trust)).resources())
+        let saved = stored.applicationKey == nil ? context.credentials(as: StoredBridge.self) : stored
+        // The key goes only to the bridge its certificate names (`connect`).
+        if snapshot.lights.isEmpty, snapshot.sensors.isEmpty, let key = saved?.applicationKey, let bridgeID = saved?.bridgeID, let host = await bridgeHost() {
+            let transport = dependencies.transport(HueCertificate.tls(bridgeID: bridgeID))
+            snapshot = HueSnapshot(resources: try await HueClient(host: host, applicationKey: key, transport: transport).resources())
         }
         let lights = snapshot.lights.map { DiscoveredDevice(deviceID: $0.id, name: $0.name, model: $0.product, isSetUp: true, excludedBySettings: isListed($0), kind: "light") }
         let sensors = snapshot.sensors.map {
@@ -46,25 +48,35 @@ extension PhilipsHuePlugin {
             return .ask(SetupPrompt(message: "No Hue Bridge answered on the network. Enter its address, from the Hue app's settings.",
                                     fields: [SetupField("host", label: "Address", kind: .text)]))
         }
-        // The certificate the bridge shows while pairing is the one the key is kept with: pinned from the first step on.
-        // Pairing again with the same bridge keeps the certificate it was paired with; a typed address starts afresh.
-        let saved = context.credentials(as: StoredBridge.self)
-        let known = saved?.host == host ? saved?.fingerprint : nil
-        // The trust keeps the certificate it pins on the first connection: `trust.fingerprint`.
-        let trust = HTTPClient.TrustOnFirstUse(pinned: typed == nil ? request.state["fingerprint"]?.stringValue ?? known : nil)
-        let client = HueClient(host: host, applicationKey: nil, transport: dependencies.transport(trust))
+        // Any Hue Bridge, by Philips' CAs: the person presses the link button of the one they mean, and the key is kept
+        // with its ID, which its certificate must name from then on. A bridge whose certificate changed (a firmware
+        // update) pairs again here; a pin of the old one refused it.
+        let client = HueClient(host: host, applicationKey: nil, transport: dependencies.transport(HueCertificate.tls(bridgeID: nil)))
         let waiting = SetupPrompt(message: "Press the link button on the Hue Bridge.", waitSeconds: Int(Self.pairingWindow.components.seconds), retryAfter: 2)
-        let key: String, bridgeID: String?
+        let key: String, bridgeID: String
         do {
-            (key, bridgeID) = try await Self.requestKey(client)
+            let paired = try await Self.requestKey(client)
+            key = paired.key
+            // The ID the key is kept with, which the bridge's certificate must name from now on: from its configuration,
+            // else from its resources, read with the new key. Without it, no certificate could be checked.
+            if let id = paired.bridgeID, !id.isEmpty {
+                bridgeID = id
+            } else if let id = HueSnapshot(resources: try await client.resources()).bridgeID, !id.isEmpty {
+                bridgeID = id
+            } else {
+                throw SetupError("The Hue Bridge at \(host) did not give its bridge ID: try again")
+            }
         } catch HueClient.Failure.linkButtonNotPressed {
-            return .ask(waiting, state: ["host": .string(host), "fingerprint": trust.fingerprint.map(JSONValue.string) ?? .null])
+            return .ask(waiting, state: ["host": .string(host)])
+        } catch let error as SetupError {
+            throw error
+        } catch where HTTPClient.isCertificateRefusal(error) {
+            throw SetupError("The device at \(host) is not a Hue Bridge: its certificate is not one of Philips' bridge certificates")
         } catch {
             throw SetupError("The Hue Bridge at \(host) did not answer: \(error)")
         }
-        let fingerprint = trust.fingerprint
         logger.info("Paired with the Hue Bridge at \(host)")
-        let credentials = StoredBridge(host: host, bridgeID: bridgeID, applicationKey: key, fingerprint: fingerprint)
+        let credentials = StoredBridge(host: host, bridgeID: bridgeID, applicationKey: key)
         return .done(SetupOutcome(credentials: try JSONValue(encoding: credentials), settings: typed.map { ["host": .string($0)] } ?? [:]))
     }
 }

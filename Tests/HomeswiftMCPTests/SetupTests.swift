@@ -107,6 +107,29 @@ struct SetupTests {
         await host.stop()
     }
 
+    /// The Assistant names the plugin, not its block: the platform's only block is the one it means, whatever it is called
+    /// (the Assistant once drafted a second "PhilipsHue" block beside "Philips Hue", every light twice). Several, unnamed,
+    /// are refused rather than guessed.
+    @Test func aSetupWithoutANameIsThePlatformsOnlyBlock() async throws {
+        let named = try SetupTests(config: #"{ "bridge": { "name": "Test", "port": 0 }, "platforms": [ { "platform": "Pairable", "name": "My Pairable" } ] }"#)
+        try await named.host.start()
+        defer { Task { await named.host.stop() } }
+        let client = DirectClient(server: MCPServer(options: .init(version: "test"), tools: named.catalog.tools))
+        try await client.initialize()
+        let first = try await client.tool("start_setup", ["platform": "Pairable", "deviceID": "hub"])["structuredContent"]
+        #expect(first?["name"] == "My Pairable")
+        let session = try #require(first?["session"]?.stringValue)
+        let done = try await client.tool("continue_setup", ["session": .string(session), "answers": [:]])["structuredContent"]
+        #expect(done?["status"] == "done" && done?["name"] == "My Pairable")
+        let blocks = try named.catalog.readConfig()["platforms"]?.arrayValue ?? []
+        #expect(blocks.map { $0["name"]?.stringValue } == ["My Pairable"])
+        let found = try await client.tool("discover_devices", ["platform": "Pairable"])["structuredContent"]
+        #expect(found?["name"] == "My Pairable")
+
+        let several = try SetupTests(config: #"{ "bridge": { "name": "Test", "port": 0 }, "platforms": [ { "platform": "Pairable", "name": "Upstairs" }, { "platform": "Pairable", "name": "Downstairs" } ] }"#)
+        #expect(throws: CatalogError.self) { try several.catalog.setupInstanceName(platform: "Pairable", name: nil, blocks: try several.catalog.readConfig()["platforms"]?.arrayValue ?? []) }
+    }
+
     /// A Setup the Assistant started reads where it stands, for the page to take over a step with a secret, a page to
     /// open or a button to press; a PIN, which the person reads out, stays in the conversation.
     @Test func aSetupInProgressIsTakenOverOnThePage() async throws {
