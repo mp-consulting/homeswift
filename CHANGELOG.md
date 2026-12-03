@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.39.2] - 2026-12-03
+
 ### Fixed
 
 - Adaptive Lighting no longer turns itself off when a command waits its turn at a busy Hue Bridge (an automation
