@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Adaptive Lighting no longer turns itself off when a command waits its turn at a busy Hue Bridge (an automation
+  turning several lights off and on at once). A light's own reports are now left alone for the settle time after its
+  command comes back, not only after it goes, so a read still showing its old white is no longer taken for a change
+  made outside HomeKit. The other lights plugins that gather their changes into one command (IKEA DIRIGERA, Home
+  Assistant, Tapo, SmartThings, TP-Link, MagicHome, Xiaomi, EcoFlow) settle the same way.
+
 ## [0.39.1] - 2026-12-03
 
 ### Fixed

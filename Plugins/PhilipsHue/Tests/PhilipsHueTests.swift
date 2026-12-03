@@ -34,6 +34,8 @@ final class FakeBridge: HueTransport, @unchecked Sendable {
 
     /// How long a read of every resource takes, to have one still on its way when an event lands.
     let readDelay = NIOLockedValueBox(Duration.zero)
+    /// How long a PUT takes to be answered: a busy bridge, or one waiting its turn behind others.
+    let putDelay = NIOLockedValueBox(Duration.zero)
 
     /// The open event streams' continuations.
     private let streams = NIOLockedValueBox<[AsyncThrowingStream<[UInt8], any Error>.Continuation]>([])
@@ -111,6 +113,8 @@ final class FakeBridge: HueTransport, @unchecked Sendable {
             return json(["errors": [], "data": .array(snapshot.resources)])
         }
         if request.method == "PUT", path.hasPrefix("/clip/v2/resource/") {
+            let delay = putDelay.withLockedValue { $0 }
+            if delay > .zero { try await Task.sleep(for: delay) }
             let parts = path.split(separator: "/")
             return json(["errors": [], "data": [["rid": .string(String(parts.last ?? "")), "rtype": .string(String(parts[parts.count - 2]))]]])
         }
@@ -204,14 +208,15 @@ final class TestEnvironment: Sendable {
     /// Starts the host; `paired`, the bridge's key is in the vault as Setup leaves it, for `pairedHost` (else the
     /// settings' host) and `bridgeID` (the fake bridge's own, as Setup keeps it, by default).
     func start(
-        settings: [String: Any] = ["host": "192.0.2.10"], paired: Bool = true, pairedHost: String? = nil, bridgeID: String? = "C42996FFFEC76C08"
+        settings: [String: Any] = ["host": "192.0.2.10"], paired: Bool = true, pairedHost: String? = nil, bridgeID: String? = "C42996FFFEC76C08",
+        settleTime: Duration = hueSettleTime
     ) async throws -> PluginHost {
         var registry = PluginRegistry()
         let bridge = bridge
         registry.register(platform: PhilipsHuePlugin.platform, name: PhilipsHuePlugin.name) { json, context in
             let configuration = try JSONDecoder().decode(PhilipsHuePlugin.Configuration.self, from: json)
             let dependencies = PhilipsHuePlugin.Dependencies(
-                transport: { tls in self.tls.withLockedValue { $0.append(tls) }; return bridge }, discover: { ["192.0.2.10"] }, settleTime: hueSettleTime)
+                transport: { tls in self.tls.withLockedValue { $0.append(tls) }; return bridge }, discover: { ["192.0.2.10"] }, settleTime: settleTime)
             let plugin = PhilipsHuePlugin(configuration: configuration, context: context, dependencies: dependencies)
             self.plugins.withLockedValue { $0.append(plugin) }
             return plugin
@@ -515,6 +520,55 @@ struct PhilipsHueTests {
         }
         await environment.plugin?.refresh()
         #expect(!controller.isAdaptiveLightingActive)
+        await host.stop()
+    }
+
+    /// A light turned off and on again (an automation's off and on, as the kitchen's wall switch runs) comes on in another
+    /// white: Adaptive Lighting keeps on and sends the white for now. That command waits its turn at a busy bridge (three
+    /// requests at a time, 429s retried) longer than the settle time. A read right after the bridge took it still carries
+    /// the white the light came on in, as a Hue Bridge's does until the bulb confirms: that is the bridge's own command
+    /// still on its way, not a white set elsewhere.
+    @Test func adaptiveLightingOutlivesACommandThatWaitedItsTurn() async throws {
+        // A settle time a loaded runner reads within, and a bridge slower than it.
+        let settle = Duration.seconds(1)
+        let host = try await environment.start(settings: ["host": "192.0.2.10", "transitionMs": 0, "pollingInterval": 60], settleTime: settle)
+        let bulb = try #require(try await accessory(host, deskID).service(.lightbulb))
+        let controller = try #require(bulb.adaptiveLighting)
+        let white: @Sendable (Int) -> JSONValue = { ["mirek": .number(Double($0)), "mirek_valid": true, "mirek_schema": ["mirek_minimum": 153, "mirek_maximum": 454]] }
+        let puts: @Sendable () -> Int = { [environment] in
+            environment.bridge.puts.filter { $0.path == "/clip/v2/resource/light/light-2" && $0.body["color_temperature"]?["mirek"] == 300 }.count
+        }
+        environment.bridge.change("light-2") { $0["on"] = ["on": true] }
+        await environment.plugin?.refresh()
+        try await controller.activateForTesting()
+        #expect(await eventually { puts() == 1 })
+        environment.bridge.change("light-2") { $0["color_temperature"] = white(300) }
+        try await Task.sleep(for: settle + .milliseconds(100))
+        await environment.plugin?.refresh()
+        #expect(controller.isAdaptiveLightingActive)
+
+        // Off, then on again in another white, with the bridge busy.
+        environment.bridge.change("light-2") { $0["on"] = ["on": false] }
+        await environment.plugin?.refresh()
+        environment.bridge.putDelay.withLockedValue { $0 = settle * 3 / 2 }
+        environment.bridge.change("light-2") { light in
+            light["on"] = ["on": true]
+            light["color_temperature"] = white(366)
+        }
+        await environment.plugin?.refresh()
+        #expect(controller.isAdaptiveLightingActive)
+        // The white for now went out and the bridge answered it.
+        #expect(await eventually { puts() == 2 && !controller.isApplyingWhite })
+
+        // A read right after: the bulb has not confirmed the new white yet.
+        await environment.plugin?.refresh()
+        #expect(controller.isAdaptiveLightingActive, "a read right after the bridge took Adaptive Lighting's white turned it off")
+
+        // The bulb confirms it.
+        environment.bridge.change("light-2") { $0["color_temperature"] = white(300) }
+        try await Task.sleep(for: settle + .milliseconds(100))
+        await environment.plugin?.refresh()
+        #expect(controller.isAdaptiveLightingActive)
         await host.stop()
     }
 

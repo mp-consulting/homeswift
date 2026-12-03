@@ -45,6 +45,22 @@ struct SerialTasksTests {
     }
 }
 
+struct LightChangeBatcherTests {
+    /// A command held up at a busy bridge settles from when it comes back, not from when it went: the device only starts to
+    /// change once the bridge takes it.
+    @Test func settlesFromWhenTheCommandComesBack() async throws {
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        let batcher = LightChangeBatcher { _ in for await _ in gate { return } }
+        let write = Task { try await batcher.set(.mirek(300)) }
+        #expect(await eventually { await batcher.lastSent != nil })
+        let went = try #require(await batcher.lastSent)
+        open.yield()
+        try await write.value
+        let cameBack = try #require(await batcher.lastSent)
+        #expect(cameBack > went)
+    }
+}
+
 struct LatestCallGuardTests {
     @Test func letsTheLastCallThrough() async {
         let latest = LatestCallGuard(delay: .milliseconds(20))
@@ -317,4 +333,14 @@ struct AccountAnswerTests {
         let prompt = await PluginHost.accountAnswer(of: Gated(gate: shut), within: .seconds(30))
         #expect(prompt == true)
     }
+}
+
+/// A ceiling, not a wait: it returns as soon as the condition holds.
+private func eventually(timeout: Duration = .seconds(30), _ condition: @Sendable () async -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + timeout
+    while ContinuousClock.now < deadline {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return await condition()
 }
