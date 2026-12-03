@@ -3,7 +3,8 @@ import NIOConcurrencyHelpers
 
 /// Gathers a light's changes for a moment and hands them over together: the Home app writes a light's brightness,
 /// hue and saturation of one change at the same time, and a bridge or hub takes them best as one command. Each write
-/// waits for the command that carries it, so its error reaches HomeKit.
+/// waits for the command that carries it, so its error reaches HomeKit. Commands go one at a time, in order: changes made
+/// while one is on its way gather into the next.
 ///
 /// ```swift
 /// let writer = LightChangeBatcher { changes in try await bridge.put(light, body(for: changes)) }
@@ -55,6 +56,9 @@ public actor LightChangeBatcher {
     private let send: @Sendable (Changes) async throws -> Void
     private var pending = Changes()
     private var batch: Task<Void, any Error>?
+    /// The command on its way, if any: the next one waits for it.
+    private var inFlight: (id: Int, done: Task<Void, Never>)?
+    private var commands = 0
     /// When the last command went, or came back if it has since: a poll or an event right after it may still carry the
     /// old values.
     public var lastSent: ContinuousClock.Instant? { sent.withLockedValue { $0 } }
@@ -93,13 +97,24 @@ public actor LightChangeBatcher {
     }
 
     private func flush() async throws {
+        // One command at a time, in order: wait for the one on its way, or a busy bridge could take the older one last
+        // (the Home app's colour after Adaptive Lighting's white). Changes made meanwhile join this one.
+        if let previous = inFlight { await previous.done.value }
         let changes = pending
         pending = Changes()
         batch = nil
         guard !changes.isEmpty else { return }
+        commands += 1
+        let id = commands
+        let send = send
+        let command = Task { try await send(changes) }
+        inFlight = (id, Task { _ = try? await command.value })
         sent.withLockedValue { $0 = .now }
-        // Again once it comes back, failed or not (a timeout may still have reached the device).
-        defer { sent.withLockedValue { $0 = .now } }
-        try await send(changes)
+        defer {
+            // Again once it comes back, failed or not (a timeout may still have reached the device).
+            sent.withLockedValue { $0 = .now }
+            if inFlight?.id == id { inFlight = nil }
+        }
+        try await command.value
     }
 }
