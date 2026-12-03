@@ -55,13 +55,15 @@ public actor LightChangeBatcher {
     private let send: @Sendable (Changes) async throws -> Void
     private var pending = Changes()
     private var batch: Task<Void, any Error>?
-    /// When the last command went: a poll or an event right after it may still carry the old values.
+    /// When the last command went, or came back if it has since: a poll or an event right after it may still carry the
+    /// old values.
     public var lastSent: ContinuousClock.Instant? { sent.withLockedValue { $0 } }
     /// Behind a lock, so a state update can ask without a hop to the actor (`settling(within:)`).
     private nonisolated let sent = NIOLockedValueBox<ContinuousClock.Instant?>(nil)
 
-    /// Whether a command went within `window`: a poll or an event right after it may still carry the old values, so a
-    /// plugin leaves those alone for that long.
+    /// Whether a command went, or came back, within `window`: a poll or an event right after it may still carry the old
+    /// values, so a plugin leaves those alone for that long. It counts from both ends because a command can wait its turn
+    /// at a busy bridge longer than the window, and the device only starts to change once it is taken.
     public func isSettling(within window: Duration) -> Bool { settling(within: window) }
 
     /// `isSettling`, synchronously: for a state update that must decide in order, as the reports come.
@@ -96,6 +98,8 @@ public actor LightChangeBatcher {
         batch = nil
         guard !changes.isEmpty else { return }
         sent.withLockedValue { $0 = .now }
+        // Again once it comes back, failed or not (a timeout may still have reached the device).
+        defer { sent.withLockedValue { $0 = .now } }
         try await send(changes)
     }
 }
