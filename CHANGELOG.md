@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.39.4] - 2026-12-03
+
 ### Fixed
 
 - Philips Hue lights behind a wall switch keep Adaptive Lighting when the switch is turned off and on again. The bulb
