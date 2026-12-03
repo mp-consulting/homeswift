@@ -72,6 +72,9 @@ public final class AdaptiveLightingController: SerializableController, @unchecke
         public var updateInterval: Int
         /// The shortest interval between two event notifications, typically 600 000 (ten minutes).
         public var notifyIntervalThreshold: Int
+        /// When its day first went round without a new one from the home hub (on our clock), kept while it goes round
+        /// again; nil for a schedule HomeKit sent or that was turned on again.
+        public var goingRoundSince: Int? = nil
 
         /// Times and ranges within what a controller can send, so the schedule's arithmetic cannot overflow: a
         /// saved schedule is read back through this too.
@@ -133,6 +136,9 @@ public final class AdaptiveLightingController: SerializableController, @unchecke
         /// says.
         var reportedOn: Bool?
         var reportedReachable: Bool?
+        /// When the light last came on (its power back, or turned on): for `powerUpGrace` its reports of a white are
+        /// still its power-up white, not one set elsewhere.
+        var cameOnAt: Int?
         var colorTemperature: Characteristic?
         var brightness: Characteristic?
         var hue: Characteristic?
@@ -222,8 +228,10 @@ public final class AdaptiveLightingController: SerializableController, @unchecke
         let now = clock()
         let resumed = state.withLockedValue { state -> Bool in
             guard state.activeTransition == nil, let last = state.lastTransition,
-                let transition = Self.rotated(last, toStartAt: now - last.timeMillisOffset)
+                var transition = Self.rotated(last, toStartAt: now - last.timeMillisOffset)
             else { return false }
+            // Turned on again as by the Home app: a schedule of its own, not one going round.
+            transition.goingRoundSince = nil
             state.activeTransition = transition
             state.lastTransition = transition
             state.lastTransitionPointInfo = nil
@@ -363,6 +371,15 @@ public final class AdaptiveLightingController: SerializableController, @unchecke
     /// devices round what they are sent (kelvin, a percentage).
     public static let changedElsewhereTolerance = 5
 
+    /// How long after a light came on its reports of a white are still its power-up white, in milliseconds: a bulb
+    /// whose power came back may say the white it came on in a few seconds after it answers (a Hue Bridge reads it once
+    /// the bulb rejoins), after the white for now went out.
+    static let powerUpGrace = 10_000
+
+    /// How many days a schedule goes round again without a new one from the home hub before Adaptive Lighting ends, as
+    /// it would with no home hub left to renew it.
+    static let daysGoingRound = 7
+
     /// The colour a report shows: a white, in mireds, or a colour off the white curve.
     public enum ReportedColour: Sendable, Equatable {
         case white(Int)
@@ -380,13 +397,20 @@ public final class AdaptiveLightingController: SerializableController, @unchecke
     ///   stays and sets the white for now at once rather than at the next update;
     /// - turned on in a colour (a scene from a switch), or on and showing a colour, or a white more than `tolerance` mireds
     ///   from the one shown: set elsewhere, so Adaptive Lighting turns off, as the Home app does when it sets one;
+    /// - on and showing `powerOnWhite`, the white the device comes on in when its power comes back (its Power On, Natural
+    ///   Light's white for the time of day): the power came back, as for a light back from No Response, a wall switch
+    ///   flicked faster than the bridge marks the bulb unreachable;
+    /// - within `powerUpGrace` of coming on, another white: the white it came on in, said late (a bulb that says it a
+    ///   moment after it answers), so the white for now goes out again;
     /// - off, or not answering: nothing.
     ///
     /// Until the white Adaptive Lighting has just sent is written, the light's reports carry the one it had: they count
     /// for nothing. A device that rounds coarser than `changedElsewhereTolerance` passes its own step as `tolerance`. True
     /// when it turned Adaptive Lighting off.
     @discardableResult
-    public func lightReported(on: Bool?, reachable: Bool? = nil, colour: ReportedColour?, tolerance: Int = changedElsewhereTolerance) -> Bool {
+    public func lightReported(
+        on: Bool?, reachable: Bool? = nil, colour: ReportedColour?, tolerance: Int = changedElsewhereTolerance, powerOnWhite: Int? = nil
+    ) -> Bool {
         let (wasOn, wasReachable, active) = state.withLockedValue { state -> (Bool?, Bool?, Bool) in
             let previous = (state.reportedOn, state.reportedReachable)
             if let on { state.reportedOn = on }
@@ -398,9 +422,25 @@ public final class AdaptiveLightingController: SerializableController, @unchecke
         if isOn == false || answers == false { return false }
         let cameBack = wasReachable == false && reachable == true
         let turnedOn = wasOn == false && on == true
+        let now = clock()
         if cameBack || (turnedOn && colour != .colour) {
+            state.withLockedValue { $0.cameOnAt = now }
             lightTurnedOn()
             return false
+        }
+        if case .white(let mireds)? = colour {
+            let poweredUp = powerOnWhite.map { abs(mireds - $0) <= tolerance } ?? false
+            // Its power came back unseen (its power-on white), or it says the white it came on in late.
+            let late = state.withLockedValue { state in state.cameOnAt.map { now - $0 >= 0 && now - $0 < Self.powerUpGrace } ?? false }
+            // Only when it is not showing the white already (every poll repeats the report), nor while that white is on its
+            // way (the report carries the one it had).
+            if poweredUp || late {
+                if !state.withLockedValue({ $0.applying }), differsFromShown(mireds: mireds, tolerance: tolerance) {
+                    if !late { state.withLockedValue { $0.cameOnAt = now } }
+                    lightTurnedOn()
+                }
+                return false
+            }
         }
         switch colour {
         case nil: return false
@@ -414,14 +454,18 @@ public final class AdaptiveLightingController: SerializableController, @unchecke
     @discardableResult
     func disableIfChangedElsewhere(mireds: Int?, tolerance: Int = changedElsewhereTolerance) -> Bool {
         guard isAdaptiveLightingActive, !state.withLockedValue({ $0.applying }) else { return false }
-        if let mireds {
-            let characteristic = lightbulb.characteristic(.colorTemperature)
-            guard let shown = characteristic.value.intValue else { return false }
-            let low = Int(characteristic.type.minValue ?? 140), high = Int(characteristic.type.maxValue ?? 500)
-            guard abs(min(max(mireds, low), high) - shown) > tolerance else { return false }
-        }
+        if let mireds, !differsFromShown(mireds: mireds, tolerance: tolerance) { return false }
         disableAdaptiveLighting()
         return true
+    }
+
+    /// Whether a white is more than `tolerance` mireds from the Color Temperature shown, within its range; false while
+    /// none is shown.
+    private func differsFromShown(mireds: Int, tolerance: Int) -> Bool {
+        let characteristic = lightbulb.characteristic(.colorTemperature)
+        guard let shown = characteristic.value.intValue else { return false }
+        let low = Int(characteristic.type.minValue ?? 140), high = Int(characteristic.type.maxValue ?? 500)
+        return abs(min(max(mireds, low), high) - shown) > tolerance
     }
 
     /// Whether a white Adaptive Lighting sent is still on its way to the light: for tests (`@testable import`).
@@ -652,6 +696,7 @@ public final class AdaptiveLightingController: SerializableController, @unchecke
             case endOfCurve
             case write(temperature: Int, hue: Double, saturation: Double, colorTemperature: Characteristic?, hueC: Characteristic?, saturationC: Characteristic?)
         }
+        var wentRound = false
         let step = state.withLockedValue { state -> Step in
             guard let active = state.activeTransition else { return .none }
             if !dryRun { state.updateTimer = nil }
@@ -659,7 +704,23 @@ public final class AdaptiveLightingController: SerializableController, @unchecke
                 state.didRunFirstInitializationStep = true
                 handleAdaptiveLightingEnabled(&state)
             }
-            guard let point = currentTransitionPoint(&state, now: now) else { return .endOfCurve }
+            var point = currentTransitionPoint(&state, now: now)
+            let since = active.goingRoundSince ?? now
+            if point == nil, now - since < Self.daysGoingRound * Self.dayMillis,
+                var next = Self.rotated(active, toStartAt: now - active.timeMillisOffset)
+            {
+                // The day ran out without the home hub renewing it: it cannot while the light shows No Response (a bulb
+                // whose wall switch is off turns away every write), nor while the hub is away. The day's curve goes round
+                // again, as the Home app sends it when Adaptive Lighting is turned on again; the hub's next one replaces
+                // it. A dry run too: the light that just came on gets its white now. A week without a hub ends it.
+                next.goingRoundSince = since
+                state.activeTransition = next
+                state.lastTransition = next
+                state.lastTransitionPointInfo = nil
+                wentRound = true
+                point = currentTransitionPoint(&state, now: now)
+            }
+            guard let point else { return .endOfCurve }
             let type = state.colorTemperature?.type
             let brightness = state.brightness?.value.intValue ?? 0
             let temperature = currentTemperature(
@@ -671,12 +732,17 @@ public final class AdaptiveLightingController: SerializableController, @unchecke
                 hueC: state.hue, saturationC: state.saturation)
         }
         defer { state.withLockedValue { $0.applying = false } }
+        if wentRound {
+            logger.debug("Reached the end of the transition curve: it goes round again", metadata: ["lightbulb": "\(displayName)"])
+            state.withLockedValue { $0.stateChangeDelegate }?()
+        }
         switch step {
         case .none:
             return
         case .endOfCurve:
             logger.debug("Reached end of transition curve", metadata: ["lightbulb": "\(displayName)"])
-            // The schedule covers 24 hours; a home hub normally renews it before the end.
+            // A curve that does not go round (shorter than a day, and not reaching this time of day), or a week of going
+            // round without the home hub, ends here.
             if !dryRun { disableAdaptiveLighting() }
             return
         case .write(let temperature, let hue, let saturation, let colorTemperature, let hueC, let saturationC):

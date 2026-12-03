@@ -19,6 +19,9 @@ struct HuePowerUp: Sendable, Equatable {
     var on: On = .on
     var brightness: Double?
     var mirek: Int?
+    /// Whether the light has taken these values (`configured`): the bridge keeps them for a light without power and
+    /// hands them over once it answers again, so until then the light comes on as it was set before.
+    var configured = true
 
     init(preset: Preset, on: On = .on, brightness: Double? = nil, mirek: Int? = nil) {
         (self.preset, self.on, self.brightness, self.mirek) = (preset, on, brightness, mirek)
@@ -28,6 +31,7 @@ struct HuePowerUp: Sendable, Equatable {
     init?(resource: JSONValue) {
         guard let powerup = resource["powerup"], let preset = powerup["preset"]?.stringValue.flatMap(Preset.init(rawValue:)) else { return nil }
         self.preset = preset
+        configured = powerup["configured"]?.boolValue ?? true
         guard preset == .custom else { return }
         switch powerup["on"]?["mode"]?.stringValue {
         case "previous": on = .previous
@@ -50,6 +54,10 @@ struct HuePowerUp: Sendable, Equatable {
         case .natural: self.init(preset: .custom, on: .previous, mirek: mirek)
         }
     }
+
+    /// The white the light comes on in when its power comes back, in mirek, once it has taken it (`configured`):
+    /// `custom`'s (Natural Light's for the time of day); nil for the other presets, whose white the bridge does not say.
+    var white: Int? { preset == .custom && on != .off ? mirek : nil }
 
     /// As the bridge's Power On reads it.
     var powerOn: PowerOn {
@@ -104,9 +112,10 @@ extension PhilipsHuePlugin {
 
     public func setPowerOn(_ value: PowerOn, of accessoryID: String) async throws {
         guard let light = powerUpLight(accessoryID), let client else { throw PowerOnError("This Hue light has no Power on on the Hue Bridge") }
-        let powerUp = HuePowerUp(value, for: light)
+        var powerUp = HuePowerUp(value, for: light)
         try await client.put("light", id: light.id, powerUp.body(for: light))
-        // What the next read will say, kept now so the sheet shows it at once.
+        // What the next read will say, kept now so the sheet shows it at once; the light has it once a read says so.
+        powerUp.configured = false
         if let index = snapshot.lights.firstIndex(where: { $0.id == light.id }) { snapshot.lights[index].powerUp = powerUp }
     }
 }

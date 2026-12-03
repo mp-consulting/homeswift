@@ -6,6 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Philips Hue lights behind a wall switch keep Adaptive Lighting when the switch is turned off and on again. The bulb
+  comes back in its Power On white (Natural Light's white for the time of day), and the Hue Bridge often never marks it
+  unreachable in between, or only says the white a few seconds after it answers again. That white differs from Adaptive
+  Lighting's, so it was taken for a white set in the Hue app and Adaptive Lighting turned off. A light showing exactly its
+  Power On white now counts as its power coming back: Adaptive Lighting stays and sets its white at once.
+- Adaptive Lighting no longer turns itself off on a light left without power for more than a day. While a bulb behind a
+  wall switch shows No Response, the home hub cannot renew the Home app's day of whites, so the day ran out and Adaptive
+  Lighting went off. The day now goes round again until the hub sends the next one, for a week at most
+  (docs/adr/0016-a-days-schedule-goes-round.md).
+- A light that comes back from No Response and says the white it came on in a few seconds later keeps Adaptive
+  Lighting: for 10 seconds after a light comes on, a white it reports is taken as that white, and Adaptive Lighting's
+  goes out again. On a Hue light, the white it comes on in is the one the bulb has taken: Natural Light's new white waits
+  on the bridge while the bulb has no power.
+- Zigbee2MQTT and Elgato lights with a Power On white (Natural Light or Custom) keep Adaptive Lighting when a wall switch
+  is flicked off and on again, as Hue lights now do.
+
 ## [0.39.3] - 2026-12-03
 
 ### Fixed

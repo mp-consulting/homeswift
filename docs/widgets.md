@@ -96,7 +96,8 @@ widget shows. An accessory no widget knows gets those rows, so nothing a plugin 
 
 - **Adaptive Lighting.** A light with Adaptive Lighting has a sun swatch first among its colours (a round button
   beside the white slider for a light without colours). HomeKit starts Adaptive Lighting: when you turn it on in
-  the Home app, the Home app sends a day's schedule of whites, which a home hub renews. The bridge keeps the last
+  the Home app, the Home app sends a day's schedule of whites, which a home hub renews. A day the hub could not renew (a bulb
+  without power behind its wall switch shows No Response and turns its writes away) goes round again. The bridge keeps the last
   schedule; the swatch turns it off, and on again by resuming that schedule as the Home app turns it on: the same
   schedule, starting now at the white for this time of day, for a day. The Home app then shows it on. A light whose
   Adaptive Lighting was never turned on in the Home app says so when the swatch is pressed. Picking a colour or a

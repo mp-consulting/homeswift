@@ -524,7 +524,11 @@ public actor Zigbee2MQTTPlugin: HomeswiftPlugin {
         if device.refresh == nil { startRefresh(device) }
         let state = object.filter { !$0.value.isNull }
         for key in Self.powerOnKeys { if let value = state[key] { device.powerOnState[key] = value } }
-        for handler in device.handlers { handler.update(state) }
+        let powerOnWhite = Self.powerOnWhite(device.powerOnState)
+        for handler in device.handlers {
+            (handler as? LightHandler)?.powerOnWhite = powerOnWhite
+            handler.update(state)
+        }
         log.debug("Handled device update for \(id): \(String(decoding: payload.prefix(512), as: UTF8.self))")
     }
 

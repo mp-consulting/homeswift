@@ -33,6 +33,15 @@ extension Zigbee2MQTTPlugin {
         return PowerOnSupport(behaviours: behaviours, brightness: false, mirek: startup)
     }
 
+    /// The white a light comes on in when its power comes back, in mired, from its state: nil when it comes back off or
+    /// in its last white.
+    static func powerOnWhite(_ state: [String: JSONValue]) -> Int? {
+        guard let behaviour = state["power_on_behavior"]?.stringValue, behaviour == "on" || behaviour == "previous",
+            let white = state["color_temp_startup"]?.intValue, white > 0, white != previousWhite
+        else { return nil }
+        return white
+    }
+
     public func powerOn(of accessoryID: String) async throws -> PowerOn? {
         guard let (device, _, startup) = powerOnExposes(accessoryID) else { return nil }
         guard let behaviour = device.powerOnState["power_on_behavior"]?.stringValue else {
