@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.39.3] - 2026-12-03
+
 ### Fixed
 
 - Lights in a group no longer end up in different colours when a colour and Adaptive Lighting's white are set one
