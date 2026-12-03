@@ -36,6 +36,8 @@ final class FakeBridge: HueTransport, @unchecked Sendable {
     let readDelay = NIOLockedValueBox(Duration.zero)
     /// How long a PUT takes to be answered: a busy bridge, or one waiting its turn behind others.
     let putDelay = NIOLockedValueBox(Duration.zero)
+    /// PUTs being answered now, and the most there were at once, by path.
+    let putsInFlight = NIOLockedValueBox<(now: [String: Int], most: [String: Int])>(([:], [:]))
 
     /// The open event streams' continuations.
     private let streams = NIOLockedValueBox<[AsyncThrowingStream<[UInt8], any Error>.Continuation]>([])
@@ -113,6 +115,11 @@ final class FakeBridge: HueTransport, @unchecked Sendable {
             return json(["errors": [], "data": .array(snapshot.resources)])
         }
         if request.method == "PUT", path.hasPrefix("/clip/v2/resource/") {
+            putsInFlight.withLockedValue { counts in
+                counts.now[path, default: 0] += 1
+                counts.most[path] = max(counts.most[path] ?? 0, counts.now[path] ?? 0)
+            }
+            defer { putsInFlight.withLockedValue { $0.now[path, default: 1] -= 1 } }
             let delay = putDelay.withLockedValue { $0 }
             if delay > .zero { try await Task.sleep(for: delay) }
             let parts = path.split(separator: "/")
@@ -569,6 +576,27 @@ struct PhilipsHueTests {
         try await Task.sleep(for: settle + .milliseconds(100))
         await environment.plugin?.refresh()
         #expect(controller.isAdaptiveLightingActive)
+        await host.stop()
+    }
+
+    /// The Home app sets a group of spots to a colour and Adaptive Lighting's white follows while the bridge is busy: each
+    /// light gets one command at a time, in order, so none ends on the older colour (the Salon spots split between the
+    /// two).
+    @Test func aLightsCommandsGoOneAtATime() async throws {
+        let host = try await environment.start(settings: ["host": "192.0.2.10", "transitionMs": 0, "pollingInterval": 60])
+        let bulb = try #require(try await accessory(host, stripID).service(.lightbulb))
+        let path = "/clip/v2/resource/light/light-1"
+        environment.bridge.putDelay.withLockedValue { $0 = .milliseconds(300) }
+        let colour = Task { try await bulb[.hue]!.write(.double(32)) }
+        #expect(await eventually { environment.bridge.puts.contains { $0.path == path } })
+        let white = Task { try await bulb[.colorTemperature]!.write(.int(361)) }
+        try await colour.value
+        try await white.value
+        let puts = environment.bridge.puts.filter { $0.path == path }
+        #expect(puts.count == 2)
+        #expect(puts.first?.body["color"] != nil)
+        #expect(puts.last?.body["color_temperature"]?["mirek"] == 361)
+        #expect(environment.bridge.putsInFlight.withLockedValue { $0.most[path] } == 1)
         await host.stop()
     }
 

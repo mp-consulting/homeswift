@@ -59,6 +59,28 @@ struct LightChangeBatcherTests {
         let cameBack = try #require(await batcher.lastSent)
         #expect(cameBack > went)
     }
+
+    /// One light's commands go one at a time, in order: a change made while a command is on its way (the Home app's
+    /// colour, then Adaptive Lighting's white) waits for it, or a busy bridge could take the older one last.
+    @Test func sendsOneCommandAtATime() async throws {
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        let log = NIOLockedValueBox<(inFlight: Int, most: Int, order: [Int?])>((0, 0, []))
+        let batcher = LightChangeBatcher { changes in
+            log.withLockedValue { $0.inFlight += 1; $0.most = max($0.most, $0.inFlight); $0.order.append(changes.mirek) }
+            if changes.mirek == 452 { for await _ in gate { break } }
+            log.withLockedValue { $0.inFlight -= 1 }
+        }
+        let colour = Task { try await batcher.set(.mirek(452)) }
+        #expect(await eventually { log.withLockedValue { $0.order.count } == 1 })
+        let white = Task { try await batcher.set(.mirek(361)) }
+        // Long enough for a second command to go, were it not held.
+        try await Task.sleep(for: .milliseconds(200))
+        open.yield()
+        try await colour.value
+        try await white.value
+        #expect(log.withLockedValue { $0.most } == 1)
+        #expect(log.withLockedValue { $0.order } == [452, 361])
+    }
 }
 
 struct LatestCallGuardTests {

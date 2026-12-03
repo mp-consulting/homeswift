@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Lights in a group no longer end up in different colours when a colour and Adaptive Lighting's white are set one
+  after the other. A light's commands now go to its bridge one at a time, in order: a change made while one is on its
+  way waits for it, so a busy Hue Bridge can no longer take the older colour last and leave some lights on it, with
+  Adaptive Lighting off. The same holds for the other plugins that gather a light's changes into one command (IKEA
+  DIRIGERA, Home Assistant, Tapo, SmartThings, TP-Link, MagicHome, Xiaomi, EcoFlow).
+
 ## [0.39.2] - 2026-12-03
 
 ### Fixed
