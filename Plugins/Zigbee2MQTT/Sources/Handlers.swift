@@ -181,8 +181,16 @@ final class LightHandler: ServiceHandler, @unchecked Sendable {
     private let link: DeviceLink
     private let lock = NIOLock()
     private var lastAdaptiveTemperature: Double?
+    private var storedPowerOnWhite: Int?
     private var pendingHue: Double?
     private var pendingSaturation: Double?
+
+    /// The white it comes on in when its power comes back (`color_temp_startup`, the bridge's Power On), for Adaptive
+    /// Lighting to tell its power coming back from a white set elsewhere; nil when it comes back in its last.
+    var powerOnWhite: Int? {
+        get { lock.withLock { storedPowerOnWhite } }
+        set { lock.withLock { storedPowerOnWhite = newValue } }
+    }
 
     init?(_ expose: Expose, builder: ServiceBuilder) {
         guard expose.type == "light", let features = expose.features else { return nil }
@@ -327,7 +335,7 @@ final class LightHandler: ServiceHandler, @unchecked Sendable {
             } else if mode != nil, lock.withLock({ lastAdaptiveTemperature }) != nil, let reported = temperatureProperty.flatMap({ state[$0]?.doubleValue }) {
                 colour = .white(Int(reported.rounded()))
             }
-            if adaptiveLighting.lightReported(on: on, colour: colour, tolerance: 10) {
+            if adaptiveLighting.lightReported(on: on, colour: colour, tolerance: 10, powerOnWhite: powerOnWhite) {
                 link.log.debug("Adaptive Lighting: \(link.displayName) was set elsewhere (\(mode ?? ""))")
             }
         }

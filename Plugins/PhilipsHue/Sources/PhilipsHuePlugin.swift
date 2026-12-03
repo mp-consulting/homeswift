@@ -108,6 +108,9 @@ public actor PhilipsHuePlugin: HomeswiftPlugin {
     /// Whether the last read landed stale (a later read, or an event, overtook it) and was not applied.
     private(set) var lastReadDropped = false
     private var lights: [String: LightServices] = [:]
+    /// The white each light comes on in when its power comes back, as it last took it (`HuePowerUp.configured`): Natural
+    /// Light's new white waits on the bridge while the bulb has no power, and the bulb comes back in the one it had.
+    private var powerOnWhites: [String: Int] = [:]
     /// Whether the light's accessory is in the Home app: the page reads the accessories again when this changes.
     func isPublished(lightID: String) -> Bool { lights[lightID] != nil }
     var sceneAccessories: [String: SceneServices] = [:]
@@ -382,16 +385,19 @@ public actor PhilipsHuePlugin: HomeswiftPlugin {
     }
 
     func show(_ light: HueLight) async {
+        if let powerUp = light.powerUp, powerUp.configured { powerOnWhites[light.id] = powerUp.white }
         let shape = shape(of: light)
         if let services = lights[light.id], services.shape == shape {
             // What the light shows, for Adaptive Lighting: a light coming on (back from No Response after a power cut,
             // its On as it was) keeps it and takes the white for now; a colour or another white set elsewhere (the Hue
-            // app, a switch, a scene) stops it. Not the colour of a report that may still be a fade of the bridge's own.
+            // app, a switch, a scene) stops it, unless it is the white the light comes on in (the powerup it took, Natural
+            // Light's): a wall switch flicked off and on again faster than the bridge marks the bulb unreachable. Not the
+            // colour of a report that may still be a fade of the bridge's own.
             // No mirek is a colour, off the white curve. Before the settle check: a light coming on says so once.
             if let adaptive = services.adaptiveLighting {
                 let settling = await services.writer.isSettling(within: .milliseconds(transitionMs) + dependencies.settleTime)
                 let colour: AdaptiveLightingController.ReportedColour? = settling ? nil : light.mirek.map { .white($0) } ?? .colour
-                if adaptive.lightReported(on: light.on, reachable: light.reachable, colour: colour) {
+                if adaptive.lightReported(on: light.on, reachable: light.reachable, colour: colour, powerOnWhite: powerOnWhites[light.id]) {
                     logger.info("\(light.name): colour changed outside HomeKit, Adaptive Lighting off")
                 }
             }

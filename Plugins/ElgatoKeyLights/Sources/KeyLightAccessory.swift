@@ -43,8 +43,9 @@ enum KeyLightAccessory {
         // reports only what differs from what was sent, so a white a few mireds away was set elsewhere: Adaptive
         // Lighting stops, as when the Home app sets one; a light turned on keeps it and takes the white for now
         // (`lightReported`).
-        await device.setStateHandler { state in
-            adaptiveLighting.lightReported(on: state.on.map { $0 == 1 }, colour: state.temperature.map { .white(LightState.clamp(temperature: $0)) })
+        await device.setStateHandler { state, powerOnWhite in
+            adaptiveLighting.lightReported(
+                on: state.on.map { $0 == 1 }, colour: state.temperature.map { .white(LightState.clamp(temperature: $0)) }, powerOnWhite: powerOnWhite)
             if let on = state.on { lightbulb.characteristic(.on).value = .bool(on == 1) }
             if let brightness = state.brightness { lightbulb.characteristic(.brightness).value = .int(brightness) }
             if let temperature = state.temperature {

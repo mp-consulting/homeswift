@@ -23,7 +23,7 @@ actor KeyLightDevice {
     private var pollTask: Task<Void, Never>?
     private let pollingInterval: Duration
     private let logger: Logger
-    private var stateHandler: (@Sendable (LightState) -> Void)?
+    private var stateHandler: (@Sendable (LightState, _ powerOnWhite: Int?) -> Void)?
     private var reachabilityHandler: (@Sendable (Bool) -> Void)?
 
     init(mac: String, name: String, client: KeyLightClient, pollingInterval: Duration, logger: Logger) {
@@ -62,7 +62,9 @@ actor KeyLightDevice {
         info?.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? discoveredName
     }
 
-    func setStateHandler(_ handler: @escaping @Sendable (LightState) -> Void) { stateHandler = handler }
+    /// Called with each changed state and the white the light comes on in when its power comes back (the one it keeps,
+    /// Custom's or Natural Light's), nil when it comes back in its last.
+    func setStateHandler(_ handler: @escaping @Sendable (LightState, _ powerOnWhite: Int?) -> Void) { stateHandler = handler }
     func setReachabilityHandler(_ handler: @escaping @Sendable (Bool) -> Void) { reachabilityHandler = handler }
 
     /// Fetches the light's information, state and settings.
@@ -202,7 +204,7 @@ actor KeyLightDevice {
         let previous = state
         state = fresh
         if fresh != previous {
-            stateHandler?(fresh)
+            stateHandler?(fresh, settings?.powerOnBehavior == 2 ? settings?.powerOnTemperature : nil)
         }
     }
 

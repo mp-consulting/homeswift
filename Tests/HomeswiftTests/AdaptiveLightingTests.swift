@@ -267,13 +267,26 @@ struct AdaptiveLightingTests {
         #expect(await eventually { writes.count == 3 && !controller.isApplyingWhite })
         #expect(controller.isAdaptiveLightingActive)
 
-        // On, another white once that one is written: set elsewhere.
+        // On, in the white of its Power On (a wall switch flicked faster than No Response shows): stays, and its white
+        // goes out now.
+        #expect(!controller.lightReported(on: true, colour: .white(454), powerOnWhite: 454))
+        #expect(await eventually { writes.count == 4 && !controller.isApplyingWhite })
+        #expect(controller.isAdaptiveLightingActive)
+
+        // Within a few seconds of coming on, another white: the white it came on in, said late. Its white goes out again.
+        clock.now += AdaptiveLightingController.powerUpGrace - 1_000
+        #expect(!controller.lightReported(on: true, colour: .white(white + 50)))
+        #expect(await eventually { writes.count == 5 && !controller.isApplyingWhite })
+        #expect(controller.isAdaptiveLightingActive)
+
+        // On, another white once that time has passed: set elsewhere.
+        clock.now += 1_000
         #expect(controller.lightReported(on: true, colour: .white(white + 50)))
         #expect(!controller.isAdaptiveLightingActive)
 
         // Turned on in a colour: set elsewhere.
         try controller.deserialize(Data(Self.serialized.utf8))
-        #expect(await eventually { writes.count == 4 && !controller.isApplyingWhite })
+        #expect(await eventually { writes.count == 6 && !controller.isApplyingWhite })
         #expect(!controller.lightReported(on: false, colour: nil))
         #expect(controller.lightReported(on: true, colour: .colour))
         #expect(!controller.isAdaptiveLightingActive)
@@ -372,6 +385,77 @@ struct AdaptiveLightingTests {
         await controller.scheduleNextUpdate(dryRun: true)
         #expect(lightbulb.characteristic(.colorTemperature).value == .int(213))
         controller.disableAdaptiveLighting()
+    }
+
+    /// A day's curve the home hub could not renew (the bulb without power behind its wall switch for more than a day,
+    /// No Response turning the hub's writes away) goes round again at its end rather than turning Adaptive Lighting off,
+    /// and is saved; the light gets the white for that time of day when its power comes back. A curve shorter than a
+    /// day still ends.
+    @Test func aDaysCurveGoesRoundAgainAtItsEnd() async throws {
+        let hour = 3_600_000
+        let curve: [AdaptiveLightingController.TransitionCurveEntry] = [
+            .init(temperature: 360, brightnessAdjustmentFactor: -0.6, transitionTime: 0),
+            .init(temperature: 350, brightnessAdjustmentFactor: -1.4, transitionTime: 4 * hour, duration: 2 * hour),
+            .init(temperature: 500, brightnessAdjustmentFactor: -0.6, transitionTime: 8 * hour, duration: 3 * hour),
+            .init(temperature: 360, brightnessAdjustmentFactor: -0.6, transitionTime: 7 * hour),
+        ]
+        let lightbulb = Self.lightbulb()
+        lightbulb.characteristic(.brightness).value = .int(50)
+        let written = NIOLockedValueBox<[Int]>([])
+        let colorTemperature = lightbulb.characteristic(.colorTemperature)
+        colorTemperature.onWrite { value in written.withLockedValue { $0.append(value.intValue ?? 0) } }
+        let clock = Clock()
+        let start = clock.now
+        let transition = AdaptiveLightingController.Transition(
+            iid: 11, transitionStartMillis: start, timeMillisOffset: 0, transitionId: "0f7f5c26-8c8f-4d7a-9b8e-3c2a1d0e9f8b",
+            transitionStartBuffer: "00", id3: "aabb", brightnessCharacteristicIID: 10,
+            brightnessAdjustmentRange: .init(minBrightnessValue: 10, maxBrightnessValue: 100), transitionCurve: curve,
+            updateInterval: 60_000, notifyIntervalThreshold: 600_000)
+        let controller = Self.controller(lightbulb, mode: .automatic, clock: clock)
+        try controller.deserialize(JSONEncoder().encode(["activeTransition": transition]))
+        #expect(await eventually { written.withLockedValue { $0.count } == 1 })
+        let saves = NIOLockedValueBox(0)
+        controller.setupStateChangeDelegate { saves.withLockedValue { $0 += 1 } }
+
+        // The wall switch is off: No Response through the end of the day, two hours past it.
+        colorTemperature.isUnavailable = true
+        clock.now = start + AdaptiveLightingController.dayMillis + 2 * hour
+        await controller.scheduleNextUpdate(dryRun: false)
+        #expect(controller.isAdaptiveLightingActive)
+        #expect(controller.startTimeOfTransition == clock.now)
+        #expect(saves.withLockedValue { $0 } == 1)
+        #expect(written.withLockedValue { $0.count } == 1)
+
+        // The power comes back a minute later: the white for that time of day.
+        colorTemperature.isUnavailable = false
+        clock.now += 60_000
+        await controller.scheduleNextUpdate(dryRun: false)
+        let (temperature, factor) = try #require(Self.value(curve, at: 2 * hour + 60_000))
+        #expect(written.withLockedValue { $0.last } == Int((temperature + factor * 50 + 0.5).rounded(.down)))
+
+        // The next day runs out too, and the light comes on before the timer's next step: its white goes out at once.
+        let count = written.withLockedValue { $0.count }
+        clock.now += AdaptiveLightingController.dayMillis
+        await controller.scheduleNextUpdate(dryRun: true)
+        #expect(controller.isAdaptiveLightingActive)
+        #expect(written.withLockedValue { $0.count } == count + 1)
+
+        // A week going round without the home hub: it ends, as with no hub left to renew it.
+        clock.now = start + (AdaptiveLightingController.daysGoingRound + 1) * AdaptiveLightingController.dayMillis + 2 * hour
+        await controller.scheduleNextUpdate(dryRun: false)
+        #expect(!controller.isAdaptiveLightingActive)
+        // Turned on again, as by the Home app: a week of its own.
+        #expect(controller.resumeAdaptiveLighting())
+        #expect(controller.activeTransition?.goingRoundSince == nil)
+        controller.disableAdaptiveLighting()
+
+        // Four and a half hours of curve, six hours on: it ends.
+        let short = Self.controller(Self.lightbulb(), mode: .automatic, clock: clock)
+        clock.now = 1_699_999_400_000 + 600_000
+        try short.deserialize(Data(Self.serialized.utf8))
+        clock.now += 6 * hour
+        await short.scheduleNextUpdate(dryRun: false)
+        #expect(!short.isAdaptiveLightingActive)
     }
 
     @Test func colorUtilsMatchesTheLookupTable() {

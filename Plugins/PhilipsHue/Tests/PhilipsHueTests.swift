@@ -530,6 +530,52 @@ struct PhilipsHueTests {
         await host.stop()
     }
 
+    /// A wall switch flicked off and on again faster than the bridge marks the bulb unreachable: the bulb comes on in the
+    /// white of its powerup (Natural Light's for the time of day), never shown No Response. That is its power coming back,
+    /// not a white set elsewhere: Adaptive Lighting keeps on and sends the white for now. A powerup the bridge keeps for a
+    /// bulb without power (`configured` false) is not the bulb's yet: it comes on in the one it took. A colour still
+    /// stops it.
+    @Test func adaptiveLightingOutlivesAFlickOfTheWallSwitch() async throws {
+        environment.bridge.change("light-2") { light in
+            light["on"] = ["on": true]
+            light["powerup"] = ["preset": "custom", "configured": true, "on": ["mode": "previous"], "dimming": ["mode": "previous"],
+                                "color": ["mode": "color_temperature", "color_temperature": ["mirek": 440]]]
+        }
+        let host = try await environment.start(settings: ["host": "192.0.2.10", "transitionMs": 0, "pollingInterval": 60])
+        let accessory = try await accessory(host, deskID)
+        let controller = try #require(accessory.service(.lightbulb)?.adaptiveLighting)
+        try await controller.activateForTesting()
+        let puts: @Sendable () -> Int = { [environment] in environment.bridge.puts.filter { $0.path == "/clip/v2/resource/light/light-2" && $0.body["color_temperature"]?["mirek"] == 300 }.count }
+        #expect(await eventually { puts() == 1 })
+        environment.bridge.change("light-2") { $0["color_temperature"] = ["mirek": 300, "mirek_valid": true, "mirek_schema": ["mirek_minimum": 153, "mirek_maximum": 454]] }
+        try await Task.sleep(for: hueSettleTime + .milliseconds(100))
+        // Natural Light's next white, which the bulb has not taken.
+        environment.bridge.change("light-2") { light in
+            light["powerup"] = ["preset": "custom", "configured": false, "on": ["mode": "previous"], "dimming": ["mode": "previous"],
+                                "color": ["mode": "color_temperature", "color_temperature": ["mirek": 454]]]
+        }
+        await environment.plugin?.refresh()
+
+        // The power comes back in the white the bulb took; it never went unreachable.
+        environment.bridge.change("light-2") { $0["color_temperature"] = ["mirek": 440, "mirek_valid": true, "mirek_schema": ["mirek_minimum": 153, "mirek_maximum": 454]] }
+        await environment.plugin?.refresh()
+        #expect(!accessory.isUnavailable)
+        #expect(controller.isAdaptiveLightingActive)
+        #expect(await eventually { puts() == 2 })
+        environment.bridge.change("light-2") { $0["color_temperature"] = ["mirek": 300, "mirek_valid": true, "mirek_schema": ["mirek_minimum": 153, "mirek_maximum": 454]] }
+        try await Task.sleep(for: hueSettleTime + .milliseconds(100))
+        await environment.plugin?.refresh()
+        #expect(controller.isAdaptiveLightingActive)
+        // Showing that white already, a poll repeating it sends nothing.
+        #expect(puts() == 2)
+
+        // A colour set in the Hue app: set elsewhere.
+        environment.bridge.change("light-2") { $0["color_temperature"] = ["mirek": .null, "mirek_valid": false, "mirek_schema": ["mirek_minimum": 153, "mirek_maximum": 454]] }
+        await environment.plugin?.refresh()
+        #expect(!controller.isAdaptiveLightingActive)
+        await host.stop()
+    }
+
     /// A light turned off and on again (an automation's off and on, as the kitchen's wall switch runs) comes on in another
     /// white: Adaptive Lighting keeps on and sends the white for now. That command waits its turn at a busy bridge (three
     /// requests at a time, 429s retried) longer than the settle time. A read right after the bridge took it still carries

@@ -178,6 +178,16 @@ struct Zigbee2MQTTTests {
         #expect(accessory.name == "test light")
     }
 
+    /// The white a light comes on in when its power comes back, for Adaptive Lighting: `color_temp_startup` when it comes
+    /// back on (as it was, or on); none when it comes back off or in its last white.
+    @Test func thePowerOnWhiteIsTheStartupWhite() {
+        #expect(Zigbee2MQTTPlugin.powerOnWhite(["power_on_behavior": "previous", "color_temp_startup": 455]) == 455)
+        #expect(Zigbee2MQTTPlugin.powerOnWhite(["power_on_behavior": "on", "color_temp_startup": 370]) == 370)
+        #expect(Zigbee2MQTTPlugin.powerOnWhite(["power_on_behavior": "off", "color_temp_startup": 455]) == nil)
+        #expect(Zigbee2MQTTPlugin.powerOnWhite(["power_on_behavior": "on", "color_temp_startup": 65535]) == nil)
+        #expect(Zigbee2MQTTPlugin.powerOnWhite(["color_temp_startup": 455]) == nil)
+    }
+
     /// Power On: `power_on_behavior` and `color_temp_startup`, read from its state and set as one message.
     @Test func setsALightsPowerOn() async throws {
         let startup = #"{"type":"numeric","name":"color_temp_startup","property":"color_temp_startup","access":7,"value_min":153,"value_max":500}"#
