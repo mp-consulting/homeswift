@@ -143,7 +143,7 @@ extension DolphinPoolCleanerPlugin {
     const { status, error } = state;
     if (status === "failed" || status === "retrying") {
       fail(line, HomeswiftI18n.message(error) || t("The plugin cannot reach MyDolphin Plus."),
-        `The Homeswift Dolphin plugin signs in with Cognito (refresh token or email and password), then MyDolphin authenticate-user and getToken, then AWS IoT MQTT (eu-west-1). Plugin status: ${status}.`);
+        `The Homeswift Dolphin plugin signs in with Cognito (the refresh token Setup keeps, else a config block's email and password, which accounts made in the MyDolphin app do not have), then MyDolphin authenticate-user and getToken, then AWS IoT MQTT (eu-west-1). Plugin status: ${status}.`);
       if (status === "retrying") line.prepend(t("Retrying: "));
     } else if (status === "signingIn") {
       line.className = "status-line muted";

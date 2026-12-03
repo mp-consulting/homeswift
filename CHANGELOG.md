@@ -39,6 +39,11 @@ All notable changes to this project are documented here. The format follows
 - The Assistant's chat: a message saying something does not work ("I cannot start the heating") no longer makes it
   change the device on its own; it looks for the cause and offers the change. After setting a device, it says what the
   device was set to rather than what it is doing, which the device has not reported yet.
+- Dolphin Pool Cleaner: following MyDolphin Plus 3.6, which signs in with a code Maytronics emails and gives the
+  accounts it creates a random password, a config block's refused email and password now says, with Cognito's reason,
+  that the account may have no password and to add the robot from Add accessories. An expired refresh token says to
+  sign in again from Add accessories (plugin settings have no sign-in). `getToken` no longer sends `device_type`, as
+  the app.
 
 ## [0.38.4] - 2026-12-01
 

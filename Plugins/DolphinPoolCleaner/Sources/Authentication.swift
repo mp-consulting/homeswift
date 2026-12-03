@@ -123,9 +123,9 @@ actor AuthenticationManager {
         } catch let error as CognitoError {
             switch error.type {
             case "NotAuthorizedException" where settings.refreshToken?.isEmpty == false:
-                throw DolphinError.tokenExpired("Refresh token expired. Please re-authenticate through the plugin settings.")
+                throw DolphinError.tokenExpired(Self.tokenExpiredMessage)
             case "NotAuthorizedException":
-                throw DolphinError.invalidCredentials("Invalid email or password")
+                throw DolphinError.invalidCredentials(Self.invalidPasswordMessage(cognito: error.description))
             case "UserNotFoundException":
                 throw DolphinError.invalidCredentials("User not found. Please check your email address.")
             default:
@@ -187,12 +187,24 @@ actor AuthenticationManager {
         return .myDolphinFailed("MyDolphin's server \(what) (\(status)) after AWS Cognito accepted the account: the problem is on Maytronics' side")
     }
 
+    /// The stored refresh token refused: only a new sign-in, on Add accessories, gives another.
+    static let tokenExpiredMessage = "Refresh token expired. Sign in again from Add accessories."
+
+    /// A block's email and password refused, with Cognito's own reason: NotAuthorizedException is also a disabled
+    /// account or too many attempts. The MyDolphin app signs in with a code Maytronics emails and creates accounts with
+    /// a random password nobody knows, so for most accounts a password cannot work.
+    static func invalidPasswordMessage(cognito reason: String) -> String {
+        "Invalid email or password (Cognito: \(reason)). An account made in the MyDolphin app may have no password: "
+            + "add the robot from Add accessories, which signs in with the code Maytronics emails."
+    }
+
     /// Step 3: temporary AWS credentials for AWS IoT.
     private func fetchIoTCredentials() async throws {
         let envelope: MyDolphinClient.Envelope
         do {
-            envelope = try await backend.get(
-                "/mt-sso/aws/getToken/", parameters: [("sernum", serialNumber), ("device_type", deviceType.map(String.init))], bearer: idToken)
+            // MyDolphin Plus 3.6 (Android) sends no parameters and the backend takes the robot from the ID token; the
+            // serial number stays, so an account with several robots keeps getting this robot's credentials.
+            envelope = try await backend.get("/mt-sso/aws/getToken/", parameters: [("sernum", serialNumber)], bearer: idToken)
         } catch {
             logger.error("AWS credentials error: \(error)")
             throw DolphinError.awsCredentialsFailed("Failed to get AWS IoT credentials")

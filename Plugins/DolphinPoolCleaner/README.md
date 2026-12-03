@@ -67,7 +67,9 @@ Name and Excluded:
 
 An Excluded robot is not polled and not an accessory; the page still lists it. The account needs a refresh token
 (Setup's in the vault, else the block's `refreshToken`) or a block's `email` and `password`; without them the plugin
-logs it and waits for Setup.
+logs it and waits for Setup. The MyDolphin app signs in with an emailed code and gives the accounts it creates a
+random password, so a block's `password` works only for an account that still has one of its own: otherwise add the
+robot from Add accessories.
 
 A Homebridge block still loads: its `email`, `password` and `refreshToken`, and its `devices` list (by
 `serialNumber`, with `name`, `cleaningMode`, `enableTemperature`, `enableFilterStatus`; `deviceType` and
@@ -98,7 +100,7 @@ updates still come through. A command the cloud does not accept puts the switch 
    `X-Amz-Target`: `REFRESH_TOKEN_AUTH` with the stored token, else `USER_PASSWORD_AUTH`; Setup uses
    `CUSTOM_AUTH` and `RespondToAuthChallenge`. No SRP: the app client allows these flows.
 2. **Robot and credentials**: MyDolphin's `authenticate-user` returns the serial number, name and connection
-   type; `getToken` returns temporary AWS credentials, renewed an hour before they expire.
+   type; `getToken` (with the robot's `sernum`) returns temporary AWS credentials, renewed an hour before they expire.
 3. **State and commands**: MQTT over a SigV4-presigned WebSocket to AWS IoT (client id `<serial[0..8]>_App_Token`),
    the robot's thing shadow: `shadow/get` to read it, `shadow/update` with a desired `systemState.pwsState`
    (`on`/`off`) or `cleaningMode.mode` to command it. Shadows the robot pushes update HomeKit at once; a poll

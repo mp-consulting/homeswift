@@ -43,9 +43,12 @@ struct CloudTests {
         #expect(authenticate.header("Content-Type") == "application/x-www-form-urlencoded")
 
         let token = try #require(server.requests(to: "/mt-sso/aws/getToken/").first)
+        #expect(token.method == "GET")
+        #expect(token.body?.isEmpty ?? true)
+        // The robot's serial only: MyDolphin Plus 3.6 sends no device_type.
         let query = URLComponents(url: token.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        #expect(query.first { $0.name == "sernum" }?.value == "E3086OFG2M")
-        #expect(query.first { $0.name == "device_type" }?.value == "62")
+        #expect(query.map(\.name) == ["sernum"])
+        #expect(query.first?.value == "E3086OFG2M")
         #expect(token.header("Authorization") == "Bearer id-token")
 
         #expect(broker.connectCount == 1)
@@ -67,12 +70,12 @@ struct CloudTests {
 
     @Test func badCredentials() async {
         server.cognitoError("InitiateAuth", type: "NotAuthorizedException", message: "Incorrect username or password.")
-        await #expect(throws: DolphinError.invalidCredentials("Invalid email or password")) { try await cloud().login() }
+        await #expect(throws: DolphinError.invalidCredentials(AuthenticationManager.invalidPasswordMessage(cognito: "Incorrect username or password."))) { try await cloud().login() }
     }
 
     @Test func expiredRefreshToken() async {
         server.cognitoError("InitiateAuth", type: "com.amazonaws.cognito#NotAuthorizedException", message: "Refresh Token has expired")
-        await #expect(throws: DolphinError.tokenExpired("Refresh token expired. Please re-authenticate through the plugin settings.")) {
+        await #expect(throws: DolphinError.tokenExpired(AuthenticationManager.tokenExpiredMessage)) {
             try await cloud(refreshToken: "old-token").login()
         }
     }
