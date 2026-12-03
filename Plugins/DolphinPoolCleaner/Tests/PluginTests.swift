@@ -281,7 +281,7 @@ struct PluginTests {
     @Test func rejectedCredentialsAreNotRetried() async throws {
         environment.nextCloud.withLockedValue { $0 = { _ in
             let cloud = FakeCloud()
-            cloud.configure { $0.loginError = DolphinError.tokenExpired("Refresh token expired. Please re-authenticate through the plugin settings.") }
+            cloud.configure { $0.loginError = DolphinError.tokenExpired(AuthenticationManager.tokenExpiredMessage) }
             return cloud
         } }
         let host = try await environment.start()
@@ -290,7 +290,7 @@ struct PluginTests {
         #expect(environment.log.contains(.error, "Not retrying"))
         let robots = try await environment.request("GET", "robots")
         #expect(robots.json["status"] == "failed")
-        #expect(robots.json["error"] == "Refresh token expired. Please re-authenticate through the plugin settings.")
+        #expect(robots.json["error"] == .string(AuthenticationManager.tokenExpiredMessage))
         await host.stop()
     }
 
@@ -597,7 +597,7 @@ struct AssistantActionTests {
         // The messages it names are the ones the port gives.
         for message in ["Invalid email or password", "Verification code has expired. Please try again.",
                         "Set up two-factor authentication in the MyDolphin app first",
-                        "Refresh token expired. Please re-authenticate through the plugin settings."] {
+                        AuthenticationManager.tokenExpiredMessage, "may have no password"] {
             #expect(background.contains(message))
         }
         #expect(SetupSignIn.errorMessages.allSatisfy { background.contains($0.message) })
