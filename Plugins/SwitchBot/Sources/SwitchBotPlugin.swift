@@ -23,6 +23,8 @@ public actor SwitchBotPlugin: HomeswiftPlugin {
         /// Every wait (polls, retries, the refresh after a command, the air conditioner's settle) is multiplied by it.
         var timeScale: Double = 1
         var now: @Sendable () -> Date = Date.init
+        /// The clock a sent value's hold against stale statuses is measured on (`DeviceLink.held`); tests move it.
+        var holdClock: @Sendable () -> ContinuousClock.Instant = { .now }
         /// The address the webhook listener binds; tests bind the loopback.
         var webhookHost = "0.0.0.0"
         /// The webhook listener's port when not the URL's; tests pass 0.
@@ -415,10 +417,10 @@ public actor SwitchBotPlugin: HomeswiftPlugin {
     nonisolated let meterTemperatures = NIOLockedValueBox<[String: (type: String, celsius: Double)]>([:])
 
     private func makeLink(_ info: DeviceInfo, usable: Bool) -> DeviceLink {
-        DeviceLink { [weak self] commands in
+        DeviceLink(send: { [weak self] commands in
             guard let self, usable else { throw HAPStatusError(.serviceCommunicationFailure) }
             return try await self.send(commands, to: info)
-        }
+        }, held: WriteHold(hold: WriteHold<String, Int>.cloud, now: dependencies.holdClock))
     }
 
     /// Sends commands in turn; a refusal is logged and stops the rest. The cloud's silence throws, as No Response.

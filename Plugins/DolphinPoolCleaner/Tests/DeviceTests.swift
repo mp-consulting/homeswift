@@ -171,10 +171,21 @@ struct AccessoryTests {
     let log = LogRecorder()
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("homeswift-dolphin-accessory-\(UUID().uuidString)/last-temperatures.json")
     var temperatures: PersistedDictionary<Double> { PersistedDictionary(url: file, autosave: nil) }
+    /// The time the device's command hold is measured on: it moves only with `wait`.
+    let elapsed = NIOLockedValueBox(Duration.zero)
 
     /// A model with a temperature sensor, which the catalog does not list: the accessory tests need one.
     func device() -> DolphinDevice {
-        DolphinDevice(serialNumber: "E3086OFG2M", name: "Dolphin M400", deviceType: 62, pollingInterval: .seconds(3600), cloud: cloud, timing: .fast, logger: log.logger)
+        var timing = DolphinTiming.fast
+        let start = ContinuousClock.now, elapsed = elapsed
+        timing.now = { start + elapsed.withLockedValue { $0 } }
+        return DolphinDevice(serialNumber: "E3086OFG2M", name: "Dolphin M400", deviceType: 62, pollingInterval: .seconds(3600), cloud: cloud, timing: timing, logger: log.logger)
+    }
+
+    func wait(_ duration: Duration) { elapsed.withLockedValue { $0 += duration } }
+
+    static func shadow(_ version: Int, cleaning: Bool) -> JSONValue {
+        ["version": .number(Double(version)), "state": ["reported": ["systemState": ["pwsState": cleaning ? "cleaning" : "idle"]]]]
     }
 
     func accessory(
@@ -238,13 +249,61 @@ struct AccessoryTests {
         #expect(binding.filterService?.characteristic(.filterChangeIndication).value == .int(1))
     }
 
-    @Test func switchHoldsDuringTheGracePeriod() async throws {
+    /// The refresh after the start reads the old shadow (the fake's, idle), as do pushes until the robot has initialised:
+    /// the switch, its read and a second write all keep the start until the hold is over, then the shadow wins.
+    @Test func aStaleShadowKeepsTheStartUntilTheHoldIsOver() async throws {
         let device = device()
         let binding = await accessory(device)
-        try await binding.switchService.characteristic(.on).write(.bool(true))
-        // A stale shadow arrives before the robot reported the start.
-        binding.handleStateChange(RobotState())
-        #expect(binding.switchService.characteristic(.on).value == .bool(true))
+        let on = binding.switchService.characteristic(.on)
+        try await on.write(.bool(true))
+        #expect(await eventually { cloud.count("shadow") == 1 })
+        await device.apply(Self.shadow(10, cleaning: false))
+        #expect(on.value == .bool(true))
+        #expect(try await on.readHandler?() == .bool(true))
+        try await binding.setOn(true)
+        #expect(cloud.count("start") == 1)
+        wait(.seconds(91))
+        await device.apply(Self.shadow(11, cleaning: false))
+        #expect(on.value == .bool(false))
+        #expect(log.contains(.warning, "Dolphin M400 did not start cleaning: its shadow still shows it stopped"))
+    }
+
+    /// The shadow does not move when the robot did not start: the same version, read again once the hold is over,
+    /// shows it stopped rather than keeping the start for good.
+    @Test func theSameShadowAfterTheHoldShowsTheRobotStopped() async throws {
+        let device = device()
+        let binding = await accessory(device)
+        let on = binding.switchService.characteristic(.on)
+        try await on.write(.bool(true))
+        await device.apply(Self.shadow(10, cleaning: false))
+        #expect(on.value == .bool(true))
+        wait(.seconds(91))
+        await device.apply(Self.shadow(10, cleaning: false))
+        #expect(on.value == .bool(false))
+        #expect(await device.state.isCleaning == false)
+        #expect(log.contains(.warning, "Dolphin M400 did not start cleaning: its shadow still shows it stopped"))
+    }
+
+    @Test func aShadowThatShowsTheCommandEndsTheHold() async throws {
+        let device = device()
+        let binding = await accessory(device)
+        let on = binding.switchService.characteristic(.on)
+        try await on.write(.bool(true))
+        await device.apply(Self.shadow(10, cleaning: true))
+        // Stopped at the robot right after: shown at once.
+        await device.apply(Self.shadow(11, cleaning: false))
+        #expect(on.value == .bool(false))
+        #expect(log.warnings.isEmpty)
+    }
+
+    @Test func aStopIsHeldToo() async throws {
+        let device = device()
+        let binding = await accessory(device)
+        await device.apply(Self.shadow(10, cleaning: true))
+        try await binding.switchService.characteristic(.on).write(.bool(false))
+        await device.apply(Self.shadow(11, cleaning: true))
+        #expect(binding.switchService.characteristic(.on).value == .bool(false))
+        #expect(await device.state.isCleaning == false)
     }
 
     @Test func startsInTheConfiguredMode() async throws {
@@ -273,7 +332,7 @@ struct AccessoryTests {
         await #expect(throws: HAPStatusError(.serviceCommunicationFailure)) { try await binding.switchService.characteristic(.on).write(.bool(true)) }
         #expect(binding.switchService.characteristic(.on).value == .bool(false))
         #expect(log.contains(.warning, "did not accept the start command"))
-        // The grace period is over: the robot's state shows again.
+        // Nothing is held: the robot's state shows.
         binding.handleStateChange({ var state = RobotState(); state.isCleaning = true; return state }())
         #expect(binding.switchService.characteristic(.on).value == .bool(true))
     }

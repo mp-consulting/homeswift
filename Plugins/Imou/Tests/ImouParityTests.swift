@@ -220,6 +220,30 @@ struct ImouParityTests {
         await host.stop()
     }
 
+    /// The mode is held, not whether night vision is on: a stale poll in the old mode, also on, does not end the hold and
+    /// put the old mode back; once the hold is over the cloud wins and that is said.
+    @Test func aNightVisionModeChangeSurvivesAStalePoll() async throws {
+        environment.cloud.addCamera(abilities: Self.allAbilities)
+        let host = try await environment.start(block(Self.allSwitches))
+        let switchOn = try #require(service(try await garden(host), "nightVision")).characteristic(.on)
+        let camera = try #require(await environment.plugin?.camera(gardenID))
+        let cloud = environment.cloud
+        #expect(await eventually { await camera.nightVisionMode == "Intelligent" })
+        try await camera.setNightVision(mode: "FullColor")
+        // The cloud still reads the old mode.
+        cloud.state.withLockedValue { $0.nightVision.mode = "Intelligent" }
+        let reads = cloud.calls("getNightVisionMode").count
+        #expect(await eventually { cloud.calls("getNightVisionMode").count >= reads + 2 })
+        #expect(await camera.nightVisionMode == "FullColor")
+        #expect(switchOn.value == true)
+        environment.wait(.seconds(91))
+        #expect(await eventually { await camera.nightVisionMode == "Intelligent" })
+        #expect(environment.log.lines.withLockedValue { $0 }.contains {
+            $0.contains("Garden: the camera did not take nightVision FullColor: the cloud still reads it Intelligent")
+        })
+        await host.stop()
+    }
+
     @Test func aSwitchIsOnWhenAnyReadsOnAndAFailedReadNeverTurnsItOff() async throws {
         environment.cloud.addCamera(abilities: Self.allAbilities, channelAbilities: "AlarmMD,HeaderDetect,AiHuman")
         environment.cloud.state.withLockedValue { $0.statuses["TEST000CAM1:0:aiHuman"] = true }
@@ -314,7 +338,10 @@ struct ImouParityTests {
         // The switch closes it: Camera Active follows.
         try await privacy.write(true)
         #expect(active.value.intValue == 0)
-        // The camera opens on its own (a privacy plan): the next poll says so to both.
+        // Once a poll has read the write back (till then a poll that disagrees is taken for a stale one), the camera opens
+        // on its own (a privacy plan): the next poll says so to both.
+        let polled = cloud.calls("deviceOnline").count
+        #expect(await eventually { cloud.calls("deviceOnline").count >= polled + 2 })
         cloud.state.withLockedValue { $0.statuses["TEST000CAM1:0:closeCamera"] = false }
         #expect(await eventually { privacy.value == false && active.value.intValue == 1 })
         // A refused write changes neither.

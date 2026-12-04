@@ -6,6 +6,42 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Daikin Cloud: a unit a HomeKit scene turns on no longer shows off again half a minute later. Onecta answers reads with
+  the old value for a while after a write, longer for a unit that has just come back online, and the plugin took that
+  value as the unit's: a scene that turned a unit on showed it off at the next read. A value being written, or written
+  in the last 90 seconds, now stands against a read that does not show it yet; a read follows the hold, and when the cloud still
+  disagrees then, HomeKit shows what the cloud says and the log warns that the unit did not take the change. A WebSocket
+  push, the unit's own report, ends the hold at once.
+- LG ThinQ: a change made in HomeKit (an air conditioner turned on or off, its mode, target, fan or swing, any LG
+  appliance's command) no longer flips back at the next read from LG. The value sent stands for 90 seconds against
+  states that do not show it yet (the five-minute REST read, a full MQTT state), and the log says when the appliance
+  did not take it. A state that lands while the command is still being sent is held too, and a setpoint the unit rounds
+  (Fahrenheit, half-degree steps) counts as showing it.
+- EcoFlow: an output or light switched from HomeKit stays as switched until a reading shows it, for up to 90 seconds
+  instead of 2: the cloud, and the developer API's read kept for its interval, showed the old state for longer and
+  switched it back. The log says when the device did not take the change.
+- SwitchBot: a command no longer flips back when the status read 15 seconds later, or one landing while the command is
+  still being sent, shows the old state, as it often did for a Bot, Lock or Curtain a hub relays. The power, a light's
+  brightness and colour, a lock's target, a fan's and a humidifier's settings and an air purifier's Active stand for 90
+  seconds until a status shows them. A webhook, the device's own report, shows its change at once, and a lock's
+  current state is always what the lock reports, so Home never shows a door locked before it is.
+- Ring: a camera's siren and in-home doorbell switch, and a chime's snooze and nightlight, no longer flip back at the
+  read right after the change, nor at one landing while the change is still being sent. The siren's hold is short and ends at the first read that shows it on, so a siren that
+  stops by itself still shows off.
+- Govee: a light's, switch's, heater's, humidifier's or purifier's power and a light's brightness no longer flip back
+  at the next AWS or HTTP status, nor drop to 1% when a late "off" report reaches a light just turned on. A LAN or
+  Bluetooth report, the device's own, shows its state at once. Plugs kept every report out for 60 seconds after a
+  command; they now keep out only the power, until a report shows it.
+- Dolphin Pool Cleaner: starting or stopping a robot no longer shows the old state again after 15 seconds, or when the
+  Home app reads it right after the command: the robot's shadow lags behind the command for longer. A start the robot
+  did not take shows it stopped once the hold is over, with a warning, even when the shadow does not change.
+- Imou: a camera's privacy, light, motion detection, night vision and other switches no longer flip back at the next
+  poll, nor when a poll lands while the change is still queued for a sleeping camera. A night vision mode change is held
+  as the mode itself, so a poll still reading the old mode does not undo it.
+- The log says when a device did not take a change (`WriteHold`, GLOSSARY.md's Write Hold).
+
 ## [0.39.4] - 2026-12-03
 
 ### Fixed

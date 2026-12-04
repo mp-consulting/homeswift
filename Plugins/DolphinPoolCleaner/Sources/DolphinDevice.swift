@@ -20,6 +20,8 @@ actor DolphinDevice {
     private var refreshTask: Task<Void, Never>?
     private var observer: UUID?
     private var stateHandler: (@Sendable (RobotState) -> Void)?
+    /// The start or stop sent, until a shadow shows it: a stale one would undo it in HomeKit (`process`).
+    private let commands: WriteHold<String, Bool>
 
     init(serialNumber: String, name: String, deviceType: Int, pollingInterval: Duration, cloud: any DolphinCloud, timing: DolphinTiming = .standard, logger: Logger) {
         self.serialNumber = serialNumber
@@ -29,6 +31,7 @@ actor DolphinDevice {
         self.cloud = cloud
         self.timing = timing
         self.logger = logger
+        commands = WriteHold(hold: timing.commandHold, now: timing.now)
         features = DeviceCatalog.features(deviceType: deviceType)
         modelName = DeviceCatalog.modelName(deviceType: deviceType)
         logger.info("Device created: \(name) (\(modelName)) - S/N: \(serialNumber)")
@@ -93,14 +96,20 @@ actor DolphinDevice {
         if changed || !wasConnected { stateHandler?(state) }
     }
 
-    /// Returns false when the shadow's version was already applied.
+    /// Returns false when the shadow's version was already applied. A start or stop the shadow does not show yet
+    /// stays, until `commandHold` has passed since it was sent: every shadow, pushed or polled, is held, as the shadow
+    /// lags the robot. A version seen while a command is held is read again, so the one that still disagrees once
+    /// the hold is over says the robot did not take it, rather than leaving the command shown for good.
     private func process(_ shadow: JSONValue) -> Bool {
         let version = ShadowParser.version(of: shadow)
-        if let version, version == lastShadowVersion { return false }
+        if let version, version == lastShadowVersion, !commands.isHolding("cleaning") { return false }
         lastShadowVersion = version
         var parsed = ShadowParser.parse(shadow, existing: state)
         // Only models with a sensor report the water's temperature.
         if !features.hasTemperatureSensor { parsed.temperature = nil }
+        parsed.isCleaning = commands.shown(parsed.isCleaning, for: "cleaning") { started, _ in
+            logger.warning("\(name) did not \(started ? "start" : "stop") cleaning: its shadow still shows it \(started ? "stopped" : "cleaning")")
+        }
         state = parsed
         logger.debug("State updated for \(name): cleaning=\(state.isCleaning), mode=\(state.cleaningMode)")
         return true
@@ -132,7 +141,9 @@ actor DolphinDevice {
                 logger.warning("Could not set cleaning mode \(resolved) for \(name), starting with its current mode")
             }
         }
-        let success = await cloud.startRobot(serialNumber: serialNumber)
+        // Held from now: a shadow pushed while the command is on its way is as stale.
+        let cloud = cloud, serialNumber = serialNumber
+        let success = await send(true) { await cloud.startRobot(serialNumber: serialNumber) }
         if success {
             logger.info("Started cleaning for \(name)\(resolved.map { " (mode: \($0))" } ?? "")")
             // Optimistically, until the robot reports.
@@ -146,7 +157,8 @@ actor DolphinDevice {
     }
 
     func stopCleaning() async -> Bool {
-        let success = await cloud.stopRobot(serialNumber: serialNumber)
+        let cloud = cloud, serialNumber = serialNumber
+        let success = await send(false) { await cloud.stopRobot(serialNumber: serialNumber) }
         if success {
             logger.info("Stopped cleaning for \(name)")
             state.isCleaning = false
@@ -156,6 +168,20 @@ actor DolphinDevice {
         }
         return success
     }
+
+    /// Sends a start or stop, held from before the send; one the cloud refused is forgotten.
+    private func send(_ cleaning: Bool, _ command: @escaping @Sendable () async -> Bool) async -> Bool {
+        do {
+            return try await commands.sending(cleaning, for: "cleaning") { @Sendable in
+                guard await command() else { throw CommandRefused() }
+                return true
+            }
+        } catch {
+            return false
+        }
+    }
+
+    private struct CommandRefused: Error {}
 
     func setCleaningMode(_ mode: String) async -> Bool {
         guard let resolved = Self.resolveCleaningMode(mode), let cleaningMode = CleaningMode.all[resolved] else {

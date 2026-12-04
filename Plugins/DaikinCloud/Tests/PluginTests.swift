@@ -444,6 +444,8 @@ struct PluginTests {
         let clock = ManualClock()
         environment.timing.forceUpdateDelay = .milliseconds(150)
         environment.timing.clock = clock.timerClock
+        // The fake cloud does not show writes back: no read after a hold.
+        environment.timing.writeHold = .zero
         let host = try await environment.start(developerBlock)
         defer { Task { await host.stop() } }
         let dx4 = try #require(host.mainBridge.server.accessories.first { $0.id == dx4ID })
@@ -481,6 +483,72 @@ struct PluginTests {
         #expect(await eventually { environment.cloud.writes.withLockedValue { $0.count } == 1 })
         #expect(environment.cloud.gets.withLockedValue { $0 } == gets + 1)
         #expect(environment.log.contains("A write to a unit last seen offline"))
+    }
+
+    /// A read right after a write that still shows the old value (Onecta lags, more so for a unit back online) leaves
+    /// the write in HomeKit; a read once the hold is over tells whether the unit took it.
+    @Test func aStaleReadAfterAWriteDoesNotUndoIt() async throws {
+        let off: (inout [String: JSONValue]) -> Void = { $0["onOffMode"] = ["value": "off"] }
+        let offline = Fixture.json("dx4Airco", managementPoint: "climateControl", off).replacing("isCloudConnectionUp", with: ["value": false])
+        let environment = DaikinEnvironment(devices: [offline])
+        environment.tokens = (.developerPortal, DaikinEnvironment.validToken)
+        environment.timing.pollInterval = .seconds(3600)
+        environment.timing.forceUpdateDelay = .seconds(3600)
+        environment.timing.offlineRecheck = .zero
+        environment.timing.writeHold = .seconds(90)
+        let now = NIOLockedValueBox(Date())
+        environment.timing.now = { now.withLockedValue { $0 } }
+        let clock = ManualClock()
+        environment.timing.clock = clock.timerClock
+        let host = try await environment.start(developerBlock)
+        defer { Task { await host.stop() } }
+        let session = try #require(await environment.plugin?.session)
+        let dx4 = try #require(host.mainBridge.server.accessories.first { $0.id == dx4ID })
+        let active = try #require(dx4.service(.heaterCooler)?.characteristic(.active))
+        #expect(active.value == 0)
+
+        // Back online, still off: the scene turns it on (a second on, so the start's read is behind).
+        now.withLockedValue { $0 += 1 }
+        environment.cloud.devices.withLockedValue { $0 = [Fixture.json("dx4Airco", managementPoint: "climateControl", off)] }
+        try await active.write(1)
+        #expect(environment.cloud.writes.withLockedValue { $0.contains { $0.path.hasSuffix("/onOffMode") && $0.body?["value"] == "on" } })
+        #expect(active.value == 1)
+
+        // Half a minute on, a read still says off: the write stands, and a read is set for when the hold is over.
+        now.withLockedValue { $0 += 27 }
+        await session.pollNow()
+        #expect(active.value == 1)
+        let gets = environment.cloud.gets.withLockedValue { $0 }
+        // Two wait on the clock: the forced update the write set (an hour) and the read after the hold.
+        #expect(await eventually { clock.sleepers == 2 })
+
+        // The hold over, the cloud still says off: the unit did not take it, HomeKit shows off and the log says so.
+        now.withLockedValue { $0 += 64 }
+        clock.advance(by: .seconds(64))
+        #expect(await eventually { environment.cloud.gets.withLockedValue { $0 } == gets + 1 })
+        #expect(await eventually { active.value == 0 })
+        #expect(environment.log.contains("The unit did not take a change: onOffMode is still not \"on\" after 90 seconds"))
+    }
+
+    /// A read that shows the write ends the hold: a later change made elsewhere is shown at once.
+    @Test func aReadShowingTheWriteEndsTheHold() async throws {
+        let environment = DaikinEnvironment(devices: [Fixture.json("dx4Airco")])
+        environment.tokens = (.developerPortal, DaikinEnvironment.validToken)
+        environment.timing.pollInterval = .seconds(3600)
+        environment.timing.forceUpdateDelay = .seconds(3600)
+        let host = try await environment.start(developerBlock)
+        defer { Task { await host.stop() } }
+        let session = try #require(await environment.plugin?.session)
+        let dx4 = try #require(host.mainBridge.server.accessories.first { $0.id == dx4ID })
+        let active = try #require(dx4.service(.heaterCooler)?.characteristic(.active))
+        try await active.write(0)
+        environment.cloud.devices.withLockedValue { $0 = [Fixture.json("dx4Airco", managementPoint: "climateControl") { $0["onOffMode"] = ["value": "off"] }] }
+        await session.pollNow()
+        #expect(active.value == 0)
+        // Turned on in the Onecta app.
+        environment.cloud.devices.withLockedValue { $0 = [Fixture.json("dx4Airco")] }
+        await session.pollNow()
+        #expect(active.value == 1)
     }
 
     /// Still offline: the write is refused, and a write soon after does not read the devices again, even when that read
@@ -843,3 +911,4 @@ struct PluginTests {
     }
 
 }
+

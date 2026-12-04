@@ -30,7 +30,14 @@ final class LGThinQPlatform {
     /// Overridable in tests.
     var discoveryRetryDelay = ThinQConstants.deviceDiscoveryDelay
 
-    init(configuration: LGThinQPlugin.Configuration, context: PluginContext, transport: any HTTPSending, mqtt: @escaping ThinQ.MQTTFactory) {
+    /// What the devices' write holds last (`BaseDevice.heldWrites`), and the clock they are measured on.
+    let writeHold: Duration
+    let now: @Sendable () -> ContinuousClock.Instant
+
+    init(configuration: LGThinQPlugin.Configuration, context: PluginContext, transport: any HTTPSending, mqtt: @escaping ThinQ.MQTTFactory,
+         writeHold: Duration = WriteHold<String, JSONValue>.cloud, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
+        self.writeHold = writeHold
+        self.now = now
         self.configuration = configuration
         self.context = context
         logger = context.logger
@@ -163,7 +170,8 @@ final class LGThinQPlatform {
                 continue
             }
             let options = LGThinQPlugin.deviceOptions(legacy: block?.raw, own: context.accessorySettings(for: device.id).plugin)
-            let environment = DeviceEnvironment(thinq: thinq, logger: logger, settings: DeviceSettings(type: device.type, block: options))
+            let environment = DeviceEnvironment(thinq: thinq, logger: logger, settings: DeviceSettings(type: device.type, block: options),
+                                                writeHold: writeHold, now: now)
             let handler = kind.init(device: device, environment: environment)
             handlers[device.id]?.destroy()
             handler.updateAccessoryCharacteristic(device)

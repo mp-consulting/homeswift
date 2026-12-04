@@ -16,6 +16,15 @@ struct RingEnvironment: Sendable {
     /// Asks for a fetch of the REST devices (throttled), when HomeKit reads a value that may be stale.
     let requestRefresh: @Sendable () -> Void
 
+    /// A hold for switches written from HomeKit, on the timing's clock: `writeHold` unless told otherwise.
+    func writeHold(_ hold: Duration? = nil) -> WriteHold<String, Bool> { WriteHold(hold: hold ?? timing.writeHold, now: timing.now) }
+
+    /// The warning for a switch (`what` names it) Ring still does not show as written once its hold is over
+    /// (`WriteHold.shown`).
+    func notTaken(_ what: String) -> (_ written: Bool, _ read: Bool) -> Void {
+        { [logger] written, read in logger.warning("\(what) did not turn \(written ? "on" : "off"): Ring still reports it \(read ? "on" : "off")") }
+    }
+
     /// A HomeKit write is acknowledged at once; the Ring call runs in the background and its failure is logged.
     func background(_ what: String, _ operation: @escaping @Sendable () async throws -> Void) {
         let logger = logger

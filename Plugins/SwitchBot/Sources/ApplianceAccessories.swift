@@ -52,16 +52,19 @@ final class HumidifierAccessory: DeviceAccessory, @unchecked Sendable {
             temperature?.characteristic(.currentTemperature).value = .double(min(max(celsius, -270), 100))
         }
         guard !webhook, let power = status["power"]?.stringValue else { return }
-        let on = power.lowercased() == "on"
-        let isAuto = status["auto"]?.boolValue ?? false
+        // What was sent lately stands against a status that does not show it yet.
+        let on = shown(power.lowercased() == "on", for: "power", webhook: webhook)
+        let isAuto = status["auto"]?.boolValue.map { shown($0, for: "auto", webhook: webhook) } ?? false
+        let efficiency = isAuto ? nil : status["nebulizationEfficiency"].flatMap(number).flatMap { Int(saturating: min($0, 100), in: 0...100) }
+            .map { shown($0, for: "threshold", webhook: webhook) }
         let (humidity, threshold) = lock.withLock { () -> (Double, Int) in
             active = on
             reportedActive = on
             auto = isAuto
             if isAuto {
                 self.threshold = Int(self.humidity.rounded())
-            } else if let efficiency = status["nebulizationEfficiency"].flatMap(number) {
-                self.threshold = Int(saturating: min(efficiency, 100), in: 0...100) ?? self.threshold
+            } else if let efficiency {
+                self.threshold = efficiency
             }
             return (self.humidity, self.threshold)
         }
@@ -78,19 +81,29 @@ final class HumidifierAccessory: DeviceAccessory, @unchecked Sendable {
     override func push() async throws {
         let (active, auto, threshold, humidity, reported) = lock.withLock { (self.active, self.auto, self.threshold, self.humidity, self.reportedActive) }
         var commands: [Command] = []
+        // What each command sets, held from before the send.
+        var sets: [(key: String, value: Int)] = []
         if !active {
-            if reported != false { commands.append(Command(command: "turnOff")) }
+            if reported != false {
+                commands.append(Command(command: "turnOff"))
+                sets.append(("power", 0))
+            }
         } else {
             // 4.x never sends turnOn; the API has it, and setMode alone does not wake a humidifier that is off (or not
             // known to be on).
-            if reported != true { commands.append(Command(command: "turnOn")) }
+            if reported != true {
+                commands.append(Command(command: "turnOn"))
+                sets.append(("power", 1))
+            }
             if auto {
                 commands.append(Command(command: "setMode", parameter: "auto"))
+                sets.append(("auto", 1))
             } else if Double(threshold) != humidity.rounded() {
                 commands.append(Command(command: "setMode", parameter: "\(threshold)"))
+                sets += [("auto", 0), ("threshold", threshold)]
             }
         }
-        if try await send(commands) { lock.withLock { reportedActive = active } }
+        if try await sending(sets, { try await send(commands) }) { lock.withLock { reportedActive = active } }
     }
 }
 
@@ -117,9 +130,10 @@ final class FanAccessory: DeviceAccessory, @unchecked Sendable {
         showBattery(status, on: battery)
         if let charging = status["chargingStatus"]?.stringValue { battery.characteristic(.chargingState).value = .int(charging == "charging" ? 1 : 0) }
         var values = lock.withLock { reported ?? target }
-        if let power = (status["power"] ?? status["powerState"])?.stringValue { values.active = power.lowercased() == "on" }
-        if let speed = status["fanSpeed"].flatMap(number) { values.speed = Int(saturating: speed, in: 1...100) ?? values.speed }
-        if let swing = status["oscillation"]?.stringValue { values.swing = swing == "on" }
+        // What was sent lately stands against a status that does not show it yet.
+        if let power = (status["power"] ?? status["powerState"])?.stringValue { values.active = shown(power.lowercased() == "on", for: "power", webhook: webhook) }
+        if let speed = status["fanSpeed"].flatMap(number), let percent = Int(saturating: speed, in: 1...100) { values.speed = shown(percent, for: "speed", webhook: webhook) }
+        if let swing = status["oscillation"]?.stringValue { values.swing = shown(swing == "on", for: "oscillation", webhook: webhook) }
         lock.withLock {
             reported = values
             target = values
@@ -134,13 +148,24 @@ final class FanAccessory: DeviceAccessory, @unchecked Sendable {
     override func push() async throws {
         let (target, reported) = lock.withLock { (self.target, self.reported) }
         var commands: [Command] = []
-        if target.active != reported?.active { commands.append(Command(command: target.active ? "turnOn" : "turnOff")) }
+        // What each command sets, held from before the send.
+        var sets: [(key: String, value: Int)] = []
+        if target.active != reported?.active {
+            commands.append(Command(command: target.active ? "turnOn" : "turnOff"))
+            sets.append(("power", target.active ? 1 : 0))
+        }
         if target.active {
             // 4.x guards the speed on a change of oscillation; the speed's own change is meant.
-            if target.speed != reported?.speed, target.speed > 0 { commands.append(Command(command: "setWindSpeed", parameter: "\(min(target.speed, 100))")) }
-            if target.swing != reported?.swing { commands.append(Command(command: "setOscillation", parameter: target.swing ? "on" : "off")) }
+            if target.speed != reported?.speed, target.speed > 0 {
+                commands.append(Command(command: "setWindSpeed", parameter: "\(min(target.speed, 100))"))
+                sets.append(("speed", min(target.speed, 100)))
+            }
+            if target.swing != reported?.swing {
+                commands.append(Command(command: "setOscillation", parameter: target.swing ? "on" : "off"))
+                sets.append(("oscillation", target.swing ? 1 : 0))
+            }
         }
-        if try await send(commands) { lock.withLock { self.reported = target } }
+        if try await sending(sets, { try await send(commands) }) { lock.withLock { self.reported = target } }
     }
 }
 
@@ -183,7 +208,9 @@ final class AirPurifierAccessory: DeviceAccessory, @unchecked Sendable {
         super.init(info: info, link: link, debounce: debounce, logger: logger)
         adopt([purifier])
         purifier.characteristic(.active).onWrite(changesOnly: true) { [weak self] value in
-            try await self?.send([Command(command: value.intValue == 1 ? "turnOn" : "turnOff")])
+            guard let self else { return }
+            let on = value.intValue == 1
+            try await sending([("power", on ? 1 : 0)]) { try await send([Command(command: on ? "turnOn" : "turnOff")]) }
         }
         // The API's modes are not specified for speed and auto: kept, not sent.
         purifier.characteristic(.targetAirPurifierState).onWrite { _ in }
@@ -193,7 +220,8 @@ final class AirPurifierAccessory: DeviceAccessory, @unchecked Sendable {
 
     override func show(_ status: [String: JSONValue], webhook: Bool) {
         if let power = status["power"]?.stringValue {
-            let on = power.lowercased() == "on"
+            // What was sent lately stands against a status that does not show it yet.
+            let on = shown(power.lowercased() == "on", for: "power", webhook: webhook)
             purifier.characteristic(.active).value = .int(on ? 1 : 0)
             purifier.characteristic(.currentAirPurifierState).value = .int(on ? 2 : 0)
         }

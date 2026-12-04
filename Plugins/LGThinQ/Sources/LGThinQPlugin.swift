@@ -23,12 +23,19 @@ public actor LGThinQPlugin: HomeswiftPlugin {
         /// The MQTT client for ThinQ2 pushes, made per connection.
         public var mqtt: @Sendable (MQTTConfiguration) async throws -> any MQTTConnection
 
+        /// How long a value sent to LG stands against reads that do not show it yet, and the clock it is measured on.
+        public var writeHold: Duration
+        public var now: @Sendable () -> ContinuousClock.Instant
+
         public static let mqttClient: @Sendable (MQTTConfiguration) async throws -> any MQTTConnection = { MQTTClient($0) }
 
         public init(transport: any HTTPSending = URLSessionThinQTransport(),
-                    mqtt: @escaping @Sendable (MQTTConfiguration) async throws -> any MQTTConnection = Dependencies.mqttClient) {
+                    mqtt: @escaping @Sendable (MQTTConfiguration) async throws -> any MQTTConnection = Dependencies.mqttClient,
+                    writeHold: Duration = WriteHold<String, JSONValue>.cloud, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
             self.transport = transport
             self.mqtt = mqtt
+            self.writeHold = writeHold
+            self.now = now
         }
     }
 
@@ -50,7 +57,8 @@ public actor LGThinQPlugin: HomeswiftPlugin {
     }
 
     public func start() async throws {
-        let platform = await LGThinQPlatform(configuration: configuration, context: context, transport: dependencies.transport, mqtt: dependencies.mqtt)
+        let platform = await LGThinQPlatform(configuration: configuration, context: context, transport: dependencies.transport, mqtt: dependencies.mqtt,
+                                             writeHold: dependencies.writeHold, now: dependencies.now)
         platformInstance = platform
         await platform.start()
     }

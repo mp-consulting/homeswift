@@ -323,6 +323,137 @@ extension SwitchBotPluginTests {
         #expect(presses.withLockedValue { $0 } == 1)
     }
 
+    @Test func aSentValueStaysWhileStatusesDoNotShowIt() async throws {
+        let start = ContinuousClock.now, elapsed = NIOLockedValueBox(Duration.zero), log = LogRecorder()
+        let held = WriteHold<String, Int>(hold: WriteHold<String, Int>.cloud) { start + elapsed.withLockedValue { $0 } }
+        let info = DeviceInfo(id: "6055F92F0A1B", deviceID: "6055F92F0A1B-Plug Mini (US)", type: "Plug Mini (US)", name: "Desk Plug", options: DeviceOptions(), isRemote: false, firmware: "1")
+        let plug = SwitchAccessory(info: info, family: .plug, link: DeviceLink(send: { _ in true }, held: held), debounce: .zero, logger: log.logger)
+        let on = try #require(plug.control[.on])
+        plug.show(["power": "off"], webhook: false)
+        try await on.write(.bool(true))
+        // The cloud still says off: what was sent stands while the hold lasts.
+        elapsed.withLockedValue { $0 += .seconds(60) }
+        plug.show(["power": "off"], webhook: false)
+        #expect(on.value == .bool(true))
+        // Over: the status wins, and the log says the plug did not take it.
+        elapsed.withLockedValue { $0 += .seconds(31) }
+        plug.show(["power": "off"], webhook: false)
+        #expect(on.value == .bool(false))
+        #expect(log.contains("Plug Mini (US) Desk Plug: did not take power on, it still reports off", level: .warning))
+        // A status that shows it ends the hold: a change made elsewhere right after shows at once.
+        try await on.write(.bool(true))
+        plug.show(["power": "on"], webhook: false)
+        plug.show(["power": "off"], webhook: false)
+        #expect(on.value == .bool(false))
+
+        // A light's brightness and a lock's state, the same way.
+        let light = LightAccessory(
+            info: DeviceInfo(id: "A1B2C3D4E5F6", deviceID: "A1B2C3D4E5F6-Color Bulb", type: "Color Bulb", name: "Bulb", options: DeviceOptions(), isRemote: false, firmware: "1"),
+            link: DeviceLink(send: { _ in true }), debounce: .zero, logger: log.logger)
+        light.show(["power": "on", "brightness": 80], webhook: false)
+        try await light.lightbulb[.brightness]!.write(.int(30))
+        light.show(["power": "on", "brightness": 80], webhook: false)
+        #expect(light.lightbulb[.brightness]?.value == .int(30))
+        let lock = LockAccessory(
+            info: DeviceInfo(id: "F1E2D3C4B5A6", deviceID: "F1E2D3C4B5A6-Smart Lock", type: "Smart Lock", name: "Front", options: DeviceOptions(), isRemote: false, firmware: "1"),
+            link: DeviceLink(send: { _ in true }), debounce: .zero, logger: log.logger)
+        lock.show(["lockState": "locked"], webhook: false)
+        try await lock.mechanism[.lockTargetState]!.write(.int(0))
+        lock.show(["lockState": "locked"], webhook: false)
+        #expect(lock.mechanism[.lockTargetState]?.value == .int(0))
+    }
+
+    @Test func aLockShowsWhatItReportsWhileItsTargetIsHeld() async throws {
+        let sent = SentCommands()
+        let lock = LockAccessory(
+            info: DeviceInfo(id: "F1E2D3C4B5A6", deviceID: "F1E2D3C4B5A6-Smart Lock", type: "Smart Lock", name: "Front", options: DeviceOptions(), isRemote: false, firmware: "1"),
+            link: DeviceLink { sent.append($0); return true }, debounce: .zero, logger: testLogger)
+        lock.show(["lockState": "unlocked"], webhook: false)
+        try await lock.mechanism[.lockTargetState]!.write(.int(1))
+        #expect(sent.all == [Command(command: "lock")])
+        // The cloud still says unlocked: the target stays locked, but Home is never told the door is locked before the
+        // lock says so.
+        lock.show(["lockState": "unlocked"], webhook: false)
+        #expect(lock.mechanism[.lockTargetState]?.value == .int(1))
+        #expect(lock.mechanism[.lockCurrentState]?.value == .int(0))
+        // Jammed shows as jammed, the target still held.
+        lock.show(["lockState": "jammed"], webhook: false)
+        #expect(lock.mechanism[.lockCurrentState]?.value == .int(2) && lock.mechanism[.lockTargetState]?.value == .int(1))
+        lock.show(["lockState": "locked"], webhook: false)
+        #expect(lock.mechanism[.lockCurrentState]?.value == .int(1) && lock.mechanism[.lockTargetState]?.value == .int(1))
+    }
+
+    @Test func aWebhookEndsTheHold() async throws {
+        let start = ContinuousClock.now
+        let held = WriteHold<String, Int>(hold: WriteHold<String, Int>.cloud) { start }
+        let link = DeviceLink(send: { _ in true }, held: held)
+        let info = DeviceInfo(id: "6055F92F0A1B", deviceID: "6055F92F0A1B-Plug Mini (US)", type: "Plug Mini (US)", name: "Desk Plug", options: DeviceOptions(), isRemote: false, firmware: "1")
+        let plug = SwitchAccessory(info: info, family: .plug, link: link, debounce: .zero, logger: testLogger)
+        let on = try #require(plug.control[.on])
+        plug.show(["power": "off"], webhook: false)
+        try await on.write(.bool(true))
+        plug.show(["power": "off"], webhook: false)
+        #expect(on.value == .bool(true) && held.isHolding("power"))
+        // The plug's own webhook says off (turned off at the plug): it shows at once, and later statuses are not held.
+        plug.show(["power": "off"], webhook: true)
+        #expect(on.value == .bool(false) && !held.isHoldingAny)
+        plug.show(["power": "off"], webhook: false)
+        #expect(on.value == .bool(false))
+
+        // A lock's webhook the same way.
+        let lockHeld = WriteHold<String, Int>(hold: WriteHold<String, Int>.cloud) { start }
+        let lock = LockAccessory(
+            info: DeviceInfo(id: "F1E2D3C4B5A6", deviceID: "F1E2D3C4B5A6-Smart Lock", type: "Smart Lock", name: "Front", options: DeviceOptions(), isRemote: false, firmware: "1"),
+            link: DeviceLink(send: { _ in true }, held: lockHeld), debounce: .zero, logger: testLogger)
+        lock.show(["lockState": "locked"], webhook: false)
+        try await lock.mechanism[.lockTargetState]!.write(.int(0))
+        #expect(lockHeld.isHolding("state"))
+        lock.show(["lockState": "locked"], webhook: true)
+        #expect(lock.mechanism[.lockTargetState]?.value == .int(1) && !lockHeld.isHoldingAny)
+    }
+
+    @Test func aStatusLandingDuringASlowSendDoesNotUndoIt() async throws {
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        let started = NIOLockedValueBox(false)
+        let held = WriteHold<String, Int>(hold: WriteHold<String, Int>.cloud)
+        let info = DeviceInfo(id: "6055F92F0A1B", deviceID: "6055F92F0A1B-Plug Mini (US)", type: "Plug Mini (US)", name: "Desk Plug", options: DeviceOptions(), isRemote: false, firmware: "1")
+        let plug = SwitchAccessory(info: info, family: .plug, link: DeviceLink(send: { _ in
+            started.withLockedValue { $0 = true }
+            for await _ in gate { break }
+            return true
+        }, held: held), debounce: .zero, logger: testLogger)
+        let on = try #require(plug.control[.on])
+        plug.show(["power": "off"], webhook: false)
+        let writing = Task { try await on.write(.bool(true)) }
+        #expect(await eventually { started.withLockedValue { $0 } })
+        // The cloud's answer is on its way; a poll lands meanwhile, still saying off.
+        plug.show(["power": "off"], webhook: false)
+        #expect(on.value == .bool(true))
+        open.yield()
+        try await writing.value
+        plug.show(["power": "off"], webhook: false)
+        #expect(on.value == .bool(true) && held.isHolding("power"))
+    }
+
+    @Test func aPollAfterACommandDoesNotUndoIt() async throws {
+        statuses()
+        let host = try await environment.start()
+        let plugin = try #require(environment.plugin)
+        let id = "6055F92F0A1B-Plug Mini (US)"
+        #expect(await eventually { host.accessory(Self.plug)?.service(.outlet) != nil })
+        let on = try #require(host.accessory(Self.plug)?.service(.outlet)?[.on])
+        try await on.write(.bool(true))
+        #expect(environment.cloud.commands(to: "6055F92F0A1B") == [Command(command: "turnOn")])
+        // The cloud's status still says off.
+        _ = await plugin.poll(id)
+        #expect(on.value == .bool(true))
+        environment.holdShift.withLockedValue { $0 += .seconds(91) }
+        _ = await plugin.poll(id)
+        // Over (its warning is aSentValueStaysWhileStatusesDoNotShowIt's): the status wins.
+        #expect(on.value == .bool(false))
+        await host.stop()
+    }
+
     @Test func theWebhookSegmentMovesIntoTheVault() async throws {
         // An earlier build's plain file, in the instance's storage directory.
         let storage = environment.directory.appendingPathComponent("plugins/SwitchBot-SwitchBot")

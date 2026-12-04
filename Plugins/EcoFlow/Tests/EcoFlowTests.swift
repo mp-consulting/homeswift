@@ -41,7 +41,20 @@ actor FakeAPI: EcoFlowAPI {
         EcoFlowWrites.capabilities(device.model, route: .app)
     }
 
+    /// With `pausing`, a write waits for `resume` before the device answers: a slow send.
+    private(set) var pausing = false
+    private(set) var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func pause() { pausing = true }
+
+    func resume() {
+        pausing = false
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+
     func set(_ write: EcoFlowWrite, on device: EcoFlowDevice) async throws {
+        if pausing { await withCheckedContinuation { waiting.append($0) } }
         if refusing { throw EcoFlowWriteError.refused("test") }
         sent.append((device.id, write))
         // The light reports the mode it was set to, as a RIVER 3 Plus does (a refresh while a test runs would otherwise

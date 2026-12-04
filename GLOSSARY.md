@@ -119,6 +119,16 @@ packet to a silence, or the web UI's microphone, from the person starting it to 
 camera at a time from the web UI, and the camera's sound is muted for them meanwhile.
 _Avoid_: Intercom session, talk session
 
+**Write Hold**:
+The time a value the bridge sent to a device stands against reads that do not show it yet: a cloud answers with the old
+value for a while after a command. It starts when the command is sent, so a read that lands while it is on its way does
+not undo it, and runs 90 seconds from when the device took it. A read that shows the value ends it; one that still
+disagrees once it is over wins, and the log says the device did not take the change (`WriteHold`). The device's own
+report of a change, one known to be fresh (Daikin's WebSocket, a SwitchBot webhook, a Govee LAN or Bluetooth reply), ends it too;
+reports a cloud relays and can send late (LG ThinQ's and EcoFlow's MQTT, Govee's AWS, a Dolphin robot's shadow) are
+held like reads.
+_Avoid_: Grace period, optimistic state, settle (a light's short wait for its own reports)
+
 **Helper**:
 An accessory whose state the bridge derives from other accessories, such as a sensor crossing a threshold or the
 average of several. It has no device behind it.

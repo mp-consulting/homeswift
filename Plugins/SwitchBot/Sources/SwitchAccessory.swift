@@ -146,7 +146,7 @@ final class SwitchAccessory: DeviceAccessory, @unchecked Sendable {
         }
         if var on {
             let pressMode = lock.withLock { mode != "switch" }
-            if pressMode { on = false }
+            on = pressMode ? false : shown(on, for: "power", webhook: webhook)
             lock.withLock {
                 reported = on
                 target = on
@@ -174,7 +174,9 @@ final class SwitchAccessory: DeviceAccessory, @unchecked Sendable {
             control.characteristic(kind.written).revert(to: kind == .lock ? .int(1) : kind.written == .on ? .bool(false) : .int(kind == .garagedoor ? 1 : 0), after: .milliseconds(500))
             return
         }
-        if try await repeated([Command(command: on ? "turnOn" : "turnOff")]) { lock.withLock { reported = on } }
+        if try await sending([("power", on ? 1 : 0)], { try await repeated([Command(command: on ? "turnOn" : "turnOff")]) }) {
+            lock.withLock { reported = on }
+        }
     }
 
     /// The commands, sent `doublePress` times `pressInterval` apart (a Bot's options).

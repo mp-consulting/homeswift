@@ -9,6 +9,8 @@ struct DeviceEnvironment {
     let thinq: ThinQ
     let logger: Logger
     let settings: DeviceSettings
+    var writeHold: Duration = WriteHold<String, JSONValue>.cloud
+    var now: @Sendable () -> ContinuousClock.Instant = { .now }
 }
 
 /// One LG appliance in HomeKit, as the Homebridge plugin's `BaseDevice`: it builds its services from the
@@ -26,12 +28,16 @@ class BaseDevice {
     private(set) var services: [Service] = []
     /// The input a Television status board shows (its Active Identifier).
     var activeInput = 1
+    /// Snapshot values sent to LG, by key, that reads have not shown yet: LG's REST snapshot (and a full MQTT state)
+    /// lags behind a command, and showing it as it came turned a change made in HomeKit back at the next poll.
+    let heldWrites: WriteHold<String, JSONValue>
 
     required init(device: ThinQDevice, environment: DeviceEnvironment) {
         self.device = device
         thinq = environment.thinq
         logger = environment.logger
         config = environment.settings
+        heldWrites = WriteHold(hold: environment.writeHold, now: environment.now, matches: Self.matches)
     }
 
     var accessoryID: String { "\(Self.platformPrefix):\(device.id)" }
@@ -65,10 +71,107 @@ class BaseDevice {
     }
 
     /// A snapshot (or a delta of one) from the REST poll, MQTT or a ThinQ1 poll.
+    /// A value written lately that the snapshot does not show yet stays (`heldWrites`); keys the snapshot leaves out
+    /// (an MQTT delta) keep their value. MQTT pushes are held like polls: LG's cloud relays them, and one can carry
+    /// the state from before a command (`aLaggingStateDoesNotUndoACommand`).
     func update(_ snapshot: [String: JSONValue]) {
         logger.debug("[\(device.name)] Received snapshot: \(JSONValue.object(snapshot).text())")
-        device.snapshot = mergeSnapshot(device.snapshot, snapshot)
+        var merged = mergeSnapshot(device.snapshot, snapshot)
+        for key in heldWrites.keys.sorted() {
+            guard let read = Self.value(at: key, in: snapshot) else { continue }
+            switch heldWrites.reading(read, for: key) {
+            case .read: break
+            case .held(let written): merged = Self.setting(written, at: key, in: merged)
+            case .notTaken(let written, let read):
+                logger.warning("[\(device.name)] The device did not take a change: \(key) is still \(read.text()), not \(written.text())")
+            }
+        }
+        device.snapshot = merged
         updateAccessoryCharacteristic(device)
+    }
+
+    /// Whether a read shows a written snapshot value: LG says some values as text one time and as numbers another ("1"
+    /// shows a 1 written), and a unit rounds a setpoint to its own step (71.6 °F sent, 72 reported), so two numbers
+    /// less than 0.5 apart match.
+    nonisolated static func matches(_ written: JSONValue, _ read: JSONValue) -> Bool {
+        if written == read { return true }
+        guard let x = written.doubleValue ?? written.stringValue.flatMap(Double.init),
+              let y = read.doubleValue ?? read.stringValue.flatMap(Double.init) else { return false }
+        return abs(x - y) < 0.5
+    }
+
+    /// The value at a snapshot key: a flat key (`airState.operation`) as it is, else a dotted path into nested objects.
+    nonisolated static func value(at path: String, in snapshot: [String: JSONValue]) -> JSONValue? {
+        if let value = snapshot[path] { return value }
+        let keys = path.split(separator: ".").map(String.init)
+        guard keys.count > 1, var node = snapshot[keys[0]] else { return nil }
+        for key in keys.dropFirst() {
+            guard let next = node[key] else { return nil }
+            node = next
+        }
+        return node
+    }
+
+    /// The snapshot with `value` at `path`, as `updateSnapshotValue` sets it.
+    nonisolated static func setting(_ value: JSONValue, at path: String, in snapshot: [String: JSONValue]) -> [String: JSONValue] {
+        var snapshot = snapshot
+        let keys = path.split(separator: ".").map(String.init)
+        if snapshot[path] != nil || (keys.count > 1 && snapshot[keys[0]]?.objectValue == nil) {
+            snapshot[path] = value
+            return snapshot
+        }
+        func set(_ object: [String: JSONValue], _ keys: ArraySlice<String>) -> [String: JSONValue] {
+            var object = object
+            guard let first = keys.first else { return object }
+            if keys.count == 1 {
+                object[first] = value
+            } else {
+                object[first] = .object(set(object[first]?.objectValue ?? [:], keys.dropFirst()))
+            }
+            return object
+        }
+        return set(snapshot, keys[...])
+    }
+
+    /// Values LG took, at flat snapshot keys, shown at once. `sendHolding` holds them against reads that lag.
+    func setSnapshotValues(_ values: [String: JSONValue]) {
+        var snapshot = device.snapshot
+        for (key, value) in values { snapshot[key] = value }
+        device.snapshot = snapshot
+    }
+
+    private struct Refused: Error {}
+
+    /// Sends a command that sets `values` (snapshot keys), each held (`heldWrites`) from before it is sent, so a poll or
+    /// an MQTT push landing while it is on its way does not flip it back, and for the hold once LG answers. False from
+    /// `send` (LG refused it) or an error forgets them. The caller shows the values once LG took them.
+    func holding(_ values: [String: JSONValue], _ send: @escaping @Sendable @ThinQActor () async throws -> Bool) async throws -> Bool {
+        var chain: @Sendable () async throws -> Void = { guard try await send() else { throw Refused() } }
+        let held = heldWrites
+        for (key, value) in values.sorted(by: { $0.key < $1.key }) {
+            let inner = chain
+            chain = { try await held.sending(value, for: key) { try await inner() } }
+        }
+        do {
+            try await chain()
+            return true
+        } catch is Refused {
+            return false
+        }
+    }
+
+    /// Sends a command that sets `values` at flat snapshot keys, held from before it is sent (`holding`); the snapshot
+    /// takes them once LG took it.
+    func sendHolding(_ values: [String: JSONValue], _ send: @escaping @Sendable @ThinQActor () async throws -> Void) async throws {
+        _ = try await holding(values) { try await send(); return true }
+        setSnapshotValues(values)
+    }
+
+    /// As `sendHolding`, for a send that says whether LG took it: the snapshot takes the values only then.
+    func sendHoldingIfTaken(_ values: [String: JSONValue], _ send: @escaping @Sendable @ThinQActor () async throws -> Bool) async throws -> Bool {
+        guard try await holding(values, send) else { return false }
+        setSnapshotValues(values)
+        return true
     }
 
     /// Pushes the device's state to its characteristics. Subclasses override and call super first.
@@ -117,15 +220,18 @@ class BaseDevice {
         ["dataKey": .null, "dataValue": .null, "dataSetList": .object(list), "dataGetList": .null]
     }
 
-    /// `dataKey` and `dataValue`; on success the snapshot takes the value and the characteristics follow.
+    /// `dataKey` and `dataValue`; on success the snapshot takes the value and the characteristics follow. With
+    /// `updateSnapshot`, the value is held from before it is sent (`holding`).
     func setDeviceControl(_ dataKey: String, _ dataValue: JSONValue, updateSnapshot: Bool = true) async throws -> Bool {
-        let accepted: Bool
-        do {
-            accepted = try await thinq.deviceControl(device.id, values: ["dataKey": .string(dataKey), "dataValue": dataValue])
-        } catch {
-            logger.error("[\(device.name)] Failed to set \(dataKey): \(error)")
-            throw HAPStatusError(.serviceCommunicationFailure)
+        let send: @Sendable @ThinQActor () async throws -> Bool = { [self] in
+            do {
+                return try await thinq.deviceControl(device.id, values: ["dataKey": .string(dataKey), "dataValue": dataValue])
+            } catch {
+                logger.error("[\(device.name)] Failed to set \(dataKey): \(error)")
+                throw HAPStatusError(.serviceCommunicationFailure)
+            }
         }
+        let accepted = updateSnapshot ? try await holding([dataKey: dataValue], send) : try await send()
         if accepted, updateSnapshot {
             updateSnapshotValue(dataKey, dataValue)
             updateAccessoryCharacteristic(device)
@@ -140,24 +246,7 @@ class BaseDevice {
     /// Writes a value at a dotted path of the snapshot. Air devices key their snapshot by the whole dotted path
     /// at the root (`airState.operation`), so that flat key is written when it is the shape in use.
     func updateSnapshotValue(_ path: String, _ value: JSONValue) {
-        var snapshot = device.snapshot
-        let keys = path.split(separator: ".").map(String.init)
-        if snapshot[path] != nil || (keys.count > 1 && snapshot[keys[0]]?.objectValue == nil) {
-            snapshot[path] = value
-            device.snapshot = snapshot
-            return
-        }
-        func set(_ object: [String: JSONValue], _ keys: ArraySlice<String>) -> [String: JSONValue] {
-            var object = object
-            guard let first = keys.first else { return object }
-            if keys.count == 1 {
-                object[first] = value
-            } else {
-                object[first] = .object(set(object[first]?.objectValue ?? [:], keys.dropFirst()))
-            }
-            return object
-        }
-        device.snapshot = set(snapshot, keys[...])
+        device.snapshot = Self.setting(value, at: path, in: device.snapshot)
     }
 
     nonisolated static func communicationFailure() -> HAPStatusError { HAPStatusError(.serviceCommunicationFailure) }

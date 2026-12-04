@@ -118,6 +118,66 @@ struct ImouTests {
         await host.stop()
     }
 
+    /// Polls until `count` more have read the camera's switches.
+    func polls(_ count: Int) async -> Bool {
+        let cloud = environment.cloud, start = cloud.calls("deviceOnline").count
+        return await eventually { cloud.calls("deviceOnline").count >= start + count + 1 }
+    }
+
+    /// The cloud reads the old state for a while after a write: polls keep the written one until the hold is over, then
+    /// the cloud wins and that is said.
+    @Test func aStalePollKeepsTheWriteUntilTheHoldIsOver() async throws {
+        environment.cloud.addCamera()
+        let host = try await environment.start()
+        let accessory = try await garden(host)
+        let privacy = try #require(service(accessory, "privacy")).characteristic(.on)
+        let light = try #require(service(accessory, "spotlight")).characteristic(.on)
+        let detection = try #require(service(accessory, "motionDetection")).characteristic(.on)
+        try await privacy.write(true)
+        try await light.write(true)
+        try await detection.write(true)
+        environment.cloud.state.withLockedValue { state in
+            for type in ["closeCamera", "whiteLight", "mobileDetect", "motionDetect"] { state.statuses["TEST000CAM1:0:\(type)"] = false }
+        }
+        #expect(await polls(2))
+        #expect(privacy.value == true && light.value == true && detection.value == true)
+        environment.wait(.seconds(91))
+        #expect(await eventually { privacy.value == false && light.value == false && detection.value == false })
+        let lines = environment.log.lines.withLockedValue { $0 }
+        #expect(lines.contains { $0.contains("Garden: the camera did not take privacy on: the cloud still reads it off") })
+        #expect(lines.contains { $0.contains("Garden: the camera did not take light on: the cloud still reads it off") })
+        await host.stop()
+    }
+
+    @Test func aPollThatAgreesEndsTheHold() async throws {
+        environment.cloud.addCamera()
+        let host = try await environment.start()
+        let light = try #require(service(try await garden(host), "spotlight")).characteristic(.on)
+        try await light.write(true)
+        #expect(await polls(1))
+        // Turned off in the IMOU app right after: shown at the next poll.
+        environment.cloud.state.withLockedValue { $0.statuses["TEST000CAM1:0:whiteLight"] = false }
+        #expect(await eventually { light.value == false })
+        #expect(!environment.log.lines.withLockedValue { $0 }.contains { $0.contains("did not take") })
+        await host.stop()
+    }
+
+    /// A poll while the write waits for the cloud reads the old state: neither it nor a stale one after undoes the write.
+    @Test func aPollWhileTheWriteIsQueuedDoesNotUndoIt() async throws {
+        environment.cloud.addCamera()
+        let host = try await environment.start()
+        let light = try #require(service(try await garden(host), "spotlight")).characteristic(.on)
+        environment.cloud.state.withLockedValue { $0.holdSetStatus = true }
+        let write = Task { try await light.write(true) }
+        #expect(await polls(2))
+        environment.cloud.state.withLockedValue { $0.holdSetStatus = false }
+        try await write.value
+        environment.cloud.state.withLockedValue { $0.statuses["TEST000CAM1:0:whiteLight"] = false }
+        #expect(await polls(2))
+        #expect(light.value == true)
+        await host.stop()
+    }
+
     @Test func theSirenSoundsThenShowsOffAgain() async throws {
         environment.cloud.addCamera()
         let host = try await environment.start()

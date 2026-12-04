@@ -19,6 +19,46 @@ let testLogger: Logger = {
     return logger
 }()
 
+/// A logger that keeps what it is given, to check messages.
+final class LogRecorder: @unchecked Sendable {
+    let lines = NIOLockedValueBox<[(level: Logger.Level, message: String)]>([])
+
+    var logger: Logger {
+        var logger = Logger(label: "ring-test") { _ in Handler(recorder: self) }
+        logger.logLevel = .trace
+        return logger
+    }
+
+    func contains(_ text: String, level: Logger.Level? = nil) -> Bool {
+        lines.withLockedValue { $0.contains { $0.message.contains(text) && (level == nil || $0.level == level) } }
+    }
+
+    struct Handler: LogHandler {
+        let recorder: LogRecorder
+        var metadata: Logger.Metadata = [:]
+        var logLevel: Logger.Level = .trace
+        subscript(metadataKey key: String) -> Logger.Metadata.Value? {
+            get { metadata[key] }
+            set { metadata[key] = newValue }
+        }
+        func log(event: LogEvent) {
+            recorder.lines.withLockedValue { $0.append((event.level, event.message.description)) }
+        }
+        func log(level: Logger.Level, message: Logger.Message, metadata: Logger.Metadata?, source: String, file: String, function: String, line: UInt) {
+            recorder.lines.withLockedValue { $0.append((level, message.description)) }
+        }
+    }
+}
+
+/// A clock tests move by hand, from now.
+final class ManualInstant: Sendable {
+    private let start = ContinuousClock.now
+    private let elapsed = NIOLockedValueBox(Duration.zero)
+
+    var now: @Sendable () -> ContinuousClock.Instant { { [start, elapsed] in start + elapsed.withLockedValue { $0 } } }
+    func advance(_ duration: Duration) { elapsed.withLockedValue { $0 += duration } }
+}
+
 /// docs/clean-room/Ring.md's fixtures (8.3, 8.4), invented data.
 enum Fixtures {
     static let hardwareID = "11111111-2222-5333-8444-555555555555"
@@ -101,6 +141,8 @@ final class FakeRingCloud: HTTPSending {
         var oauth: (@Sendable (NetworkRequest) -> NetworkResponse)?
         /// Snapshots wait while this is set.
         var holdSnapshots = false
+        /// PUTs wait while this is set.
+        var holdPuts = false
     }
 
     let state = NIOLockedValueBox(State())
@@ -134,6 +176,9 @@ final class FakeRingCloud: HTTPSending {
         if url.contains("app-snaps.ring.com") {
             while state.withLockedValue({ $0.holdSnapshots }) { try await Task.sleep(for: .milliseconds(5)) }
             return NetworkResponse(status: 200, headers: [("x-time-millis", "1700000000000"), ("date", "Tue, 14 Nov 2023 22:13:20 GMT")], body: Fixtures.jpeg)
+        }
+        if request.method == "PUT" {
+            while state.withLockedValue({ $0.holdPuts }) { try await Task.sleep(for: .milliseconds(5)) }
         }
         if url.contains("mode/location/") { return json(#"{"mode":"home","readOnly":false}"#) }
         return json("{}")

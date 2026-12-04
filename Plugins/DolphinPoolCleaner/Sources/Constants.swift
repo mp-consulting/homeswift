@@ -1,5 +1,6 @@
 import Foundation
 import HomeswiftNetwork
+import HomeswiftPlugin
 
 /// The MyDolphin Plus cloud, with the values of the iOS app as the Homebridge plugin has them.
 enum Maytronics {
@@ -104,9 +105,11 @@ struct DolphinTiming: Sendable {
     var mqttConnectTimeout: Duration = .seconds(30)
     /// The shadow is read again this long after a command, once the robot has reacted.
     var stateRefreshDelay: Duration = .seconds(3)
-    /// After a command, switch updates are ignored this long: the robot needs the time to update its shadow
-    /// before the messages it pushes can be trusted again.
-    var commandGracePeriod: Duration = .seconds(15)
+    /// After a start or stop, a shadow that still shows the robot the other way is set aside this long (`WriteHold`):
+    /// AWS IoT answers with the old state for a while, longer while the robot initialises.
+    var commandHold: Duration = WriteHold<String, Bool>.cloud
+    /// The clock `commandHold` is measured on; tests move it.
+    var now: @Sendable () -> ContinuousClock.Instant = { .now }
     /// Discovery retries when the cloud is unreachable at startup: 30 s, doubled up to 10 min.
     var discoveryRetryBase: Duration = .seconds(30)
     var discoveryRetryMaximum: Duration = .seconds(600)
