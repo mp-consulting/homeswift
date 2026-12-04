@@ -488,7 +488,7 @@ final class IceMakerDevice: GoveeDevice {
         let newValue = value ? "on" : "off"
         guard newValue != cacheState else { return }
         do {
-            try await send(.ptReal(Catalog.iceMakerCodes[value ? "startMakingIce" : "cancel"]!))
+            try await send(.ptReal(Catalog.iceMakerCodes[value ? "startMakingIce" : "cancel"]!), holding: ("making", newValue))
             cacheState = newValue
             log("\(Lang.curState) [\(cacheState)]")
         } catch {
@@ -500,8 +500,7 @@ final class IceMakerDevice: GoveeDevice {
         guard let commands = update.commands else { return }
         Govee.processCommands(commands, [
             "19": { [unowned self] parts, _ in
-                let state = Govee.item(parts, 3) == "01" ? "on" : "off"
-                guard cacheState != state else { return }
+                guard let state = shown(Govee.item(parts, 3) == "01" ? "on" : "off", for: "making", from: update.source), cacheState != state else { return }
                 cacheState = state
                 self.update(service[.on], cacheState == "on")
                 log("\(Lang.curState) [\(cacheState)]")

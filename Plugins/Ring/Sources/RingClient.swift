@@ -32,6 +32,13 @@ struct RingTiming: Sendable {
     var levelDebounce: Duration = .milliseconds(500)
     /// After a camera light write, the written value is shown whatever a poll says.
     var lightOverride: Duration = .seconds(30)
+    /// After a switch write (in-home doorbell, chime snooze and nightlight), polls that do not show it yet are set aside
+    /// this long (`WriteHold`).
+    var writeHold: Duration = WriteHold<String, Bool>.cloud
+    /// The siren's hold: shorter than the siren sounds, as it turns itself off (RingCamera.show).
+    var sirenHold: Duration = .seconds(15)
+    /// The clock the holds are measured on; tests move it.
+    var now: @Sendable () -> ContinuousClock.Instant = { .now }
     var refreshThrottle: Duration = .milliseconds(500)
     var playSwitchReset: Duration = .seconds(1)
     var snapshotTimeout: Duration = .seconds(15)

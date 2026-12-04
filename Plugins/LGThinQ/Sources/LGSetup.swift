@@ -42,7 +42,8 @@ extension LGThinQPlugin {
         if let running {
             platform = running
         } else {
-            platform = await LGThinQPlatform(configuration: configuration, context: context, transport: dependencies.transport, mqtt: dependencies.mqtt)
+            platform = await LGThinQPlatform(configuration: configuration, context: context, transport: dependencies.transport, mqtt: dependencies.mqtt,
+                                             writeHold: dependencies.writeHold, now: dependencies.now)
         }
         let listing = await platform.isConfigured ? await platform.accountDevices() : nil
         if running == nil { await platform.stop() }

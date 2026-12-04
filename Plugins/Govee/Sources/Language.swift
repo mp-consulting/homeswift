@@ -24,6 +24,7 @@ enum Lang {
     static let cloudUnreachable = "Govee's cloud cannot be reached: the devices on the LAN and Bluetooth run, the account's others stay as they were until it answers"
     static let cloudBack = "Govee's cloud answers again, setting up again"
     static func setupRetry(_ seconds: Int) -> String { "setting up again in \(seconds) seconds" }
+    static func notTaken(_ field: String, _ written: String, _ read: String) -> String { "did not take \(field) [\(written)] and still reports [\(read)]" }
     static let curAirQual = "current air quality"
     static let curAmp = "current amperage"
     static let curBatt = "current battery"

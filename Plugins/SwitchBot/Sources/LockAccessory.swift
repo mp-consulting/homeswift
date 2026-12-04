@@ -42,7 +42,7 @@ final class LockAccessory: DeviceAccessory, @unchecked Sendable {
         if let state = status["lockState"]?.stringValue?.lowercased() {
             // Jammed shows as jammed (4.x shows it unlocked) and a lock that is not calibrated as unknown (Bluetooth's
             // lock info); the target stays where it was. Locking and unlocking (Bluetooth) show where it goes.
-            let (current, target): (Int, Int?) = switch state {
+            let (current, read): (Int, Int?) = switch state {
             case "locked": (1, 1)
             case "jammed": (2, nil)
             case "unknown": (3, nil)
@@ -50,6 +50,10 @@ final class LockAccessory: DeviceAccessory, @unchecked Sendable {
             case "unlocking": (1, 0)
             default: (0, 0)
             }
+            // A lock or unlock sent lately stays the target against a status that does not show it yet; the current state is
+            // always what the lock reports, so Home never shows it locked while it is not.
+            var target = read
+            if let read { target = shown(read, for: "state", webhook: webhook) { $0 == 1 ? "locked" : "unlocked" } }
             mechanism.characteristic(.lockCurrentState).value = .int(current)
             if let target {
                 lock.withLock {
@@ -73,6 +77,8 @@ final class LockAccessory: DeviceAccessory, @unchecked Sendable {
     override func push() async throws {
         let (target, reported) = lock.withLock { (self.target, self.reported) }
         guard target != reported else { return }
-        if try await send([Command(command: target == 1 ? "lock" : "unlock")]) { lock.withLock { self.reported = target } }
+        if try await sending([("state", target)], { try await send([Command(command: target == 1 ? "lock" : "unlock")]) }) {
+            lock.withLock { self.reported = target }
+        }
     }
 }

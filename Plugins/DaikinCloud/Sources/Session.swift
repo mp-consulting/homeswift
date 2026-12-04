@@ -28,6 +28,9 @@ actor DaikinSession {
         /// read or check (a failed one too): a HomeKit scene writing to an unplugged unit, or retries while the API
         /// fails, would otherwise spend the quota.
         var offlineRecheck: Duration = .seconds(60)
+        /// How long a write stands against reads that do not show it yet (`DaikinCloudDevice.writeHold`); a read follows
+        /// the hold, to tell whether the unit took it.
+        var writeHold: Duration = DaikinCloudDevice.defaultWriteHold
         /// The time `offlineRecheck` is measured on; tests move it.
         var now: @Sendable () -> Date = { Date() }
         /// Overrides the configured intervals; for tests, where a minute is long.
@@ -80,6 +83,8 @@ actor DaikinSession {
 
     private var pollTask: Task<Void, Never>?
     private var forceTask: Task<Void, Never>?
+    /// The read that follows a write the cloud did not show yet (`writesRead`).
+    private var writeCheckTask: Task<Void, Never>?
     private var discoveryTask: Task<Void, Never>?
     private var nextDiscoveryRetry: Duration
     private var discoveryRetried = false
@@ -270,15 +275,16 @@ actor DaikinSession {
         for raw in raws {
             let id = raw["id"]?.stringValue ?? ""
             if let existing = devices.first(where: { $0.id == id }) {
-                existing.update(raw: raw)
+                let outcome = existing.update(raw: raw)
                 updated.append(existing)
                 deviceChanged(id)
+                writesRead(outcome, device: existing)
             } else {
-                updated.append(DaikinCloudDevice(raw, api: api) { [weak self] in await self?.recheckOffline() })
+                updated.append(makeDevice(raw))
             }
         }
         devices = updated
-        lastFetched = Date()
+        lastFetched = timing.now()
         await recordConsumption(updated)
         return updated
     }
@@ -375,6 +381,33 @@ actor DaikinSession {
                 logger.debug("[Platform] Device JSON: \(DaikinCloudDevice.masked(device.raw).text(pretty: true))")
             }
         }
+    }
+
+    private func makeDevice(_ raw: JSONValue) -> DaikinCloudDevice {
+        DaikinCloudDevice(raw, api: api, recheck: { [weak self] in await self?.recheckOffline() }, writeHold: timing.writeHold, now: timing.now)
+    }
+
+    /// After a read: a write the unit never took is said, and a write the read did not show yet is checked again once
+    /// its hold is over (one read for every unit, at most one waiting), as polls are an hour apart while the WebSocket is up.
+    private func writesRead(_ outcome: DaikinCloudDevice.ReadOutcome, device: DaikinCloudDevice) {
+        let name = DaikinAccessory.displayName(device)
+        for write in outcome.notApplied {
+            logger.warning("[\(name)] The unit did not take a change: \(write.dataPoint)\(write.path ?? "") is still not \(write.value.text()) after \(Int(timing.writeHold / .seconds(1))) seconds")
+        }
+        guard let newest = outcome.kept.map(\.at).max(), !shuttingDown, writeCheckTask == nil else { return }
+        if let remainingDay, remainingDay <= Self.lowQuotaThreshold { return }
+        let wait = timing.writeHold - .milliseconds(Int(timing.now().timeIntervalSince(newest) * 1000)) + .seconds(1)
+        logger.debug("[API Syncing] \(name): the cloud does not show a recent write yet, checking again in \(Int(wait / .seconds(1))) seconds")
+        let clock = timing.clock
+        writeCheckTask = Task { [weak self] in
+            guard (try? await clock.sleep(max(wait, .zero))) != nil, !Task.isCancelled else { return }
+            await self?.writeCheckFired()
+        }
+    }
+
+    private func writeCheckFired() async {
+        writeCheckTask = nil
+        await updateDevices()
     }
 
     /// A device's data changed: its accessory follows, rebuilt when RotationSpeed must change shape.
@@ -543,7 +576,7 @@ actor DaikinSession {
             // A reconnection catches up on what changed meanwhile, at most one poll per `reconnectCatchUp`; the
             // first connection stretches polling.
             guard isReconnect else { return schedulePoll() }
-            let sinceFetch = lastFetched.map { Duration.milliseconds(Int64(Date().timeIntervalSince($0) * 1000)) } ?? timing.reconnectCatchUp
+            let sinceFetch = lastFetched.map { Duration.milliseconds(Int64(timing.now().timeIntervalSince($0) * 1000)) } ?? timing.reconnectCatchUp
             if sinceFetch >= timing.reconnectCatchUp { await pollNow() } else { schedulePoll(after: timing.reconnectCatchUp - sinceFetch) }
         case .disconnected(_, _, let reconnecting):
             webSocketConnected = false
@@ -639,6 +672,8 @@ actor DaikinSession {
         discoveryTask = nil
         forceTask?.cancel()
         forceTask = nil
+        writeCheckTask?.cancel()
+        writeCheckTask = nil
         rateLimitWriteTask?.cancel()
         rateLimitWriteTask = nil
         flushRateLimit()

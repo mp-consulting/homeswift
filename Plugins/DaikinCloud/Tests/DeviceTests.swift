@@ -54,6 +54,57 @@ import Testing
         #expect(dx4.data(cc, "newThing") == DataPoint(object: ["value": 1, "settable": false]))
     }
 
+    /// A read that does not show a recent write keeps the written value; once the hold is over the read wins, and a
+    /// WebSocket push, the unit's own report, ends the hold at once.
+    @Test func recentWritesStandAgainstStaleReads() async throws {
+        let now = NIOLockedValueBox(Date())
+        let dx4 = DaikinCloudDevice(Fixture.json("dx4Airco"), api: api, writeHold: .seconds(90), now: { now.withLockedValue { $0 } })
+        let stale = Fixture.json("dx4Airco")
+        #expect(dx4.data(cc, "onOffMode").string == "on")
+        try await dx4.setData(cc, "onOffMode", "off")
+
+        now.withLockedValue { $0 += 30 }
+        var outcome = dx4.update(raw: stale)
+        #expect(dx4.data(cc, "onOffMode").string == "off")
+        #expect(outcome.kept.map(\.dataPoint) == ["onOffMode"])
+        #expect(outcome.notApplied.isEmpty)
+
+        now.withLockedValue { $0 += 61 }
+        outcome = dx4.update(raw: stale)
+        #expect(dx4.data(cc, "onOffMode").string == "on")
+        #expect(outcome.kept.isEmpty)
+        #expect(outcome.notApplied.map(\.value) == ["off"])
+        // Said once: the write is forgotten.
+        #expect(dx4.update(raw: stale) == DaikinCloudDevice.ReadOutcome())
+
+        try await dx4.setData(cc, "onOffMode", "off")
+        dx4.apply(WebSocketDeviceUpdate(deviceID: dx4.id, embeddedID: cc, managementPointID: nil, characteristicName: "onOffMode", data: ["name": "onOffMode", "value": "on"]))
+        #expect(dx4.update(raw: stale) == DaikinCloudDevice.ReadOutcome())
+        #expect(dx4.data(cc, "onOffMode").string == "on")
+    }
+
+    @Test func aReadDuringTheWriteDoesNotUndoIt() async throws {
+        let dx4 = device()
+        let stale = Fixture.json("dx4Airco")
+        api.next { _ in
+            // Polled while the request is still queued or retried.
+            dx4.update(raw: stale)
+            #expect(dx4.data(cc, "onOffMode").string == "off")
+        }
+        try await dx4.setData(cc, "onOffMode", "off")
+        #expect(dx4.data(cc, "onOffMode").string == "off")
+        #expect(dx4.update(raw: stale).kept.map(\.dataPoint) == ["onOffMode"])
+    }
+
+    @Test func aFailedWriteIsNotHeld() async throws {
+        let dx4 = device()
+        struct Refused: Error {}
+        api.next { _ in throw Refused() }
+        await #expect(throws: Refused.self) { try await dx4.setData(cc, "onOffMode", "off") }
+        #expect(dx4.update(raw: Fixture.json("dx4Airco")) == DaikinCloudDevice.ReadOutcome())
+        #expect(dx4.data(cc, "onOffMode").string == "on")
+    }
+
     @Test func writesShowAtOnce() async throws {
         let dx4 = device()
         #expect(dx4.data(cc, "fanControl", "/operationModes/heating/fanSpeed/currentMode").value == "fixed")

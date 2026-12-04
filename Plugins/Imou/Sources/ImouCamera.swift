@@ -33,6 +33,10 @@ actor ImouCamera {
         var snapshotWait: Double = 3
         var wakeWait: Double = 4
         var dormantRetryWait: Double = 5
+        /// How long a poll that disagrees with a switch written leaves the written state in place (`shown(_:for:)`); not scaled.
+        var writeHold: Duration = WriteHold<String, Bool>.cloud
+        /// The clock `writeHold` is measured on; tests move it.
+        var now: @Sendable () -> ContinuousClock.Instant = { .now }
 
         func duration(_ seconds: Double) -> Duration { .milliseconds(Int((seconds * 1000 * scale).rounded())) }
     }
@@ -132,6 +136,12 @@ actor ImouCamera {
     private var ptzMove: (move: ImouPTZMove, until: ContinuousClock.Instant)?
     /// Lets the last of quick successive writes to a switch through: those it overtook while queued are never sent.
     private let writes = LatestCallGuard(delay: .zero)
+    /// The switches written (by `write`'s key), from when they are queued until a poll shows them: the cloud answers
+    /// with the old state for a while, longer for a camera waking up, and taking it would undo the write.
+    private let held: WriteHold<String, Bool>
+    /// The night vision mode written, held as `held` holds the switches: the mode itself, not whether it is on, so a
+    /// stale poll in another mode that is not off does not pass for the new one.
+    private let heldMode: WriteHold<String, String>
     private var snapshot: (data: Data, at: ContinuousClock.Instant, cloud: Bool)?
     private var fetching: Task<Data, any Error>?
     private var lastCloudSnapshot: ContinuousClock.Instant?
@@ -164,6 +174,8 @@ actor ImouCamera {
         self.streamID = streamID
         self.timing = timing
         self.log = log
+        held = WriteHold(hold: timing.writeHold, now: timing.now)
+        heldMode = WriteHold(hold: timing.writeHold, now: timing.now) { $0.caseInsensitiveCompare($1) == .orderedSame }
         let motion = Service(.motionSensor, name: name, optional: [.statusActive])
         motion.characteristic(.statusActive).value = .bool(true)
         let cloudControls = cloud != nil
@@ -215,7 +227,7 @@ actor ImouCamera {
         let multiChannel = multiChannel
         services.siren?.characteristic(.on).onWrite { [weak self] value in
             let on = value.boolValue ?? false
-            try await self?.write("siren", on) { cloud, device, channel, on in
+            try await self?.write("siren", on, held: false) { cloud, device, channel, on in
                 try await cloud.siren(device, channel: channel, multiChannel: multiChannel, on)
             }
             await self?.sirenWritten(on)
@@ -292,26 +304,45 @@ actor ImouCamera {
     }
 
     /// Sends a write, one at a time per device; false when a later write to the same switch overtook it, so it was not sent.
+    /// The state written is `held` against polls from now, while it waits in the queue too, and forgotten if it fails.
     @discardableResult
-    private func write(_ key: String, _ on: Bool, _ send: @escaping @Sendable (ImouCloud, String, String, Bool) async throws -> Void) async throws -> Bool {
+    private func write(
+        _ key: String, _ on: Bool, held hold: Bool = true, _ send: @escaping @Sendable (ImouCloud, String, String, Bool) async throws -> Void
+    ) async throws -> Bool {
         guard let cloud else { throw HAPStatusError(.serviceCommunicationFailure) }
         let device = deviceID, channel = channel.id
         let sleeping = online == .sleeping
         let retryWait = timing.duration(timing.dormantRetryWait)
-        do {
-            return try await sendLatest(key) {
-                do {
-                    try await send(cloud, device, channel, on)
-                } catch let error as ImouError where sleeping && error.isDormant {
-                    // A sleeping camera: once more, after it had time to wake (section 7.4).
-                    try await Task.sleep(for: retryWait)
-                    try await send(cloud, device, channel, on)
-                }
+        let latest: @Sendable () async throws -> Void = {
+            do {
+                try await send(cloud, device, channel, on)
+            } catch let error as ImouError where sleeping && error.isDormant {
+                // A sleeping camera: once more, after it had time to wake (section 7.4).
+                try await Task.sleep(for: retryWait)
+                try await send(cloud, device, channel, on)
             }
+        }
+        do {
+            guard hold else { return try await sendLatest(key, latest) }
+            return try await held.sending(on, for: key) { @Sendable in try await self.sendLatest(key, latest) }
         } catch {
             log.warning("\(name): could not change the camera: \(error)")
             throw HAPStatusError(.serviceCommunicationFailure, reason: "\(error)")
         }
+    }
+
+    /// What a poll's `on` for `key` shows: nil while a write it does not show yet stands (the characteristic has it, or
+    /// gets it once the write is sent, and a failed one is not shown); the poll once the hold is over, with a warning
+    /// that the camera did not take the write.
+    private func shown(_ on: Bool, for key: String) -> Bool? {
+        shown(on, for: key, in: held) { $0 ? "on" : "off" }
+    }
+
+    private func shown<Value>(_ read: Value, for key: String, in hold: WriteHold<String, Value>, _ text: (Value) -> String) -> Value? {
+        let shown = hold.shown(read, for: key) { written, read in
+            log.warning("\(name): the camera did not take \(key) \(text(written)): the cloud still reads it \(text(read))")
+        }
+        return hold.isHolding(key) ? nil : shown
     }
 
     /// Runs `send` in the device's queue unless a later write to `key` came in while it waited (only that one is sent);
@@ -361,10 +392,10 @@ actor ImouCamera {
         if local == nil { accessory?.isUnavailable = !reachable }
         guard state == .online, let cloud else { return }
         if services.privacy != nil || cameraActive != nil, let on = try? await cloud.cameraStatus(deviceID, channel: channel.id, "closeCamera", polling: true) {
-            privacyChanged(on)
+            if let on = shown(on, for: "privacy") { privacyChanged(on) }
         }
         if let light = services.light, let on = try? await cloud.cameraStatus(deviceID, channel: channel.id, "whiteLight", polling: true) {
-            set(light.characteristic(.on), .bool(on))
+            if let on = shown(on, for: "light") { set(light.characteristic(.on), .bool(on)) }
         }
         if let detection = services.motionDetection {
             await read(.motionDetection, into: detection.characteristic(.on))
@@ -380,7 +411,7 @@ actor ImouCamera {
             do {
                 let read = try await cloud.nightVision(deviceID, channel: channel.id)
                 nightVisionModes = read.modes
-                if let mode = read.mode {
+                if let mode = read.mode, let mode = shown(mode, for: "nightVision", in: heldMode, { $0 }) {
                     nightVisionMode = mode
                     set(nightVision.characteristic(.on), .bool(mode.lowercased() != "off"))
                 }
@@ -422,11 +453,8 @@ actor ImouCamera {
                 answers.append(nil)
             }
         }
-        if answers.contains(true) {
-            set(characteristic, true)
-        } else if !answers.isEmpty, answers.allSatisfy({ $0 == false }) {
-            set(characteristic, false)
-        }
+        let on: Bool? = answers.contains(true) ? true : !answers.isEmpty && answers.allSatisfy({ $0 == false }) ? false : nil
+        if let on, let shown = shown(on, for: spec.subtype) { set(characteristic, .bool(shown)) }
     }
 
     private func lacks(_ type: String) {
@@ -490,7 +518,10 @@ actor ImouCamera {
             throw ActionRefused(description: "\(name)'s modes are \(nightVisionModes.joined(separator: ", "))")
         }
         let device = deviceID, channel = channel.id
-        guard try await sendLatest("nightVision", { try await cloud.setNightVision(device, channel: channel, mode: mode) }) else { return }
+        let sent = try await heldMode.sending(mode, for: "nightVision") { @Sendable in
+            try await self.sendLatest("nightVision") { try await cloud.setNightVision(device, channel: channel, mode: mode) }
+        }
+        guard sent else { return }
         nightVisionMode = mode
         if let service = services.nightVision { set(service.characteristic(.on), .bool(mode != "Off")) }
     }

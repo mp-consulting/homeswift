@@ -294,6 +294,8 @@ final class LightDevice: GoveeDevice {
                 }
                 return
             }
+            // What the light has now: a report of the old value after the hold is a change.
+            cacheBrightRaw = value
             if cacheBright != value {
                 cacheBright = value
                 log("\(Lang.curBright) [\(value)%]")

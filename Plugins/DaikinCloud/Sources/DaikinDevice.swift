@@ -56,6 +56,30 @@ final class DaikinCloudDevice: @unchecked Sendable {
     /// Reads the device from the cloud again: a write to a device last seen offline asks first, since only a
     /// poll (hourly while the WebSocket pushes) brings `isCloudConnectionUp` back.
     private let recheck: @Sendable () async -> Void
+    /// How long a read that disagrees with a write leaves the written value in place: Onecta answers reads with the
+    /// old value for a while after a write, longer for a unit that has just come back online.
+    let writeHold: Duration
+    /// The time `writeHold` is measured on; tests move it.
+    private let now: @Sendable () -> Date
+
+    /// A write the cloud has not shown back yet.
+    struct RecentWrite: Sendable, Equatable {
+        var managementPointID: String
+        var dataPoint: String
+        var path: String?
+        var value: JSONValue
+        var at: Date
+        /// The `setData` call that wrote it: only that call's end restarts or drops it.
+        var sequence = 0
+    }
+
+    /// What a read did to the writes the cloud had not shown back yet.
+    struct ReadOutcome: Sendable, Equatable {
+        /// Written values the read disagreed with, kept because the write is recent.
+        var kept: [RecentWrite] = []
+        /// Written values a read still disagreed with once the hold was over: the unit did not take them.
+        var notApplied: [RecentWrite] = []
+    }
 
     private struct State {
         var raw: JSONValue
@@ -64,11 +88,18 @@ final class DaikinCloudDevice: @unchecked Sendable {
         var writeSequence = 0
         /// The newest write applied locally, by target: an older one finishing later must not undo it.
         var appliedWrites: [String: Int] = [:]
+        /// Writes by target, until a read shows them back or the hold is over.
+        var recentWrites: [String: RecentWrite] = [:]
     }
 
-    init(_ raw: JSONValue, api: any DaikinDeviceWriting, recheck: @escaping @Sendable () async -> Void = {}) {
+    static let defaultWriteHold: Duration = .seconds(90)
+
+    init(_ raw: JSONValue, api: any DaikinDeviceWriting, recheck: @escaping @Sendable () async -> Void = {}, writeHold: Duration = defaultWriteHold,
+         now: @escaping @Sendable () -> Date = { Date() }) {
         state = NIOLockedValueBox(State(raw: raw))
         self.api = api
+        self.writeHold = writeHold
+        self.now = now
         self.recheck = recheck
     }
 
@@ -171,15 +202,31 @@ final class DaikinCloudDevice: @unchecked Sendable {
     func setData(_ managementPointID: String, _ dataPoint: String, _ value: JSONValue, path: String? = nil) async throws {
         try await ensureOnline()
         let target = "\(managementPointID)|\(dataPoint)|\(path ?? "")"
+        // The hold starts before the request: a poll that lands while it is queued or retried must not undo it.
+        let started = now()
         let sequence = state.withLockedValue { state in
             state.writeSequence += 1
+            state.recentWrites[target] = RecentWrite(
+                managementPointID: managementPointID, dataPoint: dataPoint, path: path, value: value, at: started, sequence: state.writeSequence)
             return state.writeSequence
         }
-        let sent = try await api.updateDevice(id, embeddedID: managementPointID, dataPoint: dataPoint, value: value, path: path)
+        let sent: JSONValue
+        do {
+            sent = try await api.updateDevice(id, embeddedID: managementPointID, dataPoint: dataPoint, value: value, path: path)
+        } catch {
+            state.withLockedValue { state in
+                if state.recentWrites[target]?.sequence == sequence { state.recentWrites[target] = nil }
+            }
+            throw error
+        }
+        let at = now()
         state.withLockedValue { state in
             guard sequence > state.appliedWrites[target, default: 0] else { return }
             state.appliedWrites[target] = sequence
             state.raw = Self.writing(sent, into: state.raw, managementPointID, dataPoint, path)
+            // The hold runs again from when the cloud took it.
+            state.recentWrites[target] = RecentWrite(
+                managementPointID: managementPointID, dataPoint: dataPoint, path: path, value: sent, at: at, sequence: sequence)
             state.lastUpdated = Date()
         }
     }
@@ -229,11 +276,30 @@ final class DaikinCloudDevice: @unchecked Sendable {
 
     // MARK: Updates from the cloud
 
-    /// The data of a fresh poll.
-    func update(raw: JSONValue) {
-        state.withLockedValue { state in
+    /// The data of a fresh poll. A value written less than `writeHold` ago that the read does not show yet stays: the
+    /// cloud answers with the old one for a while, and taking it would undo the write in HomeKit (a scene turning a
+    /// unit on, shown off half a minute later). Once the hold is over, the read wins.
+    @discardableResult
+    func update(raw: JSONValue) -> ReadOutcome {
+        let now = now(), hold = Double(writeHold.components.seconds) + Double(writeHold.components.attoseconds) / 1e18
+        return state.withLockedValue { state in
+            var outcome = ReadOutcome()
+            var raw = raw
+            for (target, write) in state.recentWrites.sorted(by: { $0.key < $1.key }) {
+                let read = Self.data(in: raw, write.managementPointID, write.dataPoint, write.path).value
+                if read == write.value {
+                    state.recentWrites[target] = nil
+                } else if now.timeIntervalSince(write.at) < hold {
+                    raw = Self.writing(write.value, into: raw, write.managementPointID, write.dataPoint, write.path)
+                    outcome.kept.append(write)
+                } else {
+                    state.recentWrites[target] = nil
+                    outcome.notApplied.append(write)
+                }
+            }
             state.raw = raw
             state.lastUpdated = Date()
+            return outcome
         }
     }
 
@@ -242,6 +308,8 @@ final class DaikinCloudDevice: @unchecked Sendable {
     func apply(_ update: WebSocketDeviceUpdate) {
         state.withLockedValue { state in
             guard Self.managementPoint(update.embeddedID, in: state.raw) != nil else { return }
+            // A push is the unit's own report, not a stale read: it ends the hold on what it carries.
+            state.recentWrites = state.recentWrites.filter { $0.value.managementPointID != update.embeddedID || $0.value.dataPoint != update.characteristicName }
             state.raw = Self.updatingManagementPoint(update.embeddedID, in: state.raw) { point in
                 var characteristic = point[update.characteristicName]?.objectValue ?? [:]
                 let data = update.data

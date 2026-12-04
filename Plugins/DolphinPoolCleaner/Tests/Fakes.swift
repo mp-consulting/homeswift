@@ -70,7 +70,7 @@ extension DolphinTiming {
         shadowTimeout: .seconds(5), minimumRequestInterval: .milliseconds(5),
         pollRetry: RetryPolicy(attempts: 3, baseDelay: .milliseconds(10)), commandRetry: RetryPolicy(attempts: 2, baseDelay: .milliseconds(10)),
         maximumRetryDelay: .milliseconds(50), retryJitter: .milliseconds(2), throttleLogInterval: .seconds(600), mqttConnectTimeout: .seconds(5),
-        stateRefreshDelay: .milliseconds(60), commandGracePeriod: .seconds(15), discoveryRetryBase: .milliseconds(150), discoveryRetryMaximum: .seconds(2))
+        stateRefreshDelay: .milliseconds(60), discoveryRetryBase: .milliseconds(150), discoveryRetryMaximum: .seconds(2))
 
     /// `fast` with short timeouts, for the tests that wait for one.
     static var timesOut: DolphinTiming {

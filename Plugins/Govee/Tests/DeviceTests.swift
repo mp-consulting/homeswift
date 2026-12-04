@@ -24,6 +24,8 @@ final class DeviceHarness: @unchecked Sendable {
     }
     let store: DeviceStore
     var device: GoveeDevice!
+    /// The time the handler's write hold is measured on: it moves only with `wait`.
+    private let elapsed = NIOLockedValueBox(Duration.zero)
 
     @GoveeActor
     init(
@@ -43,6 +45,8 @@ final class DeviceHarness: @unchecked Sendable {
             logger: logger, deviceLogging: true, debugLogging: false, cached: nil, store: store, historyDirectory: nil, adaptiveLighting: adaptiveLighting)
         environment.temperatureSourceFirstRead = .milliseconds(50)
         environment.stateDelay = stateDelay ?? {}
+        let start = ContinuousClock.now
+        environment.now = { [elapsed] in start + elapsed.withLockedValue { $0 } }
         device = GoveeDevice.make(model: model, environment: environment)
         device.configure()
     }
@@ -53,7 +57,10 @@ final class DeviceHarness: @unchecked Sendable {
         device.services.first { $0.type.uuid == type.uuid && (subtype == nil || $0.subtype == subtype) }
     }
 
-    @GoveeActor func update(_ update: DeviceUpdate) async { await device.externalUpdate(update) }
+    @GoveeActor func update(_ update: DeviceUpdate) async { await device.receive(update) }
+
+    /// Moves the handler's clock on.
+    func wait(_ duration: Duration) { elapsed.withLockedValue { $0 += duration } }
 
     /// Writes as HomeKit would: the handler, then the value.
     func write(_ characteristic: Characteristic?, _ value: HAPValue) async throws {
@@ -619,6 +626,129 @@ final class AdaptiveLightingProbe: @unchecked Sendable {
             adaptiveLighting: nil)
         #expect(await GoveeDevice.make(model: "HZZZZ", environment: environment) == nil)
         #expect(await GoveeDevice.make(model: "H1162", environment: environment) is TemplateDevice)
+    }
+}
+
+/// A report that still shows the old power or brightness after a write: the cloud answers with it for a while.
+@Suite struct StaleReportTests {
+    @Test func aStaleReportKeepsTheWriteUntilTheHoldIsOver() async throws {
+        let recorder = LogRecorder()
+        let harness = await DeviceHarness(model: "H6008", logger: recorder.logger)
+        let light = try #require(await harness.service(.lightbulb))
+        await harness.update(update {
+            $0.state = "on"
+            $0.brightness = 30
+        })
+        try await harness.write(light[.brightness], 60)
+        try await harness.write(light[.on], false)
+        try await harness.write(light[.on], true)
+        #expect(harness.sent.items == [.brightness(60), .state(false), .state(true)])
+        harness.wait(.seconds(30))
+        await harness.update(update {
+            $0.state = "off"
+            $0.brightness = 30
+        })
+        #expect(light[.on]?.value == .bool(true))
+        #expect(light[.brightness]?.value == .int(60))
+        harness.wait(.seconds(61))
+        await harness.update(update {
+            $0.state = "off"
+            $0.brightness = 30
+        })
+        #expect(light[.on]?.value == .bool(false))
+        #expect(light[.brightness]?.value == .int(30))
+        #expect(recorder.contains("[Test] did not take state [on] and still reports [off]."))
+        #expect(recorder.contains("[Test] did not take brightness [60] and still reports [30]."))
+    }
+
+    @Test func aReportThatAgreesEndsTheHold() async throws {
+        let recorder = LogRecorder()
+        let harness = await DeviceHarness(model: "H6008", logger: recorder.logger)
+        let light = try #require(await harness.service(.lightbulb))
+        try await harness.write(light[.on], true)
+        await harness.update(update { $0.state = "on" })
+        // Turned off at the device right after: shown at once.
+        await harness.update(update { $0.state = "off" })
+        #expect(light[.on]?.value == .bool(false))
+        #expect(!recorder.contains("did not take"))
+    }
+
+    /// A light reports brightness 0 while off: a stale "off" after turning it on says nothing of its brightness.
+    @Test func aStaleOffReportKeepsTheBrightnessOfALightTurnedOn() async throws {
+        let harness = await DeviceHarness(model: "H6008")
+        let light = try #require(await harness.service(.lightbulb))
+        await harness.update(update {
+            $0.state = "off"
+            $0.brightness = 60
+        })
+        try await harness.write(light[.on], true)
+        await harness.update(update {
+            $0.state = "off"
+            $0.brightness = 0
+        })
+        #expect(light[.on]?.value == .bool(true))
+        #expect(light[.brightness]?.value == .int(60))
+    }
+
+    /// A LAN report comes from the device itself: it ends the hold and stands, where AWS's would be set aside.
+    @Test func aLANReportEndsTheHold() async throws {
+        let recorder = LogRecorder()
+        let harness = await DeviceHarness(model: "H6008", logger: recorder.logger)
+        let light = try #require(await harness.service(.lightbulb))
+        try await harness.write(light[.on], true)
+        #expect(await harness.device.writes.isHolding("state"))
+        var report = DeviceUpdate(source: .lan)
+        report.state = "off"
+        await harness.update(report)
+        #expect(light[.on]?.value == .bool(false))
+        #expect(await !harness.device.writes.isHolding("state"))
+        harness.wait(.seconds(91))
+        await harness.update(update { $0.state = "off" })
+        #expect(!recorder.contains("did not take"))
+    }
+
+    @Test func aFailedWriteHoldsNothing() async throws {
+        let harness = await DeviceHarness(model: "H5080")
+        let plug = try #require(await harness.service(.switch))
+        harness.failing = true
+        await #expect(throws: HAPStatusError.self) { try await harness.write(plug[.on], true) }
+        await harness.update(update { $0.state = "on" })
+        await harness.update(update { $0.state = "off" })
+        #expect(plug[.on]?.value == .bool(false))
+    }
+
+    /// Switches, plugs, heaters (a `ptReal` power code), humidifiers and purifiers keep their power the same way.
+    @Test(arguments: [
+        ("H5080", ServiceType.switch, CharacteristicType.on, HAPValue.bool(true)), ("H6008", .switch, .on, .bool(true)),
+        ("H5086", .outlet, .on, .bool(true)), ("H7130", .fanv2, .active, .int(1)), ("H7160", .fan, .on, .bool(true)),
+        ("H7122", .airPurifier, .active, .int(1)), ("H7120", .airPurifier, .active, .int(1)),
+    ])
+    func powerIsHeld(model: String, service: ServiceType, characteristic: CharacteristicType, on: HAPValue) async throws {
+        let settings: JSONValue = model == "H6008" ? ["showAs": "switch"] : model == "H5086" ? ["showAs": "outlet"] : [:]
+        let recorder = LogRecorder()
+        let harness = await DeviceHarness(model: model, settings: settings, logger: recorder.logger)
+        let power = try #require(await harness.service(service)?[characteristic])
+        try await harness.write(power, on)
+        #expect(harness.sent.items.count == 1)
+        await harness.update(update { $0.state = "off" })
+        #expect(power.value == on)
+        harness.wait(.seconds(91))
+        await harness.update(update { $0.state = "off" })
+        #expect(power.value != on)
+        #expect(recorder.contains("[Test] did not take state [on] and still reports [off]."))
+    }
+
+    @Test func aChannelOfAPowerStripIsHeldOnItsOwn() async throws {
+        let harness = await DeviceHarness(model: "H5082", settings: ["showAs": "outlet"])
+        let first = try #require(await harness.service(.outlet, subtype: "outlet1"))
+        let second = try #require(await harness.service(.outlet, subtype: "outlet2"))
+        try await harness.write(second[.on], true)
+        // Both channels off: the second's is stale, the first's stands.
+        await harness.update(update { $0.stateDual = 0x30 })
+        #expect(second[.on]?.value == .bool(true))
+        await harness.update(update { $0.stateDual = 0x31 })
+        #expect(first[.on]?.value == .bool(true))
+        #expect(second[.on]?.value == .bool(true))
     }
 }
 

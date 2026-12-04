@@ -16,6 +16,37 @@ let testLogger: Logger = {
     return logger
 }()
 
+/// A logger that keeps what it is given, to check messages.
+final class LogRecorder: @unchecked Sendable {
+    let lines = NIOLockedValueBox<[(level: Logger.Level, message: String)]>([])
+
+    var logger: Logger {
+        var logger = Logger(label: "switchbot-test") { _ in Handler(recorder: self) }
+        logger.logLevel = .trace
+        return logger
+    }
+
+    func contains(_ text: String, level: Logger.Level? = nil) -> Bool {
+        lines.withLockedValue { $0.contains { $0.message.contains(text) && (level == nil || $0.level == level) } }
+    }
+
+    struct Handler: LogHandler {
+        let recorder: LogRecorder
+        var metadata: Logger.Metadata = [:]
+        var logLevel: Logger.Level = .trace
+        subscript(metadataKey key: String) -> Logger.Metadata.Value? {
+            get { metadata[key] }
+            set { metadata[key] = newValue }
+        }
+        func log(event: LogEvent) {
+            recorder.lines.withLockedValue { $0.append((event.level, event.message.description)) }
+        }
+        func log(level: Logger.Level, message: Logger.Message, metadata: Logger.Metadata?, source: String, file: String, function: String, line: UInt) {
+            recorder.lines.withLockedValue { $0.append((level, message.description)) }
+        }
+    }
+}
+
 /// The device list of the spec's §10.2.
 let specList: JSONValue = try! JSONValue(string: """
     {"statusCode":100,"message":"success","body":{"deviceList":[
@@ -83,6 +114,13 @@ final class FakeCloud: HTTPSending {
     }
 }
 
+extension DeviceLink {
+    /// A link whose commands go to `send`, sent values held on the real clock.
+    init(send: @escaping @Sendable (_ commands: [Command]) async throws -> Bool) {
+        self.init(send: send, held: WriteHold(hold: WriteHold<String, Int>.cloud))
+    }
+}
+
 /// A host with one SwitchBot block, talking to a `FakeCloud`, every wait shortened.
 final class TestEnvironment: Sendable {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("homeswift-SwitchBot-tests-\(UUID().uuidString)")
@@ -90,6 +128,10 @@ final class TestEnvironment: Sendable {
     /// The Bluetooth adapter the plugin gets, in memory.
     let central = FakeBLECentral()
     private let plugins = NIOLockedValueBox<[SwitchBotPlugin]>([])
+    /// Added to the clock sent values are held on: a test moves past the hold without waiting it out.
+    let holdShift = NIOLockedValueBox(Duration.zero)
+    /// The holds' clock moves only when a test shifts it: a slow machine never outlasts a hold.
+    let begun = ContinuousClock.now
 
     var plugin: SwitchBotPlugin? { plugins.withLockedValue { $0.last } }
 
@@ -100,7 +142,8 @@ final class TestEnvironment: Sendable {
         registry.register(platform: SwitchBotPlugin.platform, name: SwitchBotPlugin.name) { json, context in
             let configuration = try JSONDecoder().decode(SwitchBotPlugin.Configuration.self, from: json)
             let plugin = SwitchBotPlugin(configuration: configuration, context: context, dependencies: .init(
-                http: self.cloud, timeScale: timeScale, webhookHost: "127.0.0.1", webhookPort: 0, bleCentral: { _ in self.central }))
+                http: self.cloud, timeScale: timeScale, holdClock: { [holdShift = self.holdShift, begun = self.begun] in begun + holdShift.withLockedValue { $0 } },
+                webhookHost: "127.0.0.1", webhookPort: 0, bleCentral: { _ in self.central }))
             self.plugins.withLockedValue { $0.append(plugin) }
             return plugin
         }

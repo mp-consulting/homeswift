@@ -123,8 +123,12 @@ final class LightAccessory: DeviceAccessory, @unchecked Sendable {
     override func show(_ status: [String: JSONValue], webhook: Bool) {
         var values = lock.withLock { reported }
         // The Ceiling Light's power is a string (4.x showed the string itself).
-        if let power = (status["power"] ?? status["powerState"])?.stringValue { values.on = power.lowercased() == "on" }
-        if let brightness = status["brightness"].flatMap(number) { values.brightness = Int(saturating: brightness, in: 0...100) ?? values.brightness }
+        // What was sent lately stands against a status that does not show it yet; not the colour temperature, which
+        // Adaptive Lighting sends every few minutes and whose change elsewhere turns it off.
+        if let power = (status["power"] ?? status["powerState"])?.stringValue { values.on = shown(power.lowercased() == "on", for: "power", webhook: webhook) }
+        if let brightness = status["brightness"].flatMap(number), let percent = Int(saturating: brightness, in: 0...100) {
+            values.brightness = shown(percent, for: "brightness", webhook: webhook)
+        }
         var reportedMireds: Int?
         if hasTemperature, let kelvin = status["colorTemperature"].flatMap(number), kelvin > 0 {
             let mireds = min(max(ColorConversion.mireds(kelvin: kelvin), Self.mireds.lowerBound), Self.mireds.upperBound)
@@ -132,8 +136,8 @@ final class LightAccessory: DeviceAccessory, @unchecked Sendable {
             reportedMireds = mireds
         }
         if hasColor, let color = status["color"]?.stringValue, let (hue, saturation) = ColorConversion.hueSaturation(rgb: color) {
-            values.hue = hue
-            values.saturation = saturation
+            values.hue = shown(hue, for: "hue", webhook: webhook)
+            values.saturation = shown(saturation, for: "saturation", webhook: webhook)
         }
         let writing = isWriting
         let previous = lock.withLock { () -> Int? in
@@ -165,10 +169,17 @@ final class LightAccessory: DeviceAccessory, @unchecked Sendable {
             return (self.target, self.reported, self.temperatureChanged, self.colorChanged)
         }
         var commands: [Command] = []
-        if target.on != reported.on { commands.append(Command(command: target.on ? "turnOn" : "turnOff")) }
+        // What each command sets, held from before the send.
+        var sets: [(key: String, value: Int)] = []
+        if target.on != reported.on {
+            commands.append(Command(command: target.on ? "turnOn" : "turnOff"))
+            sets.append(("power", target.on ? 1 : 0))
+        }
         if target.on {
             if target.brightness != reported.brightness, target.brightness > 0 {
-                commands.append(Command(command: "setBrightness", parameter: "\(min(max(target.brightness, 1), 100))"))
+                let brightness = min(max(target.brightness, 1), 100)
+                commands.append(Command(command: "setBrightness", parameter: "\(brightness)"))
+                sets.append(("brightness", brightness))
             }
             if hasTemperature, temperatureChanged,
                ColorConversion.kelvin(mireds: Double(target.mireds)) / 100 != ColorConversion.kelvin(mireds: Double(reported.mireds)) / 100 {
@@ -176,11 +187,14 @@ final class LightAccessory: DeviceAccessory, @unchecked Sendable {
                 commands.append(Command(command: "setColorTemperature", parameter: "\(kelvin)"))
             }
             if hasColor, colorChanged, target.hue != reported.hue || target.saturation != reported.saturation {
-                commands.append(Command(command: "setColor", parameter: ColorConversion.rgb(hue: Double(target.hue), saturation: Double(target.saturation))))
+                let rgb = ColorConversion.rgb(hue: Double(target.hue), saturation: Double(target.saturation))
+                commands.append(Command(command: "setColor", parameter: rgb))
+                // As a status shows it back.
+                if let (hue, saturation) = ColorConversion.hueSaturation(rgb: rgb) { sets += [("hue", hue), ("saturation", saturation)] }
             }
         }
         guard !commands.isEmpty else { return }
-        if try await send(commands) {
+        if try await sending(sets, { try await send(commands) }) {
             lock.withLock {
                 self.reported = target
                 lastReportedMireds = target.mireds

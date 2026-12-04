@@ -390,12 +390,6 @@ class AirConditioner: BaseDevice {
 
     // MARK: State
 
-    func setSnapshotValues(_ values: [String: JSONValue]) {
-        var snapshot = device.snapshot
-        for (key, value) in values { snapshot[key] = value }
-        device.snapshot = snapshot
-    }
-
     /// A command that must be accepted: a failure or a refusal is a communication failure for HomeKit.
     func sendCommand(_ payload: [String: JSONValue], label: String, command: String = "Set", ctrlKey: String? = nil) async throws {
         try await sendAccepted(payload, command: command, ctrlKey: ctrlKey ?? "basicCtrl",
@@ -439,8 +433,9 @@ class AirConditioner: BaseDevice {
             return
         }
         let dataValue: JSONValue = .number(Normalize.boolean(value) ? 1 : 0)
-        try await sendCommand(["dataKey": .string(modeSwitch.dataKey), "dataValue": dataValue], label: modeSwitch.label)
-        setSnapshotValues([modeSwitch.dataKey: dataValue])
+        try await sendHolding([modeSwitch.dataKey: dataValue]) { [self] in
+            try await sendCommand(["dataKey": .string(modeSwitch.dataKey), "dataValue": dataValue], label: modeSwitch.label)
+        }
         updateModeSwitch(self.modeSwitch(modeSwitch.dataKey))
     }
 
@@ -458,8 +453,9 @@ class AirConditioner: BaseDevice {
         }
         let isAuto = Normalize.number(value).map { $0 == 1 } ?? Normalize.boolean(value)
         let windStrength = isAuto ? ACFan.auto : ACFan.high
-        try await sendCommand(["dataKey": "airState.windStrength", "dataValue": .number(Double(windStrength))], label: "fan state")
-        setSnapshotValues(["airState.windStrength": .number(Double(windStrength))])
+        try await sendHolding(["airState.windStrength": .number(Double(windStrength))]) { [self] in
+            try await sendCommand(["dataKey": "airState.windStrength", "dataValue": .number(Double(windStrength))], label: "fan state")
+        }
         updateAccessoryFanStateCharacteristics()
         updateAccessoryFanV2Characteristic()
     }
@@ -514,8 +510,7 @@ class AirConditioner: BaseDevice {
         // Ignored while off, as Swing Mode is: show the device's state again rather than the value written.
         guard supportedSwingAxes.contains(axis), status.isPowerOn else { updateAccessoryCharacteristic(device); return }
         let value: JSONValue = enabled ? "100" : "0"
-        try await sendSwing(axis, value)
-        setSnapshotValues([Self.swingKey(axis): value])
+        try await sendHolding([Self.swingKey(axis): value]) { [self] in try await sendSwing(axis, value) }
         updateAccessoryCharacteristic(device)
     }
 
@@ -575,8 +570,9 @@ class AirConditioner: BaseDevice {
         if let mode = command.mode {
             let opModes: [ClimateMode: Double] = [.auto: ACOpMode.auto, .heat: ACOpMode.heat, .cool: ACOpMode.cool]
             if let opMode = opModes[mode], opMode != status.opMode {
-                guard try await setOpMode(opMode) else { throw Self.communicationFailure() }
-                setSnapshotValues(["airState.opMode": .number(opMode)])
+                guard try await sendHoldingIfTaken(["airState.opMode": .number(opMode)], { [self] in try await setOpMode(opMode) }) else {
+                    throw Self.communicationFailure()
+                }
             }
         }
         if let target = command.target { try await sendTarget(target) }
@@ -585,8 +581,9 @@ class AirConditioner: BaseDevice {
 
     func sendPower(_ isOn: Bool) async throws {
         logger.debug("Set power on = \(isOn ? 1 : 0)  current status = \(status.isPowerOn)")
-        try await sendCommand(["dataKey": "airState.operation", "dataValue": .number(isOn ? 1 : 0)], label: "active state", command: "Operation")
-        setSnapshotValues(["airState.operation": .number(isOn ? 1 : 0)])
+        try await sendHolding(["airState.operation": .number(isOn ? 1 : 0)]) { [self] in
+            try await sendCommand(["dataKey": "airState.operation", "dataValue": .number(isOn ? 1 : 0)], label: "active state", command: "Operation")
+        }
     }
 
     /// A target in HomeKit's Celsius.
@@ -596,16 +593,18 @@ class AirConditioner: BaseDevice {
             logger.error("Converted temperature is not a valid number: \(temperature)")
             return
         }
-        try await sendCommand(["dataKey": "airState.tempState.target", "dataValue": .number(temperature)], label: "target temperature")
-        setSnapshotValues(["airState.tempState.target": .number(temperature)])
+        try await sendHolding(["airState.tempState.target": .number(temperature)]) { [self] in
+            try await sendCommand(["dataKey": "airState.tempState.target", "dataValue": .number(temperature)], label: "target temperature")
+        }
     }
 
     func setFanSpeed(_ value: HAPValue) async throws {
         guard status.isPowerOn, let percent = Normalize.number(value) else { return }
         let windStrength = ACFan.windStrength(percent: percent)
         logger.debug("Set fan speed = \(JS.format(percent))% -> windStrength = \(windStrength)")
-        try await sendCommand(["dataKey": "airState.windStrength", "dataValue": .number(Double(windStrength))], label: "fan speed")
-        setSnapshotValues(["airState.windStrength": .number(Double(windStrength))])
+        try await sendHolding(["airState.windStrength": .number(Double(windStrength))]) { [self] in
+            try await sendCommand(["dataKey": "airState.windStrength", "dataValue": .number(Double(windStrength))], label: "fan speed")
+        }
     }
 
     /// Swing on or off along the axes `ac_swing_mode` names; the direction itself is not controllable.
@@ -617,16 +616,19 @@ class AirConditioner: BaseDevice {
         let swing: JSONValue = Normalize.boolean(value) ? "100" : "0"
         switch config.mode("ac_swing_mode") {
         case "BOTH":
-            try await sendCommand([
-                "dataKey": .null, "dataValue": .null, "dataSetList": ["airState.wDir.vStep": swing, "airState.wDir.hStep": swing], "dataGetList": .null,
-            ], label: "swing mode", ctrlKey: "favoriteCtrl")
-            setSnapshotValues(["airState.wDir.vStep": swing, "airState.wDir.hStep": swing])
+            try await sendHolding(["airState.wDir.vStep": swing, "airState.wDir.hStep": swing]) { [self] in
+                try await sendCommand([
+                    "dataKey": .null, "dataValue": .null, "dataSetList": ["airState.wDir.vStep": swing, "airState.wDir.hStep": swing], "dataGetList": .null,
+                ], label: "swing mode", ctrlKey: "favoriteCtrl")
+            }
         case "VERTICAL":
-            try await sendCommand(["dataKey": "airState.wDir.vStep", "dataValue": swing], label: "swing mode")
-            setSnapshotValues(["airState.wDir.vStep": swing])
+            try await sendHolding(["airState.wDir.vStep": swing]) { [self] in
+                try await sendCommand(["dataKey": "airState.wDir.vStep", "dataValue": swing], label: "swing mode")
+            }
         case "HORIZONTAL":
-            try await sendCommand(["dataKey": "airState.wDir.hStep", "dataValue": swing], label: "swing mode")
-            setSnapshotValues(["airState.wDir.hStep": swing])
+            try await sendHolding(["airState.wDir.hStep": swing]) { [self] in
+                try await sendCommand(["dataKey": "airState.wDir.hStep", "dataValue": swing], label: "swing mode")
+            }
         default:
             break
         }
@@ -648,14 +650,16 @@ class AirConditioner: BaseDevice {
     func handleButtonOpMode(_ value: HAPValue, opMode: Double) async throws {
         if Normalize.boolean(value) {
             if status.opMode != opMode {
-                guard try await setOpMode(opMode) else { throw Self.communicationFailure() }
-                setSnapshotValues(["airState.opMode": .number(opMode)])
+                guard try await sendHoldingIfTaken(["airState.opMode": .number(opMode)], { [self] in try await setOpMode(opMode) }) else {
+                    throw Self.communicationFailure()
+                }
             }
         } else {
             let opModes: [ClimateMode: Double] = [.auto: ACOpMode.auto, .heat: ACOpMode.heat, .cool: ACOpMode.cool]
             let opMode = opModes[lastClimateMode] ?? ACOpMode.cool
-            guard try await setOpMode(opMode) else { throw Self.communicationFailure() }
-            setSnapshotValues(["airState.opMode": .number(opMode)])
+            guard try await sendHoldingIfTaken(["airState.opMode": .number(opMode)], { [self] in try await setOpMode(opMode) }) else {
+                throw Self.communicationFailure()
+            }
             updateAccessoryCharacteristic(device)
         }
     }
