@@ -133,12 +133,11 @@ struct ImouTests {
         let privacy = try #require(service(accessory, "privacy")).characteristic(.on)
         let light = try #require(service(accessory, "spotlight")).characteristic(.on)
         let detection = try #require(service(accessory, "motionDetection")).characteristic(.on)
+        // The cloud takes the writes and goes on reading the old state.
+        environment.cloud.state.withLockedValue { $0.stale = true }
         try await privacy.write(true)
         try await light.write(true)
         try await detection.write(true)
-        environment.cloud.state.withLockedValue { state in
-            for type in ["closeCamera", "whiteLight", "mobileDetect", "motionDetect"] { state.statuses["TEST000CAM1:0:\(type)"] = false }
-        }
         #expect(await polls(2))
         #expect(privacy.value == true && light.value == true && detection.value == true)
         environment.wait(.seconds(91))
@@ -167,12 +166,14 @@ struct ImouTests {
         environment.cloud.addCamera()
         let host = try await environment.start()
         let light = try #require(service(try await garden(host), "spotlight")).characteristic(.on)
-        environment.cloud.state.withLockedValue { $0.holdSetStatus = true }
+        environment.cloud.state.withLockedValue {
+            $0.holdSetStatus = true
+            $0.stale = true
+        }
         let write = Task { try await light.write(true) }
         #expect(await polls(2))
         environment.cloud.state.withLockedValue { $0.holdSetStatus = false }
         try await write.value
-        environment.cloud.state.withLockedValue { $0.statuses["TEST000CAM1:0:whiteLight"] = false }
         #expect(await polls(2))
         #expect(light.value == true)
         await host.stop()

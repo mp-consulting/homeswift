@@ -47,6 +47,8 @@ final class FakeImouCloud: HTTPSending, Sendable {
         var badSignatures = 0
         /// `setDeviceCameraStatus` waits while this is set.
         var holdSetStatus = false
+        /// A cloud that lags: writes succeed, and reads go on answering the old state.
+        var stale = false
         /// An account that takes only the MD5 signature, as the libraries send it.
         var refusesHMAC = false
         /// enableTypes and methods the camera lacks: `DV1019`.
@@ -134,9 +136,11 @@ final class FakeImouCloud: HTTPSending, Sendable {
                 let type = params["enableType"]?.stringValue ?? ""
                 return Self.ok(["enableType": .string(type), "status": .string(state.statuses["\(device):\(channel):\(type)"] == true ? "on" : "off")])
             case "setDeviceCameraStatus":
+                if state.stale { return Self.ok([:]) }
                 state.statuses["\(device):\(channel):\(params["enableType"]?.stringValue ?? "")"] = params["enable"]?.boolValue ?? false
                 return Self.ok([:])
             case "modifyDeviceAlarmStatus":
+                if state.stale { return Self.ok([:]) }
                 state.statuses["\(device):\(channel):motionDetect"] = params["enable"]?.boolValue ?? false
                 return Self.ok([:])
             case "sirenStart", "sirenStop", "wakeUpDevice":
@@ -152,6 +156,7 @@ final class FakeImouCloud: HTTPSending, Sendable {
             case "getNightVisionMode":
                 return Self.ok(["mode": .string(state.nightVision.mode), "modes": .array(state.nightVision.modes.map(JSONValue.string))])
             case "setNightVisionMode":
+                if state.stale { return Self.ok([:]) }
                 state.nightVision.mode = params["mode"]?.stringValue ?? ""
                 return Self.ok([:])
             case "controlMovePTZ":

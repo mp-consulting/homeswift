@@ -53,13 +53,18 @@ actor FakeAPI: EcoFlowAPI {
         waiting = []
     }
 
+    /// With `lagging`, writes succeed and the device goes on reporting its old state, as the cloud does for a while.
+    private(set) var lagging = false
+
+    func lag(_ lag: Bool) { lagging = lag }
+
     func set(_ write: EcoFlowWrite, on device: EcoFlowDevice) async throws {
         if pausing { await withCheckedContinuation { waiting.append($0) } }
         if refusing { throw EcoFlowWriteError.refused("test") }
         sent.append((device.id, write))
         // The light reports the mode it was set to, as a RIVER 3 Plus does (a refresh while a test runs would otherwise
         // read the mode it started with). The outputs keep theirs: their tests check the hold and the flip back.
-        if case .lightMode(let mode) = write { update(deviceID: device.id) { $0.lightMode = mode } }
+        if case .lightMode(let mode) = write, !lagging { update(deviceID: device.id) { $0.lightMode = mode } }
     }
 }
 

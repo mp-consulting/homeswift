@@ -284,7 +284,7 @@ actor DaikinSession {
             }
         }
         devices = updated
-        lastFetched = Date()
+        lastFetched = timing.now()
         await recordConsumption(updated)
         return updated
     }
@@ -576,7 +576,7 @@ actor DaikinSession {
             // A reconnection catches up on what changed meanwhile, at most one poll per `reconnectCatchUp`; the
             // first connection stretches polling.
             guard isReconnect else { return schedulePoll() }
-            let sinceFetch = lastFetched.map { Duration.milliseconds(Int64(Date().timeIntervalSince($0) * 1000)) } ?? timing.reconnectCatchUp
+            let sinceFetch = lastFetched.map { Duration.milliseconds(Int64(timing.now().timeIntervalSince($0) * 1000)) } ?? timing.reconnectCatchUp
             if sinceFetch >= timing.reconnectCatchUp { await pollNow() } else { schedulePoll(after: timing.reconnectCatchUp - sinceFetch) }
         case .disconnected(_, _, let reconnecting):
             webSocketConnected = false

@@ -130,6 +130,8 @@ final class TestEnvironment: Sendable {
     private let plugins = NIOLockedValueBox<[SwitchBotPlugin]>([])
     /// Added to the clock sent values are held on: a test moves past the hold without waiting it out.
     let holdShift = NIOLockedValueBox(Duration.zero)
+    /// The holds' clock moves only when a test shifts it: a slow machine never outlasts a hold.
+    let begun = ContinuousClock.now
 
     var plugin: SwitchBotPlugin? { plugins.withLockedValue { $0.last } }
 
@@ -140,7 +142,7 @@ final class TestEnvironment: Sendable {
         registry.register(platform: SwitchBotPlugin.platform, name: SwitchBotPlugin.name) { json, context in
             let configuration = try JSONDecoder().decode(SwitchBotPlugin.Configuration.self, from: json)
             let plugin = SwitchBotPlugin(configuration: configuration, context: context, dependencies: .init(
-                http: self.cloud, timeScale: timeScale, holdClock: { [holdShift = self.holdShift] in .now + holdShift.withLockedValue { $0 } },
+                http: self.cloud, timeScale: timeScale, holdClock: { [holdShift = self.holdShift, begun = self.begun] in begun + holdShift.withLockedValue { $0 } },
                 webhookHost: "127.0.0.1", webhookPort: 0, bleCentral: { _ in self.central }))
             self.plugins.withLockedValue { $0.append(plugin) }
             return plugin

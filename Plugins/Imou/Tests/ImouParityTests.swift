@@ -229,9 +229,9 @@ struct ImouParityTests {
         let camera = try #require(await environment.plugin?.camera(gardenID))
         let cloud = environment.cloud
         #expect(await eventually { await camera.nightVisionMode == "Intelligent" })
+        // The cloud takes the change and still reads the old mode.
+        cloud.state.withLockedValue { $0.stale = true }
         try await camera.setNightVision(mode: "FullColor")
-        // The cloud still reads the old mode.
-        cloud.state.withLockedValue { $0.nightVision.mode = "Intelligent" }
         let reads = cloud.calls("getNightVisionMode").count
         #expect(await eventually { cloud.calls("getNightVisionMode").count >= reads + 2 })
         #expect(await camera.nightVisionMode == "FullColor")
