@@ -132,7 +132,9 @@ public actor MyDevicesPlugin: HomeswiftPlugin {
   changes its props; `accessory.takeValues(from: cached)` keeps the last values of a rebuilt accessory;
   `characteristic.revert(to:after:)` puts a value back after a write the device refused;
   `context.removeAccessories(keeping:)` drops accessories of devices that are gone. In `HomeswiftPlugin`, `TaskBag`
-  holds the tasks `stop()` cancels, `LatestCallGuard` lets the last of quick slider writes through,
+  holds the tasks `stop()` cancels, `LatestCallGuard` lets the last of quick slider writes through, `WriteHold` keeps a
+  value sent to a cloud device against reads that do not show it yet (send with `sending`, show reads with `shown`, end
+  it with `reported` for the device's own fresh report; GLOSSARY.md's Write Hold),
   `PersistedDictionary` and `context.jsonFile(_:as:)` keep values in owner-only JSON files, `context.secretFile(_:as:)`
   keeps a token or a key the same way but sealed in the bridge's vault (docs/vault-design.md), in the instance's
   namespace, moving the plain file of that name there the first time it reads it, `context.pictures(_:)` keeps

@@ -376,6 +376,117 @@ struct RingPluginTests {
         await host.stop()
     }
 
+    /// A started host, its plugin's environment on a moved clock, logging to `log`, and Ring's devices as the fixtures have them.
+    func heldEnvironment(_ clock: ManualInstant, _ log: LogRecorder) async throws -> (PluginHost, RingEnvironment, JSONValue) {
+        var timing = TestEnvironment.timing
+        timing.now = clock.now
+        let host = try await environment.start(timing: timing)
+        #expect(await eventually { await environment.plugin?.cameraList.isEmpty == false })
+        let base = try await #require(environment.plugin).environment
+        let ring = RingEnvironment(
+            configuration: base.configuration, timing: base.timing, logger: log.logger, client: base.client, memory: base.memory, tasks: base.tasks,
+            requestRefresh: base.requestRefresh)
+        return (host, ring, try JSONValue(string: Fixtures.devices))
+    }
+
+    /// `data` with a number at `path` set.
+    func setting(_ data: JSONValue, _ path: [String], _ value: Double) -> JSONValue { RingCamera.setting(data, path, .number(value)) }
+
+    @Test func aSnoozeWrittenStaysWhilePollsDoNotShowIt() async throws {
+        let clock = ManualInstant(), log = LogRecorder()
+        let (host, ring, devices) = try await heldEnvironment(clock, log)
+        let data = try #require(devices["chimes"]?.arrayValue?.first)
+        let chime = RingChime.make(data: data, environment: ring)
+        let snooze = try #require(chime.accessory.service(.switch, subtype: "snooze")?[.on])
+        try await write(snooze, .bool(true))
+        // Ring still says not snoozed: once Ring took the write, it stands while the hold lasts.
+        #expect(await eventually {
+            chime.update(data)
+            return snooze.value == .bool(true)
+        })
+        clock.advance(.seconds(60))
+        chime.update(data)
+        #expect(snooze.value == .bool(true))
+        // Over: the poll wins, and the log says the chime did not take it.
+        clock.advance(.seconds(31))
+        chime.update(data)
+        #expect(snooze.value == .bool(false))
+        #expect(log.contains("The snooze of Hall Chime did not turn on: Ring still reports it off", level: .warning))
+
+        // A poll that shows the write ends the hold: a change made elsewhere right after shows at once.
+        try await write(snooze, .bool(true))
+        #expect(await eventually {
+            chime.update(data)
+            return snooze.value == .bool(true)
+        })
+        chime.update(setting(data, ["do_not_disturb", "seconds_left"], 86400))
+        #expect(snooze.value == .bool(true))
+        chime.update(data)
+        #expect(snooze.value == .bool(false))
+        await host.stop()
+    }
+
+    @Test func aSirenWrittenOnStaysOnlyUntilAPollShowsIt() async throws {
+        let clock = ManualInstant(), log = LogRecorder()
+        let (host, ring, devices) = try await heldEnvironment(clock, log)
+        let data = try #require(devices["stickup_cams"]?.arrayValue?.first)
+        let camera = RingCamera(data: data, isDoorbell: false, environment: ring)
+        _ = try camera.makeAccessory()
+        let siren = try #require(camera.siren?[.on])
+        try await write(siren, .bool(true))
+        // No refresh follows a siren write: waited for until Ring took it.
+        #expect(await eventually { camera.sirenHeld.written(camera.sirenName) == true })
+        camera.update(data)
+        #expect(siren.value == .bool(true))
+        // The siren's hold is short: past it, a poll showing it off wins.
+        clock.advance(TestEnvironment.timing.sirenHold + .seconds(1))
+        camera.update(data)
+        #expect(siren.value == .bool(false))
+        #expect(log.contains("The siren of Garage Cam did not turn on: Ring still reports it off", level: .warning))
+
+        // A poll showing it on ends the hold: once its seconds run out, off shows at once.
+        try await write(siren, .bool(true))
+        #expect(await eventually { camera.sirenHeld.written(camera.sirenName) == true })
+        camera.update(setting(data, ["siren_status", "seconds_remaining"], 30))
+        #expect(siren.value == .bool(true))
+        camera.update(data)
+        #expect(siren.value == .bool(false))
+        // The in-home doorbell holds the usual while.
+        let doorbellData = try #require(devices["doorbots"]?.arrayValue?.first)
+        let doorbell = RingCamera(data: doorbellData, isDoorbell: true, environment: ring)
+        _ = try doorbell.makeAccessory()
+        let chime = try #require(doorbell.inHomeDoorbell?[.on])
+        try await write(chime, .bool(false))
+        #expect(await eventually { doorbell.held.written(doorbell.inHomeDoorbellName) == false })
+        clock.advance(.seconds(60))
+        doorbell.update(doorbellData)
+        #expect(chime.value == .bool(false))
+        await host.stop()
+    }
+
+    @Test func aPollLandingDuringASlowWriteDoesNotUndoIt() async throws {
+        let clock = ManualInstant(), log = LogRecorder()
+        let (host, ring, devices) = try await heldEnvironment(clock, log)
+        let data = try #require(devices["doorbots"]?.arrayValue?.first)
+        let doorbell = RingCamera(data: data, isDoorbell: true, environment: ring)
+        _ = try doorbell.makeAccessory()
+        let chime = try #require(doorbell.inHomeDoorbell?[.on])
+        doorbell.update(data)
+        #expect(chime.value == .bool(true))
+        let puts = environment.cloud.requests.filter { $0.method == "PUT" }.count
+        environment.cloud.state.withLockedValue { $0.holdPuts = true }
+        try await write(chime, .bool(false))
+        #expect(await eventually { environment.cloud.requests.filter { $0.method == "PUT" }.count > puts })
+        // The PUT is on its way; a poll lands meanwhile, still saying on.
+        doorbell.update(data)
+        #expect(chime.value == .bool(false))
+        environment.cloud.state.withLockedValue { $0.holdPuts = false }
+        clock.advance(.seconds(60))
+        doorbell.update(data)
+        #expect(chime.value == .bool(false) && doorbell.held.isHolding(doorbell.inHomeDoorbellName))
+        await host.stop()
+    }
+
     @Test func aRefusedTokenNeedsSigningInAgain() async throws {
         environment.cloud.state.withLockedValue { $0.oauth = { _ in NetworkResponse(status: 401, body: Data(#"{"error":"invalid_grant"}"#.utf8)) } }
         let host = try await environment.start()

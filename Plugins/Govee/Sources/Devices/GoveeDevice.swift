@@ -54,6 +54,10 @@ struct DeviceEnvironment: Sendable {
     var temperatureSourceFirstRead: Duration = .seconds(5)
     /// How long a light waits after an On or Off write before sending the latest one.
     var stateDelay: @Sendable () async -> Void = { try? await Task.sleep(for: .milliseconds(400)) }
+    /// How long a report that disagrees with a power or brightness sent leaves the sent value shown (`GoveeDevice.receive`).
+    var writeHold: Duration = WriteHold<String, String>.cloud
+    /// The clock `writeHold` is measured on; tests move it.
+    var now: @Sendable () -> ContinuousClock.Instant = { .now }
 }
 
 /// Adds Adaptive Lighting to a lightbulb that has Brightness and Color Temperature, before the accessory is
@@ -106,12 +110,15 @@ class GoveeDevice {
     var initialised = false
     nonisolated let deviceLog: DeviceLog
     private let timers = TaskBag()
-    /// Set while reports are ignored after a command (`holdReports`).
-    private var reportHold: UUID?
+    /// The power and brightness sent, by report field (`state`, `brightness`, a channel's `state<n>`, an ice maker's
+    /// `making`), until a report shows them: AWS, LAN and HTTP answer with the old value for a while, and taking it
+    /// would undo the write in HomeKit.
+    let writes: WriteHold<String, String>
 
     init(environment: DeviceEnvironment) {
         self.environment = environment
         transports = environment.transports
+        writes = WriteHold(hold: environment.writeHold, now: environment.now)
         deviceLog = DeviceLog(logger: environment.logger, name: environment.info.name, deviceLogging: environment.deviceLogging, debugLogging: environment.debugLogging)
     }
 
@@ -125,6 +132,33 @@ class GoveeDevice {
 
     /// A status from AWS, LAN, BLE or HTTP.
     func externalUpdate(_ update: DeviceUpdate) async {}
+
+    /// A status as it arrives: its power and brightness go through `shown` before `externalUpdate`, which does not
+    /// see one a command sent stands against. A light reports brightness 0 while off, which says nothing of the
+    /// brightness sent; with an "off" set aside as stale it says nothing at all, and taking it would show a light just
+    /// turned on at 1%.
+    func receive(_ update: DeviceUpdate) async {
+        var update = update
+        let reportedState = update.state
+        update.state = reportedState.flatMap { shown($0, for: "state", from: update.source) }
+        if let brightness = update.brightness {
+            if brightness == 0, reportedState == "off" {
+                if update.state == nil { update.brightness = nil }
+            } else {
+                update.brightness = shown(String(brightness), for: "brightness", from: update.source).map { Int($0) ?? brightness }
+            }
+        }
+        await externalUpdate(update)
+    }
+
+    /// A report of `key`, nil while a command it does not show yet stands (the handler shows that one, or puts the
+    /// old value back if it fails); once the hold is over the report, with a warning that the device did not take it.
+    /// A LAN or BLE report comes from the device itself and ends the hold; AWS and HTTP lag behind it, and are held.
+    func shown(_ value: String, for key: String, from source: DeviceUpdate.Source?) -> String? {
+        if source == .lan || source == .ble { return writes.reported(value, for: key) }
+        let shown = writes.shown(value, for: key) { written, read in logWarn(Lang.notTaken(key, written, read)) }
+        return writes.isHolding(key) ? nil : shown
+    }
 
     /// Cancels the timers, at shutdown or when the device leaves; none starts afterwards.
     func destroy() {
@@ -235,8 +269,12 @@ class GoveeDevice {
 
     // MARK: Commands
 
-    func send(_ command: DeviceCommand) async throws {
-        try await environment.send(command)
+    /// Sends a command; a power or brightness (`heldReport`, or `holding`: the report field and value it sets) is
+    /// kept against reports from before it goes out (`receive`), and forgotten if it fails.
+    func send(_ command: DeviceCommand, holding: (key: String, value: String)? = nil) async throws {
+        guard let held = holding ?? command.heldReport else { return try await environment.send(command) }
+        let send = environment.send
+        try await writes.sending(held.value, for: held.key) { @Sendable in try await send(command) }
     }
 
     /// A command HomeKit asked for failed: log it, put the characteristic back after a moment, and tell
@@ -277,17 +315,6 @@ class GoveeDevice {
         }
     }
 
-    /// Ignores the device's reports for `duration` after a command, while it catches up; a later hold replaces it.
-    func holdReports(for duration: Duration = .seconds(60)) {
-        let key = UUID()
-        reportHold = key
-        schedule(after: duration) { [weak self] in
-            if self?.reportHold == key { self?.reportHold = nil }
-        }
-    }
-
-    var isHoldingReports: Bool { reportHold != nil }
-
     // MARK: Logging
 
     /// A device line, `[name] message.`; quiet with `disableDeviceLogging`.
@@ -318,6 +345,20 @@ class GoveeDevice {
     }
 
     var isBLEOnly: Bool { !transports.useAWS && !transports.useLAN }
+}
+
+extension DeviceCommand {
+    /// The report field a command sets and the value reports should show: the power (the `ptReal` power codes of
+    /// heaters and fans included) and the brightness.
+    var heldReport: (key: String, value: String)? {
+        switch self {
+        case .state(let on), .stateOutlet(let on), .stateHumi(let on), .statePuri(let on), .stateHeat(let on): ("state", on ? "on" : "off")
+        // Govee takes 0% as off, which reports show as the power.
+        case .brightness(let value) where value > 0: ("brightness", String(value))
+        case .ptReal(let code): Catalog.deviceStateCodes.first { $0.value == code }.map { ("state", $0.key) }
+        default: nil
+        }
+    }
 }
 
 /// Values a device keeps between launches, by device id: what the Homebridge plugin kept in the accessory's

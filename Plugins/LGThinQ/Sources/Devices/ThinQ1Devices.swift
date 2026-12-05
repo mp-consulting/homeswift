@@ -55,13 +55,15 @@ final class AirConditionerV1: AirConditioner {
 
     override func sendPower(_ isOn: Bool) async throws {
         let operation = device.deviceModel.enumValue("Operation", isOn ? ThinQ1.acOperationRightOn : ThinQ1.acOperationOff)
-        try await thinq.thinq1DeviceControl(device, key: "Operation", value: operation.map { .string($0) } ?? .null)
-        setSnapshotValues(["airState.operation": .number(isOn ? 1 : 0)])
+        try await sendHolding(["airState.operation": .number(isOn ? 1 : 0)]) { [self] in
+            try await thinq.thinq1DeviceControl(device, key: "Operation", value: operation.map { .string($0) } ?? .null)
+        }
     }
 
     override func sendTarget(_ celsius: Double) async throws {
-        try await thinq.thinq1DeviceControl(device, key: "TempCfg", value: .string(JS.format(celsius)))
-        setSnapshotValues(["airState.tempState.target": .number(celsius)])
+        try await sendHolding(["airState.tempState.target": .number(celsius)]) { [self] in
+            try await thinq.thinq1DeviceControl(device, key: "TempCfg", value: .string(JS.format(celsius)))
+        }
     }
 
     override func setFanSpeed(_ value: HAPValue) async throws {
@@ -82,12 +84,14 @@ final class AirConditionerV1: AirConditioner {
         let swing: JSONValue = Normalize.boolean(value) ? "100" : "0"
         let mode = config.mode("ac_swing_mode")
         if mode == "BOTH" || mode == "VERTICAL" {
-            try await thinq.thinq1DeviceControl(device, key: "WDirVStep", value: swing)
-            setSnapshotValues(["airState.wDir.vStep": swing])
+            try await sendHolding(["airState.wDir.vStep": swing]) { [self] in
+                try await thinq.thinq1DeviceControl(device, key: "WDirVStep", value: swing)
+            }
         }
         if mode == "BOTH" || mode == "HORIZONTAL" {
-            try await thinq.thinq1DeviceControl(device, key: "WDirHStep", value: swing)
-            setSnapshotValues(["airState.wDir.hStep": swing])
+            try await sendHolding(["airState.wDir.hStep": swing]) { [self] in
+                try await thinq.thinq1DeviceControl(device, key: "WDirHStep", value: swing)
+            }
         }
         updateAccessoryCharacteristic(device)
     }

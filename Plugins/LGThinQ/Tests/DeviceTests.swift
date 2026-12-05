@@ -159,6 +159,87 @@ struct AirConditionerTests {
         await environment.mqtt.push(["deviceId": "unknown", "data": ["state": ["reported": ["x": 1]]]])
     }
 
+    /// LG's state lags behind a command: a state that still says off right after a turn-on leaves the unit on in HomeKit,
+    /// until the hold is over; a state that shows the command ends the hold.
+    @Test func aLaggingStateDoesNotUndoACommand() async throws {
+        let (environment, host, accessory) = try await start()
+        defer { Task { await host.stop() } }
+        let heater = try #require(accessory.service(.heaterCooler))
+        #expect(await eventually(timeout: .seconds(15)) { environment.mqtt.connection.subscriptions["app/clients/abc/push"] != nil })
+        try await heater.characteristic(.active).write(.int(0))
+        #expect(heater[.active]?.value == .int(0))
+
+        // Thirty seconds on, a state from before the command: the unit stays off; the temperature it carries shows.
+        environment.elapsed.withLockedValue { $0 += .seconds(30) }
+        await environment.mqtt.push(["deviceId": .string(acID), "data": ["state": ["reported": ["airState.operation": 1, "airState.tempState.current": 21]]]])
+        #expect(await eventually(timeout: .seconds(15)) { heater.number(.currentTemperature) == 21 })
+        #expect(heater[.active]?.value == .int(0))
+        // A state that shows the command ends the hold.
+        await environment.mqtt.push(["deviceId": .string(acID), "data": ["state": ["reported": ["airState.operation": 0, "airState.tempState.current": 22]]]])
+        #expect(await eventually(timeout: .seconds(15)) { heater.number(.currentTemperature) == 22 })
+        #expect(heater[.active]?.value == .int(0))
+        // Turned on with the remote: shown at once.
+        await environment.mqtt.push(["deviceId": .string(acID), "data": ["state": ["reported": ["airState.operation": 1]]]])
+        #expect(await eventually(timeout: .seconds(15)) { heater[.active]?.value == .int(1) })
+
+        // A command the unit never takes: once the hold is over, the state wins.
+        try await heater.characteristic(.active).write(.int(0))
+        environment.elapsed.withLockedValue { $0 += .seconds(91) }
+        await environment.mqtt.push(["deviceId": .string(acID), "data": ["state": ["reported": ["airState.operation": 1, "airState.tempState.current": 23]]]])
+        #expect(await eventually(timeout: .seconds(15)) { heater.number(.currentTemperature) == 23 })
+        #expect(heater[.active]?.value == .int(1))
+    }
+
+    /// A command is held from before it is sent: a state pushed while LG has not answered yet, still from before it,
+    /// does not turn the unit back on in HomeKit, during the send or after it.
+    @Test func aStateLandingMidSendIsHeld() async throws {
+        let (environment, host, accessory) = try await start()
+        defer { Task { await host.stop() } }
+        let heater = try #require(accessory.service(.heaterCooler))
+        #expect(await eventually(timeout: .seconds(15)) { environment.mqtt.connection.subscriptions["app/clients/abc/push"] != nil })
+        #expect(heater[.active]?.value == .int(1))
+        let gate = Gate()
+        environment.lg.beforeAnswer.withLockedValue { $0 = { request in
+            if request.url.absoluteString.contains("/control") { await gate.wait() }
+        } }
+        let write = Task { try await heater.characteristic(.active).write(.int(0)) }
+        #expect(await eventually(timeout: .seconds(15)) { gate.reached })
+        await environment.mqtt.push(["deviceId": .string(acID), "data": ["state": ["reported": ["airState.operation": 1, "airState.tempState.current": 21]]]])
+        #expect(await eventually(timeout: .seconds(15)) { heater.number(.currentTemperature) == 21 })
+        #expect(heater[.active]?.value == .int(0), "held while the command is on its way")
+        gate.open()
+        try await write.value
+        #expect(heater[.active]?.value == .int(0))
+        environment.elapsed.withLockedValue { $0 += .seconds(30) }
+        await environment.mqtt.push(["deviceId": .string(acID), "data": ["state": ["reported": ["airState.operation": 1, "airState.tempState.current": 22]]]])
+        #expect(await eventually(timeout: .seconds(15)) { heater.number(.currentTemperature) == 22 })
+        #expect(heater[.active]?.value == .int(0), "still held after the send")
+    }
+
+    /// A unit that rounds a setpoint to its own step (LG's 0.5 °C, or a Fahrenheit degree) reports it back changed: that
+    /// read shows the write, ends the hold at once and stands, so no "did not take" warning follows once the hold is over.
+    @Test func aRoundedSetpointEndsTheHold() async throws {
+        let (environment, host, _) = try await start()
+        defer { Task { await host.stop() } }
+        #expect(await eventually(timeout: .seconds(15)) { environment.mqtt.connection.subscriptions["app/clients/abc/push"] != nil })
+        let handler = try #require(await environment.plugin?.platform?.handlers[acID] as? AirConditioner)
+        let key = "airState.tempState.target"
+        try await handler.sendTarget(21.6)
+        #expect(environment.lg.commands.last?["dataKey"] == .string(key) && environment.lg.commands.last?["dataValue"] == 21.6)
+        let held = await handler.heldWrites
+        #expect(held.isHolding(key))
+        await environment.mqtt.push(["deviceId": .string(acID), "data": ["state": ["reported": [key: 21.5, "airState.tempState.current": 23]]]])
+        #expect(await eventually(timeout: .seconds(15)) { await handler.device.snapshot[key] == 21.5 })
+        #expect(!held.isHolding(key), "the rounded read shows the write")
+        // Long after the hold, the same read is simply the unit's state: nothing was left to say it was not taken.
+        environment.elapsed.withLockedValue { $0 += .seconds(91) }
+        await environment.mqtt.push(["deviceId": .string(acID), "data": ["state": ["reported": [key: 21.5, "airState.tempState.current": 24]]]])
+        #expect(await eventually(timeout: .seconds(15)) { await handler.device.snapshot["airState.tempState.current"] == 24 })
+        #expect(await handler.device.snapshot[key] == 21.5)
+        #expect(BaseDevice.matches(.number(21.6), .number(22)) && BaseDevice.matches(.number(1), .string("1")))
+        #expect(!BaseDevice.matches(.number(1), .number(2)) && !BaseDevice.matches(.string("100"), .string("0")))
+    }
+
     /// The unit's Meter (its Heater Cooler's) counts its power as energy: what it draws while running fills the hour,
     /// where the power read as a kWh counter (onCurrent / 100 in Total Consumption) never moved while it stood still,
     /// and rose and fell with the power while it ran.

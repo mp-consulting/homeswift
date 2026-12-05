@@ -72,7 +72,8 @@ public actor EcoFlowPlugin: HomeswiftPlugin {
         /// How long a write may take before the HomeKit write fails, and how long the state it asked for is kept while
         /// the device's readings catch up.
         var writeTimeout: Duration = .seconds(8)
-        var holdFor: Duration = .seconds(2)
+        /// EcoFlow's cloud, and the developer API's read kept for its interval, show a switch back a while after it.
+        var holdFor: Duration = WriteHold<String, Bool>.cloud
         /// How long a new charging state must be reported before HomeKit is told: a full battery's top-up, or its
         /// input and output crossing by a few watts, would otherwise flip it every few minutes.
         var chargingSettle: Duration = .seconds(60)
@@ -163,10 +164,10 @@ public actor EcoFlowPlugin: HomeswiftPlugin {
     private(set) var latest: [EcoFlowDevice] = []
     /// The page's order, each serial number's place, read from `orderFile` once and kept as it is saved.
     private var orderPlaces: [String: Int]?
-    /// The write last sent to each output and light, kept until the instant given while the device's readings catch up:
-    /// a reading in that window that still shows the old state does not flip it back. By `holdKey`: `<serial>:<output>`,
-    /// `<serial>:light`.
-    private var holds: [String: (write: EcoFlowWrite, until: ContinuousClock.Instant)] = [:]
+    /// The write last sent to each output and light, held from before it is sent and for `holdFor` once the device
+    /// took it, while the device's readings catch up: a reading in that window that still shows the old state does not
+    /// flip it back. By `holdKey`: `<serial>:<output>`, `<serial>:light`.
+    private let holds: WriteHold<String, EcoFlowWrite>
     /// The charging state HomeKit shows for each device, and the other one it reports and since when; by serial number.
     private var charging: [String: (shown: Int, pending: Int?, since: ContinuousClock.Instant)] = [:]
     /// Each light's last Dim or Bright, which On turns it back to; by serial number.
@@ -214,6 +215,7 @@ public actor EcoFlowPlugin: HomeswiftPlugin {
         self.configuration = configuration
         self.context = context
         self.dependencies = dependencies
+        self.holds = WriteHold(hold: dependencies.holdFor, now: dependencies.now)
     }
 
     /// The route's APIs whose settings are present, read together: the developer API (access key and secret key) and
@@ -686,27 +688,35 @@ public actor EcoFlowPlugin: HomeswiftPlugin {
     }
 
     /// The battery, and each Outlet's On from the device's readings: an output switched in the last `holdFor` keeps
-    /// the state it was switched to, and one whose state the device does not report keeps its own.
+    /// the state it was switched to until a reading shows it, and one whose state the device does not report keeps its
+    /// own. A reading that still disagrees once the hold is over wins, and the log says the device did not take it.
     private func show(_ device: EcoFlowDevice, on services: DeviceServices) {
         let now = dependencies.now()
         var state = device.state
         state.battery.chargingState = settledChargingState(device.id, state.battery.chargingState, now: now)
         Self.show(state, on: services)
         for (output, outlet) in services.outlets {
-            let key = Self.holdKey(device.id, output)
-            if let hold = holds[key] {
-                if now < hold.until { continue }
-                holds[key] = nil
+            // A reading without the output says nothing about the write: the Outlet keeps what it shows.
+            guard let on = device.state.outputs[output] else { continue }
+            if case let .output(_, value) = shown(.output(output, on), for: Self.holdKey(device.id, output), device: device) {
+                outlet.characteristic(.on).value = .bool(value)
             }
-            if let on = device.state.outputs[output] { outlet.characteristic(.on).value = .bool(on) }
         }
         if let mode = device.state.lightMode, mode.isLit { lastLightMode[device.id] = mode }
-        let key = Self.lightHoldKey(device.id)
-        if let hold = holds[key] {
-            if now < hold.until { return }
-            holds[key] = nil
+        guard let mode = device.state.lightMode else { return }
+        if case let .lightMode(value) = shown(.lightMode(mode), for: Self.lightHoldKey(device.id), device: device) {
+            Self.showLight(value, on: services)
         }
-        if let mode = device.state.lightMode { Self.showLight(mode, on: services) }
+    }
+
+    /// What a reading (`reported`, the write it amounts to) shows under `key`: the reading, or the write held there
+    /// that it does not show yet. Every reading is held, the MQTT pushes too: they come through EcoFlow's cloud, which
+    /// relays them late, so a push is no fresher than the developer API's read. A reading that still disagrees once the
+    /// hold is over wins, and the log says the device did not take the write.
+    private func shown(_ reported: EcoFlowWrite, for key: String, device: EcoFlowDevice) -> EcoFlowWrite {
+        holds.shown(reported, for: key) { written, read in
+            logger.warning("\(displayName(device)) did not take a change: asked to \(describe(written, of: device).attempt), it still reports \(read)")
+        }
     }
 
     /// The charging state to show: the one reported, once it has been for `chargingSettle`; the one shown until then.
@@ -775,17 +785,13 @@ public actor EcoFlowPlugin: HomeswiftPlugin {
 
     /// The light's mode, from the device's readings or the one last written.
     private func lightState(_ device: EcoFlowDevice) -> EcoFlowLight? {
-        if let hold = holds[Self.lightHoldKey(device.id)], dependencies.now() < hold.until, case let .lightMode(mode) = hold.write {
-            return mode
-        }
+        if case let .lightMode(mode) = holds.written(Self.lightHoldKey(device.id)) { return mode }
         return device.state.lightMode
     }
 
     /// The output's state, from the device's readings or the Outlet's.
     private func outputState(_ device: EcoFlowDevice, _ output: EcoFlowOutput) -> Bool? {
-        if let hold = holds[Self.holdKey(device.id, output)], dependencies.now() < hold.until, case let .output(_, on) = hold.write {
-            return on
-        }
+        if case let .output(_, on) = holds.written(Self.holdKey(device.id, output)) { return on }
         return device.state.outputs[output] ?? devices[device.id]?.outlets[output]?.characteristic(.on).value.boolValue
     }
 
@@ -833,30 +839,28 @@ public actor EcoFlowPlugin: HomeswiftPlugin {
         try await perform(.lightMode(mode), key: Self.lightHoldKey(deviceID), deviceID: deviceID)
     }
 
-    /// Sends an output's or the light's write. The state asked for shows at once and is held under `key` for `holdFor`
-    /// once the device took it; a refusal or no answer within `writeTimeout` fails the write (the Home app says the
-    /// device is not responding) and the device is read again.
+    /// Sends an output's or the light's write. The state asked for is held under `key` while the write is on its way
+    /// (a reading from before it does not flip the service back) and for `holdFor` once the device took it; a refusal
+    /// or no answer within `writeTimeout` fails the write (the Home app says the device is not responding), forgets the
+    /// hold unless a newer write to the same output or light replaced it, and the device is read again.
     func perform(_ write: EcoFlowWrite, key: String, deviceID: String) async throws {
         guard let api = dependencies.api, let device = latest.first(where: { $0.id == deviceID }),
               allowedWrites(device).route(for: write) != nil else {
             throw HAPStatusError(.serviceCommunicationFailure)
         }
-        // Held while the write is on its way too: a reading from before it does not flip the service back.
-        let hold = (write: write, until: dependencies.now() + dependencies.writeTimeout + dependencies.holdFor)
-        holds[key] = hold
         let what = describe(write, of: device)
+        let timeout = dependencies.writeTimeout
         do {
-            try await withTimeout(dependencies.writeTimeout, error: { EcoFlowWriteError.unanswered }) {
-                try await api.set(write, on: device)
+            try await holds.sending(write, for: key) {
+                try await withTimeout(timeout, error: { EcoFlowWriteError.unanswered }) {
+                    try await api.set(write, on: device)
+                }
             }
         } catch {
-            // A newer write to the same output or light keeps its own hold.
-            if let current = holds[key], current.write == hold.write, current.until == hold.until { holds[key] = nil }
             logger.warning("Could not \(what.attempt): \(error)")
             tasks.add { [weak self] in await self?.refresh() }
             throw HAPStatusError(.serviceCommunicationFailure)
         }
-        holds[key] = (write, dependencies.now() + dependencies.holdFor)
         switch write {
         case let .output(output, on):
             devices[deviceID]?.outlets[output]?.characteristic(.on).value = .bool(on)

@@ -47,6 +47,8 @@ final class FakeImouCloud: HTTPSending, Sendable {
         var badSignatures = 0
         /// `setDeviceCameraStatus` waits while this is set.
         var holdSetStatus = false
+        /// A cloud that lags: writes succeed, and reads go on answering the old state.
+        var stale = false
         /// An account that takes only the MD5 signature, as the libraries send it.
         var refusesHMAC = false
         /// enableTypes and methods the camera lacks: `DV1019`.
@@ -134,9 +136,11 @@ final class FakeImouCloud: HTTPSending, Sendable {
                 let type = params["enableType"]?.stringValue ?? ""
                 return Self.ok(["enableType": .string(type), "status": .string(state.statuses["\(device):\(channel):\(type)"] == true ? "on" : "off")])
             case "setDeviceCameraStatus":
+                if state.stale { return Self.ok([:]) }
                 state.statuses["\(device):\(channel):\(params["enableType"]?.stringValue ?? "")"] = params["enable"]?.boolValue ?? false
                 return Self.ok([:])
             case "modifyDeviceAlarmStatus":
+                if state.stale { return Self.ok([:]) }
                 state.statuses["\(device):\(channel):motionDetect"] = params["enable"]?.boolValue ?? false
                 return Self.ok([:])
             case "sirenStart", "sirenStop", "wakeUpDevice":
@@ -152,6 +156,7 @@ final class FakeImouCloud: HTTPSending, Sendable {
             case "getNightVisionMode":
                 return Self.ok(["mode": .string(state.nightVision.mode), "modes": .array(state.nightVision.modes.map(JSONValue.string))])
             case "setNightVisionMode":
+                if state.stale { return Self.ok([:]) }
                 state.nightVision.mode = params["mode"]?.stringValue ?? ""
                 return Self.ok([:])
             case "controlMovePTZ":
@@ -320,6 +325,11 @@ final class TestEnvironment: Sendable {
     let log = LogCollector()
     let timeScale: Double
     private let plugins = NIOLockedValueBox<[ImouPlugin]>([])
+    /// The time the cameras' write holds are measured on: it moves only with `wait`.
+    private let elapsed = NIOLockedValueBox(Duration.zero)
+
+    /// Moves the cameras' hold clock on.
+    func wait(_ duration: Duration) { elapsed.withLockedValue { $0 += duration } }
 
     init(camera: FakeCamera = FakeCamera(), timeScale: Double = 0.001) {
         self.camera = camera
@@ -332,7 +342,8 @@ final class TestEnvironment: Sendable {
 
     func start(_ settings: [String: Any] = account) async throws -> PluginHost {
         var registry = PluginRegistry()
-        let (cloud, camera, download, timeScale, log) = (cloud, camera, download, timeScale, log)
+        let (cloud, camera, download, timeScale, log, elapsed) = (cloud, camera, download, timeScale, log, elapsed)
+        let begun = ContinuousClock.now
         // The plugin's own lines, which the host's logger does not carry: the never-logged checks read them.
         let pluginLogger: Logger = {
             var logger = Logger(label: "homeswift.Imou") { _ in log }
@@ -344,7 +355,7 @@ final class TestEnvironment: Sendable {
             let plugin = ImouPlugin(
                 configuration: configuration, context: context,
                 dependencies: .init(cloudTransport: cloud, download: download, local: camera, timeScale: timeScale, ffmpeg: { _, logger in testFFmpeg(logger) },
-                                    eventSilence: .seconds(5), logger: pluginLogger))
+                                    eventSilence: .seconds(5), logger: pluginLogger, holdClock: { begun + elapsed.withLockedValue { $0 } }))
             self.plugins.withLockedValue { $0.append(plugin) }
             return plugin
         }

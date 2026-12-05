@@ -108,7 +108,6 @@ final class OutletSingleDevice: GoveeDevice {
     private func internalStateUpdate(_ value: Bool) async throws {
         let newValue = value ? "on" : "off"
         guard newValue != cacheState else { return }
-        holdReports()
         do {
             try await send(.stateOutlet(value))
             if cacheState != newValue {
@@ -122,7 +121,6 @@ final class OutletSingleDevice: GoveeDevice {
     }
 
     override func externalUpdate(_ update: DeviceUpdate) async {
-        guard !isHoldingReports else { return }
         if let state = update.state, state != cacheState {
             cacheState = state
             self.update(service[.on], cacheState == "on")
@@ -222,7 +220,7 @@ final class MultiChannelDevice: GoveeDevice {
         let newValue = value ? "on" : "off"
         guard channelStates[index] != newValue else { return }
         do {
-            try await send(.stateDual(Self.encode(channel: channel, on: value)))
+            try await send(.stateDual(Self.encode(channel: channel, on: value)), holding: ("state\(channel)", newValue))
             channelStates[index] = newValue
             log("[\(channelName(channel))] \(Lang.curState) [\(newValue)]")
         } catch {
@@ -233,7 +231,7 @@ final class MultiChannelDevice: GoveeDevice {
     override func externalUpdate(_ update: DeviceUpdate) async {
         guard let value = update.stateDual else { return }
         for (index, state) in Self.decode(value, channels: channels).enumerated() {
-            guard let state, state != channelStates[index] else { continue }
+            guard let state = state.flatMap({ shown($0, for: "state\(index + 1)", from: update.source) }), state != channelStates[index] else { continue }
             channelStates[index] = state
             self.update(channelServices[index][.on], state == "on")
             log("[\(channelName(index + 1))] \(Lang.curState) [\(state)]")

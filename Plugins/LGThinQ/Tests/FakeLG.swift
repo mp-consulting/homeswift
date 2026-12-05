@@ -231,6 +231,9 @@ final class LGTestEnvironment: @unchecked Sendable {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("homeswift-lgthinq-tests-\(UUID().uuidString)")
     let lg = FakeLG()
     let mqtt = FakeMQTT()
+    /// The clock write holds are measured on: tests move it on rather than wait a hold out.
+    let elapsed = NIOLockedValueBox(Duration.zero)
+    private let start = ContinuousClock.now
     private let plugins = NIOLockedValueBox<[LGThinQPlugin]>([])
     private let storages = NIOLockedValueBox<[String: MemoryStorage]>([:])
 
@@ -240,7 +243,8 @@ final class LGTestEnvironment: @unchecked Sendable {
         var registry = PluginRegistry()
         registry.register(platform: LGThinQPlugin.platform, name: LGThinQPlugin.name) { json, context in
             let configuration = try JSONDecoder().decode(LGThinQPlugin.Configuration.self, from: json)
-            let plugin = LGThinQPlugin(configuration: configuration, context: context, dependencies: .init(transport: self.lg, mqtt: self.mqtt.factory))
+            let plugin = LGThinQPlugin(configuration: configuration, context: context, dependencies: .init(transport: self.lg, mqtt: self.mqtt.factory,
+                                                                                                  now: { [start = self.start, elapsed = self.elapsed] in start + elapsed.withLockedValue { $0 } }))
             self.plugins.withLockedValue { $0.append(plugin) }
             return plugin
         }

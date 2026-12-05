@@ -585,20 +585,77 @@ struct EcoFlowWritesTests {
         await second.stop()
     }
 
+    /// A reading that shows the write ends its hold: a switch made elsewhere right after shows at once, however long the
+    /// hold. Before that, a reading that still shows the old state (EcoFlow's cloud lags) keeps the write.
+    @Test func aReadingThatShowsTheWriteEndsItsHold() async throws {
+        await environment.api.add(device(stream))
+        // The hold's clock stands still: a slow machine never outlasts it.
+        let begun = ContinuousClock.now
+        let host = try await environment.start(configure: { $0.holdFor = .seconds(90); $0.now = { begun } })
+        #expect(await eventually { outlet(host, stream, "ac") != nil })
+        let ac1 = try #require(outlet(host, stream, "ac"))
+        let plugin = try #require(environment.plugin)
+        try await ac1.characteristic(.on).write(.bool(true))
+        await environment.api.update(deviceID: stream) { $0.outputs[.ac] = false }
+        await plugin.refresh()
+        #expect(ac1.characteristic(.on).value == .bool(true), "held against a lagging reading")
+        await environment.api.update(deviceID: stream) { $0.outputs[.ac] = true }
+        await plugin.refresh()
+        #expect(ac1.characteristic(.on).value == .bool(true))
+        // Switched off in the EcoFlow app: shown at once.
+        await environment.api.update(deviceID: stream) { $0.outputs[.ac] = false }
+        await plugin.refresh()
+        #expect(ac1.characteristic(.on).value == .bool(false))
+        await host.stop()
+    }
+
+    /// A reading that lands while the write is on its way (the device slow to answer) still shows the old state: the
+    /// write is held from before it is sent, so the reading does not flip the Outlet back.
+    @Test func aReadingDuringASlowSendDoesNotFlipIt() async throws {
+        await environment.api.add(device(stream))
+        let skipped = NIOLockedValueBox<Duration>(.zero), begun = ContinuousClock.now
+        let host = try await environment.start(configure: { $0.holdFor = .seconds(60); $0.now = { begun + skipped.withLockedValue { $0 } } })
+        #expect(await eventually { outlet(host, stream, "ac") != nil })
+        let ac1 = try #require(outlet(host, stream, "ac"))
+        let plugin = try #require(environment.plugin)
+        await environment.api.pause()
+        let write = Task { try await ac1.characteristic(.on).write(.bool(true)) }
+        #expect(await eventually { await !environment.api.waiting.isEmpty })
+        // A reading from before the write lands while the device has not answered.
+        await environment.api.update(deviceID: stream) { $0.outputs[.ac] = false }
+        await plugin.refresh()
+        #expect(ac1.characteristic(.on).value == .bool(true), "the reading from before the write shows the write")
+        let listed = try await plugin.handleWebRequest(PluginWebRequest(method: "GET", path: "power", user: "admin")).json["devices"]?.arrayValue ?? []
+        let card = try #require(listed.first { $0["id"]?.stringValue == stream })
+        #expect(card["outputs"]?.arrayValue?.first { $0["id"]?.stringValue == "ac" }?["on"] == .bool(true), "held while the write is on its way")
+        await environment.api.resume()
+        try await write.value
+        await plugin.refresh()
+        #expect(ac1.characteristic(.on).value == .bool(true), "held against the lagging reading after the send")
+        // The hold runs from the device's answer: once it is over, the reading that still disagrees wins.
+        skipped.withLockedValue { $0 = .seconds(61) }
+        await plugin.refresh()
+        #expect(ac1.characteristic(.on).value == .bool(false))
+        await host.stop()
+    }
+
     /// An output's write and the light's are held apart (`<serial>:<output>`, `<serial>:light`): a reading from before
     /// the device caught up flips neither back, and once the holds pass the readings win for both.
     @Test func anOutputsHoldAndTheLightsAreKeptApart() async throws {
         let serial = "R631-TEST-1"
         await environment.api.add(lit(serial, mode: .bright))
         // The holds' clock moves only when the test moves it: a slow machine never outlasts them.
-        let skipped = NIOLockedValueBox<Duration>(.zero)
-        let host = try await environment.start(configure: { $0.holdFor = .seconds(60); $0.now = { .now + skipped.withLockedValue { $0 } } })
+        let skipped = NIOLockedValueBox<Duration>(.zero), begun = ContinuousClock.now
+        let host = try await environment.start(configure: { $0.holdFor = .seconds(60); $0.now = { begun + skipped.withLockedValue { $0 } } })
         let plugin = try #require(environment.plugin)
         #expect(await eventually { service(host, serial, .lightbulb, "light") != nil })
         let ac = try #require(outlet(host, serial, "ac"))
         let light = try #require(service(host, serial, .lightbulb, "light"))
         let sos = try #require(service(host, serial, .switch, "light-sos"))
 
+        // The device takes the writes and goes on reporting the old state: a refresh between a write and the next step
+        // must not see the write and end its hold.
+        await environment.api.lag(true)
         try await plugin.perform(.output(.ac, true), key: EcoFlowPlugin.holdKey(serial, .ac), deviceID: serial)
         try await plugin.perform(.lightMode(.sos), key: EcoFlowPlugin.lightHoldKey(serial), deviceID: serial)
         #expect(await environment.api.sent.map(\.write) == [.output(.ac, true), .lightMode(.sos)])

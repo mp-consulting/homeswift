@@ -92,7 +92,6 @@ final class ThermostatPlugDevice: GoveeDevice {
         let active = state == "on" && shouldRun(cacheTemp, target: cacheTarget) ? "on" : "off"
         do {
             if active != cacheActive {
-                holdReports()
                 try await send(.stateOutlet(active == "on"))
             }
         } catch {
@@ -114,7 +113,6 @@ final class ThermostatPlugDevice: GoveeDevice {
         let newActive = shouldRun(cacheTemp, target: cacheTarget) ? "on" : "off"
         guard newActive != cacheActive else { return }
         do {
-            holdReports()
             try await send(.stateOutlet(newActive == "on"))
             cacheActive = newActive
             logActive()
@@ -154,7 +152,6 @@ final class PurifierDevice: GoveeDevice {
     private func internalStateUpdate(_ value: Int) async throws {
         let newValue = value == 1 ? "on" : "off"
         guard newValue != cacheState else { return }
-        holdReports()
         do {
             try await send(.stateOutlet(newValue == "on"))
             cacheState = newValue
@@ -167,7 +164,6 @@ final class PurifierDevice: GoveeDevice {
     }
 
     override func externalUpdate(_ update: DeviceUpdate) async {
-        guard !isHoldingReports else { return }
         if let state = update.state, state != cacheState {
             cacheState = state
             self.update(service[.active], cacheState == "on" ? 1 : 0)
@@ -234,7 +230,6 @@ final class ValvePlugDevice: GoveeDevice {
     private func internalStateUpdate(_ value: Int) async throws {
         let newValue = value == 1 ? "on" : "off"
         guard newValue != cacheState else { return }
-        holdReports()
         do {
             try await send(.stateOutlet(newValue == "on"))
             cacheState = newValue
@@ -255,7 +250,7 @@ final class ValvePlugDevice: GoveeDevice {
     }
 
     override func externalUpdate(_ update: DeviceUpdate) async {
-        guard !isHoldingReports, let state = update.state, state != cacheState else { return }
+        guard let state = update.state, state != cacheState else { return }
         cacheState = state
         switch kind {
         case .tap:
@@ -306,7 +301,6 @@ final class TelevisionPlugDevice: GoveeDevice {
     private func internalStateUpdate(_ value: Int) async throws {
         let newValue = value == 1 ? "on" : "off"
         guard newValue != cacheState else { return }
-        holdReports()
         do {
             try await send(.stateOutlet(newValue == "on"))
             cacheState = newValue
@@ -317,7 +311,7 @@ final class TelevisionPlugDevice: GoveeDevice {
     }
 
     override func externalUpdate(_ update: DeviceUpdate) async {
-        guard !isHoldingReports, let state = update.state, state != cacheState else { return }
+        guard let state = update.state, state != cacheState else { return }
         cacheState = state
         self.update(service[.active], cacheState == "on" ? 1 : 0)
         log("\(Lang.curState) [\(cacheState)]")

@@ -26,6 +26,12 @@ final class RingCamera: CameraStreamingDelegate, @unchecked Sendable {
     let isDoorbell: Bool
     private let environment: RingEnvironment
     private let state: NIOLockedValueBox<State>
+    /// The in-home doorbell switch's writes, against polls that do not show them yet.
+    let held: WriteHold<String, Bool>
+    /// The siren's: only until a poll shows the write, and shorter than the siren sounds. The siren turns itself off when
+    /// its `seconds_remaining` runs out, so a poll showing it off after that is real; a hold of the usual 90 s, or one
+    /// past the first poll showing it on, would keep it on in HomeKit after it stopped.
+    let sirenHeld: WriteHold<String, Bool>
 
     private struct ActiveNotification {
         var notification: RingNotification
@@ -63,7 +69,12 @@ final class RingCamera: CameraStreamingDelegate, @unchecked Sendable {
         self.isDoorbell = isDoorbell || (data["kind"]?.stringValue ?? "").hasPrefix("doorbell")
         self.environment = environment
         state = NIOLockedValueBox(State(data: data))
+        held = environment.writeHold()
+        sirenHeld = environment.writeHold(environment.timing.sirenHold)
     }
+
+    var sirenName: String { "The siren of \(name)" }
+    var inHomeDoorbellName: String { "The in-home doorbell of \(name)" }
 
     var data: JSONValue { state.withLockedValue { $0.data } }
     var kind: String { data["kind"]?.stringValue ?? "" }
@@ -164,8 +175,14 @@ final class RingCamera: CameraStreamingDelegate, @unchecked Sendable {
             }
             light.characteristic(.on).show(.bool(override ?? (data["led_status"]?.stringValue == "on")))
         }
-        siren?.characteristic(.on).show(.bool((data["siren_status"]?["seconds_remaining"]?.looseDouble ?? 0) > 0))
-        inHomeDoorbell?.characteristic(.on).show(.bool(data["settings"]?["chime_settings"]?["enable"]?.boolValue == true))
+        if let siren {
+            let on = (data["siren_status"]?["seconds_remaining"]?.looseDouble ?? 0) > 0
+            siren.characteristic(.on).show(.bool(sirenHeld.shown(on, for: sirenName, notTaken: environment.notTaken(sirenName))))
+        }
+        if let inHomeDoorbell {
+            let on = data["settings"]?["chime_settings"]?["enable"]?.boolValue == true
+            inHomeDoorbell.characteristic(.on).show(.bool(held.shown(on, for: inHomeDoorbellName, notTaken: environment.notTaken(inHomeDoorbellName))))
+        }
         if let battery, let level = RingBattery.rest(data) {
             battery.characteristic(.batteryLevel).show(.int(level ?? 100))
             battery.characteristic(.statusLowBattery).show(.int(data["alerts"]?["battery"]?.stringValue == "low" ? 1 : 0))
@@ -185,16 +202,21 @@ final class RingCamera: CameraStreamingDelegate, @unchecked Sendable {
     private func setSiren(_ on: Bool) {
         let id = id
         environment.background("Turning the siren of \(name) \(on ? "on" : "off")") { [weak self] in
-            try await self?.environment.client.put("doorbots/\(id)/siren_\(on ? "on" : "off")")
-            self?.state.withLockedValue { $0.data = Self.setting($0.data, ["siren_status", "seconds_remaining"], .number(on ? 1 : 0)) }
+            guard let self else { return }
+            // Held from before the PUT, so a poll landing while it is on its way does not undo it.
+            try await sirenHeld.sending(on, for: sirenName) { try await environment.client.put("doorbots/\(id)/siren_\(on ? "on" : "off")") }
+            state.withLockedValue { $0.data = Self.setting($0.data, ["siren_status", "seconds_remaining"], .number(on ? 1 : 0)) }
         }
     }
 
     private func setInHomeDoorbell(_ on: Bool) {
         let id = id
         environment.background("Setting the in-home doorbell of \(name)") { [weak self] in
-            try await self?.environment.client.put("doorbots/\(id)/", body: ["doorbot": ["settings": ["chime_settings": ["enable": .bool(on)]]]])
-            self?.environment.requestRefresh()
+            guard let self else { return }
+            try await held.sending(on, for: inHomeDoorbellName) {
+                try await environment.client.put("doorbots/\(id)/", body: ["doorbot": ["settings": ["chime_settings": ["enable": .bool(on)]]]])
+            }
+            environment.requestRefresh()
         }
     }
 

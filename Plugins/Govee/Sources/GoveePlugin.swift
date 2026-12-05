@@ -950,7 +950,7 @@ public actor GoveePlugin: HomeswiftPlugin {
         let update = DeviceUpdate(raw: raw, source: source, model: device.model)
         guard update.hasValues else { return }
         devices[id]?.lastUpdate = Date()
-        await device.handler.externalUpdate(update)
+        await device.handler.receive(update)
     }
 }
 

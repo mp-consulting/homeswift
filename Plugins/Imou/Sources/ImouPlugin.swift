@@ -33,6 +33,10 @@ public actor ImouPlugin: HomeswiftPlugin {
         var talkConnect: TalkConnector = { host, port, timeout in try await TCPStream.connect(host: host, port: port, timeout: timeout) }
         /// Replaces FFmpeg's decoding of HomeKit's return audio (tests).
         var returnAudioDecoder: ReturnAudioDecoderFactory?
+        /// How long a poll that disagrees with a switch written leaves the written state shown.
+        var writeHold: Duration = WriteHold<String, Bool>.cloud
+        /// The clock `writeHold` is measured on; tests move it.
+        var holdClock: @Sendable () -> ContinuousClock.Instant = { .now }
     }
 
     public static let platform = "Imou"
@@ -284,7 +288,7 @@ public actor ImouPlugin: HomeswiftPlugin {
             multiChannel: !device.isIPC, cloud: cameraCloud, local: local, queue: queue(for: device.deviceID),
             download: dependencies.download, ffmpeg: ffmpeg, streamID: configuration.streamID,
             timing: ImouCamera.Timing(scale: dependencies.timeScale, snapshotWait: configuration.snapshotWaitSeconds, wakeWait: configuration.wakeWaitSeconds,
-                                      dormantRetryWait: Double(configuration.dormantRetrySeconds)),
+                                      dormantRetryWait: Double(configuration.dormantRetrySeconds), writeHold: dependencies.writeHold, now: dependencies.holdClock),
             log: logger, unsupported: Set(unsupported[id] ?? []), recording: records, presets: presets)
         let options = RTSPCameraOptions(encoder: (settings.encoder ?? "").split(whereSeparator: \.isWhitespace).map(String.init), rtspOverTCP: true)
         let open: RTSPSourceOpener = { [weak camera] purpose in

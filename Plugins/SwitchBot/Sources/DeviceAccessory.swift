@@ -21,9 +21,13 @@ struct DeviceInfo: Sendable {
 }
 
 /// How an accessory reaches its device: `send` sends the commands in turn and says whether the cloud took them all; it
-/// throws when the cloud does not answer (No Response) or the device has no usable transport.
+/// throws when the cloud does not answer (No Response) or the device has no usable transport. `held` keeps what was sent
+/// against statuses that do not show it yet: the cloud answers with the old state for a while (longer for a device a
+/// hub relays over Bluetooth), and showing that undoes the write in HomeKit.
 struct DeviceLink: Sendable {
     var send: @Sendable (_ commands: [Command]) async throws -> Bool
+    /// What was sent, by what it sets (`power`, `brightness`…), as integers.
+    var held: WriteHold<String, Int>
 }
 
 /// What one device shows in HomeKit: its services, the values of its statuses and webhooks, and its commands. Each
@@ -84,6 +88,40 @@ class DeviceAccessory: @unchecked Sendable {
         defer { lock.withLock { writes -= 1 } }
         guard await latest() else { return }
         try await push()
+    }
+
+    /// Sends with `send` what sets each of `sets` (`power`, `brightness`…), holding them from before the send against
+    /// statuses that do not show them yet; a send the cloud refused (false) or that threw holds nothing.
+    func sending(_ sets: [(key: String, value: Int)], _ send: () async throws -> Bool) async throws -> Bool {
+        do {
+            return try await holding(sets[...], send)
+        } catch is Refused {
+            return false
+        }
+    }
+
+    private struct Refused: Error {}
+
+    private func holding(_ sets: ArraySlice<(key: String, value: Int)>, _ send: () async throws -> Bool) async throws -> Bool {
+        guard let (key, value) = sets.first else {
+            guard try await send() else { throw Refused() }
+            return true
+        }
+        return try await link.held.sending(value, for: key) { try await holding(sets.dropFirst(), send) }
+    }
+
+    /// What shows for a reported `value` of `key`: a webhook's (the device's own report) as it is, ending the hold; a
+    /// status's, what was sent lately while it does not show it yet, and the status once the hold is over (logged, with
+    /// `name` naming a value: the device did not take it).
+    func shown(_ value: Int, for key: String, webhook: Bool, name: (Int) -> String = { "\($0)" }) -> Int {
+        if webhook { return link.held.reported(value, for: key) }
+        return link.held.shown(value, for: key) { written, read in
+            logger.warning("\(info.type) \(info.name): did not take \(key) \(name(written)), it still reports \(name(read))")
+        }
+    }
+
+    func shown(_ value: Bool, for key: String, webhook: Bool) -> Bool {
+        shown(value ? 1 : 0, for: key, webhook: webhook) { $0 != 0 ? "on" : "off" } != 0
     }
 
     /// Sends commands; false when the cloud refused one (the next refresh shows the device as it is).

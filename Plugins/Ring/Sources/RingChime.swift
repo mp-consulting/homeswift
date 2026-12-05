@@ -11,6 +11,9 @@ enum RingChime {
         let id = data["id"]?.idString ?? ""
         let name = data["description"]?.stringValue ?? "Ring Chime"
         let client = environment.client, logger = environment.logger
+        // Snooze and nightlight writes, against polls that do not show them yet.
+        let held = environment.writeHold()
+        let snoozeName = "The snooze of \(name)", nightlightName = "The nightlight of \(name)"
         func refreshingRead(_ characteristic: Characteristic) {
             characteristic.onRead {
                 environment.requestRefresh()
@@ -24,7 +27,7 @@ enum RingChime {
             let on = value.boolValue ?? false
             logger.info(on ? "\(name) snoozed for 24 hours" : "\(name) snooze cleared")
             environment.background("Snoozing \(name)") {
-                try await client.snoozeChime(id, minutes: on ? 1440 : nil)
+                try await held.sending(on, for: snoozeName) { try await client.snoozeChime(id, minutes: on ? 1440 : nil) }
                 environment.requestRefresh()
             }
         }
@@ -66,7 +69,7 @@ enum RingChime {
                 let on = value.boolValue ?? false
                 logger.info("\(name) nightlight \(on ? "enabled" : "disabled")")
                 environment.background("Setting the nightlight of \(name)") {
-                    try await client.setChimeNightlight(id, on: on)
+                    try await held.sending(on, for: nightlightName) { try await client.setChimeNightlight(id, on: on) }
                     environment.requestRefresh()
                 }
             }
@@ -75,11 +78,15 @@ enum RingChime {
 
         let nightlightService = nightlight
         let show: @Sendable (JSONValue) -> Void = { data in
-            snooze.characteristic(.on).show(.bool((data["do_not_disturb"]?["seconds_left"]?.looseDouble ?? 0) > 0))
+            let snoozed = (data["do_not_disturb"]?["seconds_left"]?.looseDouble ?? 0) > 0
+            snooze.characteristic(.on).show(.bool(held.shown(snoozed, for: snoozeName, notTaken: environment.notTaken(snoozeName))))
             if let volume = level.shown(data["settings"]?["volume"]?.looseDouble) {
                 speaker.characteristic(.volume).show(.int(Int(saturating: volume, in: 0...11) ?? 0))
             }
-            nightlightService?.characteristic(.on).show(.bool(data["settings"]?["night_light_settings"]?["light_sensor_enabled"]?.boolValue == true))
+            if let nightlightService {
+                let on = data["settings"]?["night_light_settings"]?["light_sensor_enabled"]?.boolValue == true
+                nightlightService.characteristic(.on).show(.bool(held.shown(on, for: nightlightName, notTaken: environment.notTaken(nightlightName))))
+            }
         }
         let kind = data["kind"]?.stringValue ?? "chime"
         let accessory = Accessory(
