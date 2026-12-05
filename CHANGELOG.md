@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.39.5] - 2026-12-05
+
 ### Fixed
 
 - Daikin Cloud: a unit a HomeKit scene turns on no longer shows off again half a minute later. Onecta answers reads with
