@@ -249,6 +249,7 @@ section { padding-block: clamp(56px, 8vw, 104px); }
 .plugin div { display: grid; min-width: 0; }
 .plugin strong { font-size: 0.9375rem; font-weight: 600; }
 .plugin span { font-size: 0.8125rem; color: var(--muted); }
+a.plugin { color: inherit; text-decoration: none; }
 .plugin.add { border-style: dashed; border-color: var(--line); background: transparent; text-decoration: none; }
 .plugin.add .mono { background: none; border: 1.5px dashed var(--faint); color: var(--muted); }
 
@@ -325,6 +326,16 @@ section { padding-block: clamp(56px, 8vw, 104px); }
    the same accent as its reference, so the eye joins them; text on the right, the graph's mirror. */
 .dev.flip { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); }
 .dev code { font: 0.875em var(--mono); padding: 1px 5px; border-radius: var(--radius-xs); background: var(--track); color: var(--ink); }
+.wingman-stage { display: grid; justify-items: center; gap: 18px; text-align: center; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-small); padding: clamp(24px, 4vw, 40px) clamp(16px, 3vw, 32px); }
+.wingman-app { display: grid; justify-items: center; gap: 14px; color: inherit; text-decoration: none; }
+.wingman-app img { width: 112px; height: 112px; filter: drop-shadow(0 10px 24px color-mix(in srgb, #F0442E 35%, transparent)); }
+.wingman-app div { display: grid; gap: 4px; }
+.wingman-app b { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.01em; }
+.wingman-app span { color: var(--muted); font-size: 0.9375rem; }
+.wingman-badge { display: inline-flex; border-radius: 9px; }
+.wingman-badge img { height: 48px; width: auto; display: block; }
+.wingman-badge:active { transform: scale(0.97); transition: transform var(--press); }
+.wingman-req { color: var(--faint); font-size: 0.8125rem; }
 .vault-stage { position: relative; display: grid; gap: 14px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-small); padding: clamp(14px, 2.4vw, 24px); }
 .vault-config { overflow: hidden; }
 .vault-ref { color: var(--code-str); background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); border-radius: var(--radius-xs); padding: 1px 4px; }
@@ -346,7 +357,7 @@ section { padding-block: clamp(56px, 8vw, 104px); }
 @media (max-width: 900px) {
   .dev.flip { grid-template-columns: minmax(0, 1fr); }
   /* The words first on a narrow screen, as in every other section; the drawing under them. */
-  .dev.flip > .vault-stage { order: 2; }
+  .dev.flip > .vault-stage, .dev.flip > .wingman-stage { order: 2; }
 }
 @media (max-width: 520px) { .vault-when { display: none; } .vault-entry .vault-when.soon { display: block; grid-column: 2; margin-top: -6px; } }
 
