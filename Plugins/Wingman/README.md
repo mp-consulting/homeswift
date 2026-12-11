@@ -1,7 +1,7 @@
 # Wingman
 
-The Home app's accessories in Homeswift, through [Homeswift Wingman](https://github.com/mp-consulting/homeswift-wingman):
-a menu bar app on a Mac that reads Apple Home with HomeKit (which exists on the Mac only for Mac Catalyst apps) and
+The Home app's accessories in Homeswift, through [Homeswift Wingman](https://apps.apple.com/app/homeswift-wingman/id6826948479):
+a menu bar app on a Mac, on the Mac App Store, that reads Apple Home with HomeKit (which exists on the Mac only for Mac Catalyst apps) and
 serves it over TLS to the bridges paired with it. Homeswift can run anywhere, a Synology or a Linux container
 included: it reaches Wingman over the network.
 

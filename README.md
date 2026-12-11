@@ -25,7 +25,7 @@ Homeswift takes care of pairing, encryption, Bonjour and keeping the accessory's
 
 It is also a Homebridge written in Swift: the `homeswift` bridge reads a Homebridge-style `config.json` and
 runs the plugins compiled into it, one small binary, no Node.js, no npm. Forty-five plugins come with it, from Elgato Key
-Lights to UniFi Protect cameras, Shelly, Zigbee2MQTT and Sonos, Philips Hue and IKEA DIRIGERA straight from their bridges, and Wingman, which brings in the Home app's own accessories through a Mac; [docs/plugins.md](docs/plugins.md) explains how to write or port one. Its web UI
+Lights to UniFi Protect cameras, Shelly, Zigbee2MQTT and Sonos, Philips Hue and IKEA DIRIGERA straight from their bridges, and Wingman, which brings in the Home app's own accessories through [Homeswift Wingman](https://apps.apple.com/app/homeswift-wingman/id6826948479), a Mac app on the Mac App Store; [docs/plugins.md](docs/plugins.md) explains how to write or port one. Its web UI
 shows every accessory as a widget of its kind, on a wall you arrange. Drag and resize tiles, combine compatible
 lights, switches, fans or blinds into dashboard groups, and filter devices that do not respond. See
 [the widget guide](docs/widgets.md) and [the web UI guide](docs/ui.md).
@@ -207,7 +207,7 @@ over Bluetooth; macOS asks once for Bluetooth access for the app that runs it (t
 | [UniFi Protect](Plugins/UniFiProtect) | `UniFi Protect` | UniFi Protect cameras and doorbells (live video, HomeKit Secure Video), sensors, lights, chimes |
 | [V2C Trydan](Plugins/V2CTrydan) | `V2CTrydan` | Experimental: V2C Trydan EV chargers on the local network: charging, the current offered, the charger's lock, the car plugged in, power and energy |
 | [Weather](Plugins/Weather) | `Weather` | The weather where the home is (the Location under Settings), from Open-Meteo with no account: temperature, humidity, an Is raining sensor, and Eve's air pressure, condition, wind, rain and UV |
-| [Wingman](Plugins/Wingman) | `Wingman` | The Home app's accessories (Matter ones too) through [Homeswift Wingman](https://github.com/mp-consulting/homeswift-wingman) on a Mac: in the web UI, scenes and MCP, never published to HomeKit again; the Home Link that keeps the bridge's Rooms, Zones and Groups the same as Apple Home's |
+| [Wingman](Plugins/Wingman) | `Wingman` | The Home app's accessories (Matter ones too) through [Homeswift Wingman](https://apps.apple.com/app/homeswift-wingman/id6826948479) (Mac App Store) on a Mac: in the web UI, scenes and MCP, never published to HomeKit again; the Home Link that keeps the bridge's Rooms, Zones and Groups the same as Apple Home's |
 | [Z-Wave JS](Plugins/ZWaveJS) | `ZWaveJS` | Experimental: the nodes of a Z-Wave network through zwave-js-server (on its own, Z-Wave JS UI, Home Assistant's add-on), included from Add accessories: switches, dimmers, colour and white lights with Adaptive Lighting, fans, covers, garage doors, sirens, locks, thermostats, sensors, meters and scene buttons |
 | [Zigbee2MQTT](Plugins/Zigbee2MQTT) | `zigbee2mqtt` | Experimental: the devices and groups of a Zigbee2MQTT installation (lights, switches, blinds, locks, thermostats, sensors, remotes), over its MQTT broker; new devices join from Add accessories ([docs/zigbee-zwave.md](docs/zigbee-zwave.md)) |
 
@@ -228,6 +228,18 @@ The **Synology package** runs the bridge without Docker, on DSM 7.0 or later and
 Manager: download `homeswift-<arch>-<version>.spk` from the release and install it in Package Center with
 **Manual Install** ([docs/synology.md](docs/synology.md#the-package)). The install wizard creates the web UI's
 account; over SSH, `sudo homeswift` runs the bridge's commands on the package's data.
+
+## Homeswift Wingman
+
+<a href="https://apps.apple.com/app/homeswift-wingman/id6826948479"><img src="site/wingman.svg" width="96" height="96" align="right" alt="Homeswift Wingman icon: a white house with wings, on an orange square"></a>
+
+[Homeswift Wingman](https://apps.apple.com/app/homeswift-wingman/id6826948479) is a menu bar app for the Mac that brings Apple Home to the bridge. It reads the Home app
+through HomeKit and serves it over TLS to the Homeswift bridges paired with it, wherever they run: the same Mac, a
+Synology, a Linux container. With the [Wingman plugin](Plugins/Wingman), the Home app's accessories (Matter ones too)
+join the web UI, scenes, automations and the MCP tools without being published to HomeKit again, and the Home Link keeps
+the bridge's rooms, zones and groups the same as Apple Home's. It needs macOS 27.0.1 or later on Apple Silicon.
+
+<a href="https://apps.apple.com/app/homeswift-wingman/id6826948479"><img src="site/badges/mac-app-store-en.svg" height="48" alt="Download on the Mac App Store"></a>
 
 ## The Assistant
 
