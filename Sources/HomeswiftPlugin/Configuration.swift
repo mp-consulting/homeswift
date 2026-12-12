@@ -391,7 +391,8 @@ public struct HomeswiftConfiguration: Sendable {
         return platform.isEmpty ? nil : platform
     }
 
-    /// A config.json for the first launch: a bridge with a random username and pin, and no platforms.
+    /// A config.json for the first launch: a bridge with a random username and pin, and the web UI, as the container
+    /// image and the Synology package start with, so a Homebrew or source install has it too.
     public static func makeDefault(name: String = "Homeswift") -> Data {
         let username = "0E:" + (0..<5).map { _ in String(format: "%02X", UInt8.random(in: 0...255)) }.joined(separator: ":")
         let text = """
@@ -402,7 +403,9 @@ public struct HomeswiftConfiguration: Sendable {
                 "pin": "\(SetupCode.random().rawValue)"
               },
               "accessories": [],
-              "platforms": []
+              "platforms": [
+                { "platform": "HomeswiftUI" }
+              ]
             }
 
             """

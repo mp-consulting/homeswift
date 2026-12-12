@@ -38,7 +38,7 @@ let usage = """
 
     Runs a HomeKit bridge with the plugins listed in <path>/config.json and prints its setup code.
     The file has Homebridge's shape: a "bridge" block and "platforms" blocks (see docs/plugins.md).
-    A default config.json is created on the first run. A { "platform": "HomeswiftUI" } block adds the
+    A default config.json is created on the first run, with a { "platform": "HomeswiftUI" } block: the
     web UI on port 8581 (docs/ui.md).
 
     Options:

@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The `config.json` the first run writes has a `{ "platform": "HomeswiftUI" }` block, so a Homebrew or source install
+  starts with the web UI on port 8581, as the container image and the Synology package already did. The set-up code for
+  its first account is printed with the HomeKit setup code. An existing `config.json` is left as it is.
+
 ## [0.39.5] - 2026-12-05
 
 ### Fixed

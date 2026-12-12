@@ -144,8 +144,8 @@ setup code.
 swift run --scratch-path ~/Library/Caches/homeswift-build homeswift
 ```
 
-The first run creates a `config.json` with a random username and pin. Add platform blocks to it; a block
-written for the Homebridge version of a plugin works unchanged:
+The first run creates a `config.json` with a random username and pin, and the web UI on port 8581. Add platform blocks
+to it; a block written for the Homebridge version of a plugin works unchanged:
 
 ```json
 {
