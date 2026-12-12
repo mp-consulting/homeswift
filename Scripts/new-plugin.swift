@@ -994,6 +994,6 @@ print("""
     Created \(directory) (platform \(platform)): \(chosen.map(\.definition.title).joined(separator: ", ")), registered in Package.swift
     and Sources/HomeswiftCLI/Plugins.swift.
     Next: swift test --filter \(name)Tests, then the TODOs in \(directory). docs/plugins.md and CONTRIBUTING.md say what a
-    plugin needs before its pull request.
+    plugin needs before its pull request; node Scripts/site-version.mjs counts it on homeswift.dev and in the README.
     """)
 for note in notes { print("Note: \(note)") }

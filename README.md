@@ -24,7 +24,7 @@ services and characteristics, react to writes from the Home app, set values when
 Homeswift takes care of pairing, encryption, Bonjour and keeping the accessory's identity across launches.
 
 It is also a Homebridge written in Swift: the `homeswift` bridge reads a Homebridge-style `config.json` and
-runs the plugins compiled into it, one small binary, no Node.js, no npm. Forty-five plugins come with it, from Elgato Key
+runs the plugins compiled into it, one small binary, no Node.js, no npm. It comes with 46 plugins, from Elgato Key
 Lights to UniFi Protect cameras, Shelly, Zigbee2MQTT and Sonos, Philips Hue and IKEA DIRIGERA straight from their bridges, and Wingman, which brings in the Home app's own accessories through [Homeswift Wingman](https://apps.apple.com/app/homeswift-wingman/id6826948479), a Mac app on the Mac App Store; [docs/plugins.md](docs/plugins.md) explains how to write or port one. Its web UI
 shows every accessory as a widget of its kind, on a wall you arrange. Drag and resize tiles, combine compatible
 lights, switches, fans or blinds into dashboard groups, and filter devices that do not respond. See
@@ -144,8 +144,8 @@ setup code.
 swift run --scratch-path ~/Library/Caches/homeswift-build homeswift
 ```
 
-The first run creates a `config.json` with a random username and pin. Add platform blocks to it; a block
-written for the Homebridge version of a plugin works unchanged:
+The first run creates a `config.json` with a random username and pin, and the web UI on port 8581. Add platform blocks
+to it; a block written for the Homebridge version of a plugin works unchanged:
 
 ```json
 {
@@ -191,7 +191,6 @@ over Bluetooth; macOS asks once for Bluetooth access for the app that runs it (t
 | [Presence](Plugins/Presence) | `Presence` | Who is home: a Person per person in the home, known by the phones and watches they carry on the network (ARP and a probe), and Anyone Home, as occupancy sensors (Persons added on Add accessories) |
 | [Reolink](Plugins/Reolink) | `Reolink` | Experimental: Reolink cameras, doorbells, NVRs and Home Hubs on the LAN: live video, HomeKit Secure Video, motion and AI detections by push, floodlights, sirens and IR lights |
 | [Renault](Plugins/Renault) | `Renault` | Experimental: Renault, Dacia and Alpine cars through MyRenault: battery, charging, plug, climate, horn and lights, temperatures (signed in on Add accessories, with the e-mailed code) |
-| [Reolink](Plugins/Reolink) | `Reolink` | Experimental: Reolink cameras, doorbells, NVRs and Home Hubs on the LAN: live video, HomeKit Secure Video, motion and AI detections by push, floodlights, sirens and IR lights |
 | [Ring](Plugins/Ring) | `Ring` | Experimental: Ring alarm, Smart Lighting, cameras and doorbells (snapshots, motion, rings by push; no live video yet), chimes and intercoms |
 | [Roborock](Plugins/Roborock) | `RoborockVacuumPlatform` | Experimental: Roborock robot vacuums, on the LAN with the cloud's MQTT as a fallback: clean, dock, mop washing, scenes, brushes and filter |
 | [Shelly](Plugins/Shelly) | `ShellyNG`, `Shelly` | Experimental: Shelly Plus, Pro, Gen3 and Gen4 relays, covers, buttons, lights and meters (WebSocket RPC), and Gen 1 devices (CoIoT and HTTP) |

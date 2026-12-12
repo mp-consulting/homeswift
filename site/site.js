@@ -13,25 +13,25 @@
     en: {
       on: 'On', off: 'Off', closed: 'Closed', open: (p) => `Open · ${p}`, locked: 'Locked · hold', unlocked: 'Unlocked · hold',
       heating: (t) => `Heating to ${t}°`, idle: (t) => `Idle · ${t}° inside`, pct: (n) => `${n} %`, bigPct: (n) => `${n}%`,
-      copy: 'Copy', copied: 'Copied', selected: 'Selected', less: 'less', faster: 'faster',
+      less: 'less', faster: 'faster',
       rows: [['Memory at idle', 'Resident size'], ['Startup', 'Launch to listening'], ['Pair verify', 'Round trips, median'], ['Event latency', 'Write to notification, median']],
     },
     fr: {
       on: 'Allumé', off: 'Éteint', closed: 'Fermé', open: (p) => `Ouvert · ${p}`, locked: 'Verrouillée', unlocked: 'Déverrouillée',
       heating: (t) => `Chauffage à ${t}°`, idle: (t) => `Au repos · ${t}° à l'intérieur`, pct: (n) => `${n}${nnbsp}%`, bigPct: (n) => `${n}${nnbsp}%`,
-      copy: 'Copier', copied: 'Copié', selected: 'Sélectionné', less: 'de moins', faster: 'plus rapide',
+      less: 'de moins', faster: 'plus rapide',
       rows: [['Mémoire au repos', 'Taille résidente'], ['Démarrage', "Du lancement à l'écoute"], ['Vérification du jumelage', 'Allers-retours, médiane'], ['Latence des événements', "De l'écriture à la notification, médiane"]],
     },
     es: {
       on: 'Encendido', off: 'Apagado', closed: 'Cerrada', open: (p) => `Abierta · ${p}`, locked: 'Bloqueada · mantén', unlocked: 'Desbloqueada · mantén',
       heating: (t) => `Calentando a ${t}°`, idle: (t) => `En reposo · ${t}° dentro`, pct: (n) => `${n}${nnbsp}%`, bigPct: (n) => `${n}${nnbsp}%`,
-      copy: 'Copiar', copied: 'Copiado', selected: 'Seleccionado', less: 'menos', faster: 'más rápido',
+      less: 'menos', faster: 'más rápido',
       rows: [['Memoria en reposo', 'Tamaño residente'], ['Arranque', 'Del inicio a la escucha'], ['Verificación del emparejamiento', 'Idas y vueltas, mediana'], ['Latencia de eventos', 'De la escritura a la notificación, mediana']],
     },
     pt: {
       on: 'Ligado', off: 'Desligado', closed: 'Fechado', open: (p) => `Aberto · ${p}`, locked: 'Trancada', unlocked: 'Destrancada',
       heating: (t) => `A aquecer até ${t}°`, idle: (t) => `Em repouso · ${t}° no interior`, pct: (n) => `${n}${nnbsp}%`, bigPct: (n) => `${n}${nnbsp}%`,
-      copy: 'Copiar', copied: 'Copiado', selected: 'Selecionado', less: 'menos', faster: 'mais rápido',
+      less: 'menos', faster: 'mais rápido',
       rows: [['Memória em repouso', 'Tamanho residente'], ['Arranque', 'Do início à escuta'], ['Verificação do emparelhamento', 'Idas e voltas, mediana'], ['Latência de eventos', 'Da escrita à notificação, mediana']],
     },
   };
@@ -195,36 +195,4 @@
     barThem.style.width = `calc((100% - 5.5rem) * ${them / max})`;
     bench.appendChild(row);
   }
-
-  // Install tabs and copy buttons.
-  // The selection is a thumb that slides to the chosen segment (site.css, .seg.thumb).
-  const seg = document.querySelector('.seg');
-  const tabs = document.querySelectorAll('.seg button');
-  const moveThumb = () => {
-    const on = seg.querySelector('[aria-selected="true"]');
-    if (!on) return;
-    seg.style.setProperty('--x', `${on.offsetLeft}px`); seg.style.setProperty('--w', `${on.offsetWidth}px`);
-  };
-  if (seg) {
-    seg.classList.add('thumb'); moveThumb();
-    requestAnimationFrame(() => seg.classList.add('ready'));
-    addEventListener('resize', moveThumb);
-    document.fonts?.ready.then(moveThumb);
-  }
-  tabs.forEach((b) => b.addEventListener('click', () => {
-    tabs.forEach((t) => t.setAttribute('aria-selected', t === b));
-    moveThumb();
-    document.querySelectorAll('#install .term').forEach((p) => { p.hidden = p.dataset.pane !== b.dataset.pane; });
-  }));
-  document.querySelectorAll('.copy').forEach((btn) => btn.addEventListener('click', () => {
-    const text = btn.parentElement.querySelector('pre').innerText;
-    const done = () => {
-      btn.textContent = L.copied; btn.classList.add('done');
-      setTimeout(() => { btn.textContent = L.copy; btn.classList.remove('done'); }, 1400);
-    };
-    navigator.clipboard?.writeText(text).then(done, () => {
-      const r = document.createRange(); r.selectNodeContents(btn.parentElement.querySelector('pre'));
-      const s = getSelection(); s.removeAllRanges(); s.addRange(r); btn.textContent = L.selected;
-    });
-  }));
 })();

@@ -275,7 +275,10 @@ struct ConfigurationTests {
         #expect(configuration.bridge.name == "Homeswift")
         #expect(HomeswiftConfiguration.isDeviceID(try #require(configuration.bridge.username)))
         #expect(SetupCode(try #require(configuration.bridge.pin)) != nil)
-        #expect(configuration.platforms.isEmpty)
+        // The web UI only, with its defaults: the first account is made with the set-up code the bridge prints.
+        #expect(configuration.platforms.map(\.platform) == ["HomeswiftUI"])
+        let block = try #require(JSONSerialization.jsonObject(with: configuration.platforms[0].json) as? [String: String])
+        #expect(block == ["platform": "HomeswiftUI"])
     }
 
     @Test func registersPluginTypes() async throws {
