@@ -7,7 +7,7 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Homeswift: o Homebridge, reescrito em Swift</title>
-<meta name="description" content="O Homebridge, reescrito em Swift. Um pequeno binário que fala HomeKit, executa a configuração e os plugins do Homebridge e, em repouso, ocupa cerca de 10 MB.">
+<meta name="description" content="O Homebridge, reescrito em Swift. Um pequeno binário que fala HomeKit, executa a configuração e os plugins do Homebridge e, em repouso, ocupa 10,5 MB.">
 <link rel="canonical" href="https://homeswift.dev/pt/bridge.html">
 <link rel="alternate" hreflang="en" href="https://homeswift.dev/bridge.html">
 <link rel="alternate" hreflang="fr" href="https://homeswift.dev/fr/bridge.html">
@@ -27,6 +27,7 @@
 <link rel="stylesheet" href="../site.css">
 </head>
 <body>
+<a class="skip" href="#top">Saltar para o conteúdo</a>
 <!-- A translated copy of ../bridge.html, the English page: keep it in step with it (text, benchmark numbers, the
      plugin list, markup). -->
 
@@ -47,8 +48,11 @@
     <symbol id="i-plug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="3" width="12" height="18" rx="3"/><path d="M10.5 9v2M13.5 9v2"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
     <symbol id="i-unlock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.7-1.5"/></symbol>
-    <symbol id="i-gh" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.6 2.4 1.1 3 .9.1-.7.4-1.1.6-1.4-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></symbol><symbol id="i-gh" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.6 2.4 1.1 3 .9.1-.7.4-1.1.6-1.4-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
     <symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5zM4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></symbol>
     <symbol id="i-heart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z"/></symbol>
     <symbol id="i-gift" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="8" width="17" height="4.5" rx="1"/><path d="M5.5 12.5V20h13v-7.5M12 8v12M12 8c-1-3-4.5-4-5.3-2.2C6 7.4 9 8 12 8zm0 0c1-3 4.5-4 5.3-2.2C18 7.4 15 8 12 8z"/></symbol>
   </defs>
@@ -56,18 +60,30 @@
 
 <header class="nav band">
   <div class="wrap nav-bar">
-    <a class="brand" href="/pt/" aria-label="Página inicial do Homeswift"><svg aria-hidden="true"><use href="#logo"/></svg>Homeswift</a>
-    <nav class="nav-links" aria-label="Secções">
-      <a href="/pt/">Agentes de IA</a>
-      <a href="#performance">Desempenho</a>
-      <a href="#features">Funcionalidades</a>
-      <a href="#history">Histórico</a>
-      <a href="#plugins">Plugins</a>
-      <a href="#wingman">Wingman</a>
-      <a href="#install">Instalação</a>
-      <a href="https://github.com/mp-consulting/homeswift/tree/main/docs">Docs</a>
-    </nav>
-    <a class="btn btn-plain" href="https://github.com/mp-consulting/homeswift"><svg aria-hidden="true"><use href="#i-gh"/></svg>GitHub</a>
+    <a class="brand" href="./" aria-label="Início do Homeswift"><svg aria-hidden="true"><use href="#logo"/></svg>Homeswift</a>
+    <div class="nav-panel" id="nav-panel">
+      <nav class="nav-links" aria-label="Principal">
+        <a href="./">IA</a>
+        <a href="bridge.html" aria-current="page">Ponte</a>
+        <a href="#install">Instalar</a>
+        <a href="https://github.com/mp-consulting/homeswift/tree/main/docs">Documentação</a>
+      </nav>
+      <nav class="nav-sections" aria-label="Nesta página">
+        <p>Nesta página</p>
+        <a href="#performance">Desempenho</a>
+        <a href="#features">Funcionalidades</a>
+        <a href="#history">Histórico</a>
+        <a href="#automations">Automações</a>
+        <a href="#scenes">Modelos de cena</a>
+        <a href="#brains">Modelos</a>
+        <a href="#plugins">Plugins</a>
+        <a href="#wingman">Wingman</a>
+        <a href="#developers">Programadores</a>
+      </nav>
+      <select class="lang" id="lang" aria-label="Idioma"><option value="/bridge.html" lang="en">English</option><option value="/fr/bridge.html" lang="fr">Français</option><option value="/es/bridge.html" lang="es">Español</option><option value="/pt/bridge.html" lang="pt" selected>Português</option></select>
+    </div>
+    <button type="button" class="btn btn-plain menu" aria-expanded="false" aria-controls="nav-panel"><svg aria-hidden="true"><use href="#i-menu"/></svg><span>Menu</span></button>
+    <a class="btn btn-plain gh" href="https://github.com/mp-consulting/homeswift" aria-label="GitHub"><svg aria-hidden="true"><use href="#i-gh"/></svg><span>GitHub</span></a>
   </div>
 </header>
 
@@ -78,7 +94,7 @@
         <a class="news" href="#history"><b>Novo</b><span>Histórico, diário de bordo, Z-Wave e sensores Bluetooth</span></a>
         <p class="eyebrow">O Homebridge, reescrito em Swift</p>
         <h1>Todos os dispositivos, na app&nbsp;Casa.</h1>
-        <p class="lede">O Homeswift leva para o HomeKit as luzes, os aparelhos de ar condicionado, as câmaras e as fechaduras que a Apple nunca certificou. Um único binário pequeno executa a configuração e os plugins do Homebridge, sem Node.js nem npm, e em repouso ocupa cerca de 10&nbsp;MB.</p>
+        <p class="lede">O Homeswift leva para o HomeKit as luzes, os aparelhos de ar condicionado, as câmaras e as fechaduras que a Apple nunca certificou. Um único binário pequeno executa a configuração e os plugins do Homebridge, sem Node.js nem npm, e em repouso ocupa 10,5&nbsp;MB.</p>
         <div class="cta">
           <a class="btn btn-primary" href="#install">Começar</a>
           <a class="btn btn-plain" href="https://github.com/mp-consulting/homeswift"><svg aria-hidden="true"><use href="#i-gh"/></svg>Ver o código</a>
@@ -161,73 +177,38 @@
         <p class="eyebrow">O que traz</p>
         <h2>Tudo o que uma ponte precisa. Nada a mais.</h2>
       </div>
-      <div class="grid">
-        <article class="card wide">
-          <div>
-            <div class="glyph tone-orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 11 12 4l8 7M6 9.5V20h12V9.5"/></svg></div>
-            <h3>Adicione-a com o código da etiqueta</h3>
-            <p>Emparelhamento com um código de 8 dígitos por SRP-6a, sessões cifradas em cada pedido, até 16 controladores. Cada acessório mantém os seus IDs, por isso divisões, cenas e automatizações sobrevivem aos reinícios.</p>
-          </div>
-          <div class="code-label" aria-label="Exemplo de código de configuração 0052-1956">
+      <div class="feature-groups">
+        <div class="feature-group">
+          <h3>Na app Casa</h3>
+          <div class="code-label" role="img" aria-label="Exemplo de código de configuração 0052-1956">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11 12 4l9 7M5.5 9.5V20h13V9.5"/></svg>
             <div class="digits">0052<br>1956</div>
           </div>
-        </article>
-        <article class="card">
-          <div class="glyph tone-violet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></div>
-          <h3>A configuração do Homebridge, tal como está</h3>
-          <p>Lê um config.json ao estilo do Homebridge. Os plugins mantêm os nomes de plataforma e de opções, as pontes secundárias funcionam da mesma forma, e cada alteração é validada com o esquema do plugin antes de ser guardada.</p>
-        </article>
-        <article class="card">
-          <div class="glyph tone-blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></svg></div>
-          <h3>Câmaras e campainhas</h3>
-          <p>Vídeo em direto e instantâneos por SRTP, gravação com HomeKit Secure Video, áudio bidirecional e o toque da campainha, com o FFmpeg a tratar da codificação.</p>
-        </article>
-        <article class="card">
-          <div class="glyph tone-yellow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="18" height="8" rx="2"/></svg></div>
-          <h3>Uma interface web à imagem da Casa</h3>
-          <p>Cada acessório é um widget num mural organizado à medida. Estado, plugins, configuração, registos e cópias de segurança ficam ao lado, protegidos por contas próprias, com autenticação de dois fatores opcional.</p>
-        </article>
-        <article class="card">
-          <div class="glyph tone-green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2"/></svg></div>
-          <h3>Um Assistente, para quem o quiser</h3>
-          <p>Pergunte porque é que uma luz deixou de responder, peça a explicação de um registo ou receba um resumo diário. Opcional, com orçamento, e tudo o que é sensível é ocultado antes de chegar a um fornecedor.</p>
-        </article>
-        <article class="card span2">
-          <div class="glyph tone-grey"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 7 4 12l5 5M15 7l5 5-5 5"/></svg></div>
-          <h3>A casa no Claude e noutras apps de IA</h3>
-          <p>Um servidor MCP que o claude.ai e as apps Claude adicionam como conector: inicia-se sessão com a conta da interface web e escolhe-se o que pode fazer. Tudo o que é destrutivo pede confirmação primeiro, cada alteração fica registada, e fechaduras, portas de garagem e alarmes passam por uma única ferramenta protegida.</p>
-        </article>
-        <article class="card">
-          <div class="glyph tone-teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="M12 7v4M12 11 6.5 16.5M12 11l5.5 5.5"/></svg></div>
-          <h3>Google Home, Alexa e Home Assistant também</h3>
-          <p>Ative a ponte Matter e os mesmos acessórios juntam-se a qualquer ecossistema Matter, nos dois sentidos, com um só código de emparelhamento. As fechaduras ficam de fora a menos que as autorize.</p>
-        </article>
-        <article class="card span2">
-          <div class="glyph tone-pink"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></div>
-          <h3>Corre onde a casa corre</h3>
-          <p>Um contentor para amd64 e arm64, um pacote Synology para o DSM 7, ou um simples binário em macOS 14 e Linux.</p>
-        </article>
-          <article class="card">
-            <div class="glyph tone-orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg></div>
-            <h3>Automações que sabem quem está em casa</h3>
-            <p>Acionadas por uma hora, o sol, uma alteração ou alguém a chegar a casa, seguidas de passos por ordem. Uma notificação pode trazer botões, e uma fechadura nunca se mexe sem perguntar.</p>
-          </article>
-          <article class="card">
-            <div class="glyph tone-violet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h18" stroke-dasharray="2 3"/><path d="m3 18 5-5 4 3 5-8 4 4"/></svg></div>
-            <h3>Sensores feitos de outros sensores</h3>
-            <p>Uma temperatura acima de um limiar, a média de três termómetros, uma porta aberta há mais de dez minutos: acessórios que a ponte tira de outros.</p>
-          </article>
-          <article class="card">
-            <div class="glyph tone-blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5h12L6 19h12"/></svg></div>
-            <h3>Zigbee e Z-Wave, emparelhados a partir da ponte</h3>
-            <p>Adicione uma lâmpada Zigbee ou uma fechadura Z-Wave a partir de Adicionar acessórios, PIN S2 incluído: o Zigbee2MQTT e o Z-Wave JS tratam do rádio, ao lado da ponte no mesmo docker-compose.yml.</p>
-          </article>
-          <article class="card">
-            <div class="glyph tone-teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 7 10 10-5 4V3l5 4L7 17"/></svg></div>
-            <h3>Sensores Bluetooth, onde houver um ESP32</h3>
-            <p>Os proxies Bluetooth do ESPHome ouvem sensores BTHome, Xiaomi e Govee, incluindo os cifrados, em cada divisão com um proxy.</p>
-          </article>
+          <dl>
+            <div><dt>Adicione-a com o código da etiqueta</dt><dd>Emparelhe-a com o código de 8 dígitos, a partir de até 16 controladores, com cada pedido cifrado. Cada acessório mantém os seus IDs, por isso divisões, cenas e automatizações sobrevivem aos reinícios. O emparelhamento é SRP-6a, como o da Apple.</dd></div>
+            <div><dt>A configuração do Homebridge, tal como está</dt><dd>Lê um config.json ao estilo do Homebridge. Os plugins mantêm os nomes de plataforma e de opções, as pontes secundárias funcionam da mesma forma, e cada alteração é validada com o esquema do plugin antes de ser guardada.</dd></div>
+            <div><dt>Câmaras e campainhas</dt><dd>Vídeo em direto e instantâneos, gravação com HomeKit Secure Video, áudio bidirecional e o toque da campainha. O FFmpeg codifica, o SRTP transporta.</dd></div>
+          </dl>
+        </div>
+        <div class="feature-group">
+          <h3>Para lá da Apple</h3>
+          <dl>
+            <div><dt>A casa no Claude e noutras apps de IA</dt><dd>Um servidor MCP que o claude.ai e as apps Claude adicionam como conector: inicia-se sessão com a conta da interface web e escolhe-se o que pode fazer. Tudo o que é destrutivo pede confirmação primeiro, cada alteração fica registada, e fechaduras, portas de garagem e alarmes passam por uma única ferramenta protegida.</dd></div>
+            <div><dt>Um Assistente, para quem o quiser</dt><dd>Pergunte porque é que uma luz deixou de responder, peça a explicação de um registo ou receba um resumo diário. Opcional, com orçamento, e tudo o que é sensível é ocultado antes de chegar a um fornecedor.</dd></div>
+            <div><dt>Google Home, Alexa e Home Assistant também</dt><dd>Ative a ponte Matter e os mesmos acessórios juntam-se a qualquer ecossistema Matter, nos dois sentidos, com um só código de emparelhamento. As fechaduras ficam de fora a menos que as autorize.</dd></div>
+            <div><dt>Zigbee e Z-Wave, emparelhados a partir da ponte</dt><dd>Adicione uma lâmpada Zigbee ou uma fechadura Z-Wave a partir de Adicionar acessórios, PIN S2 incluído: o Zigbee2MQTT e o Z-Wave JS tratam do rádio, ao lado da ponte no mesmo docker-compose.yml.</dd></div>
+            <div><dt>Sensores Bluetooth, onde houver um ESP32</dt><dd>Os proxies Bluetooth do ESPHome ouvem sensores BTHome, Xiaomi e Govee, incluindo os cifrados, em cada divisão com um proxy.</dd></div>
+          </dl>
+        </div>
+        <div class="feature-group">
+          <h3>No dia a dia</h3>
+          <dl>
+            <div><dt>Uma interface web à imagem da Casa</dt><dd>Cada acessório é um widget num mural organizado à medida. Estado, plugins, configuração, registos e cópias de segurança ficam ao lado, protegidos por contas próprias, com autenticação de dois fatores opcional.</dd></div>
+            <div><dt>Automações que sabem quem está em casa</dt><dd>Acionadas por uma hora, o sol, uma alteração ou alguém a chegar a casa, seguidas de passos por ordem. Uma notificação pode trazer botões, e uma fechadura nunca se mexe sem perguntar.</dd></div>
+            <div><dt>Sensores feitos de outros sensores</dt><dd>Uma temperatura acima de um limiar, a média de três termómetros, uma porta aberta há mais de dez minutos: acessórios que a ponte tira de outros.</dd></div>
+            <div><dt>Corre onde a casa corre</dt><dd>Um contentor para amd64 e arm64, um pacote Synology para o DSM 7, ou um simples binário em macOS 14 e Linux.</dd></div>
+          </dl>
+        </div>
       </div>
     </div>
   </section>
@@ -412,61 +393,183 @@
     </div>
   </section>
 
+  <section class="band" id="automations">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Automações</p>
+        <h2>Automações que sabem quem está em casa.</h2>
+        <p class="lede">Diga o que deve acontecer e o assistente escreve a automação para a rever: quando, só se, e o quê. A presença sabe quem está em casa pelos telemóveis de cada um, e uma notificação pode perguntar-lhe primeiro.</p>
+      </div>
+      <!-- A drawing (demonstration names), not a screenshot: an Automation as the Automations page shows it, the
+           notification it sends with its buttons, and the Persons it watches. -->
+      <div class="auto-stage" aria-hidden="true">
+        <div class="auto-card">
+          <div class="auto-head">
+            <span class="auto-glyph"><svg><use href="#i-bolt"/></svg></span>
+            <div><strong>O último a sair</strong><small>Automação · Ativa</small></div>
+            <span class="auto-switch"></span>
+          </div>
+          <ol class="auto-steps">
+            <li><span class="auto-kind">Quando</span><span>Já todos saíram de casa</span></li>
+            <li><span class="auto-kind">Só se</span><span>A porta da garagem está aberta</span></li>
+            <li><span class="auto-kind">Depois</span><span>Desligar todas as luzes e tomadas</span></li>
+            <li><span class="auto-kind">Depois</span><span>Notificar, com dois botões</span></li>
+          </ol>
+        </div>
+        <div class="auto-side">
+          <div class="notif">
+            <div class="notif-head"><svg><use href="#logo"/></svg><strong>Homeswift</strong><small>agora</small></div>
+            <p>Já todos saíram e a porta da garagem está aberta.</p>
+            <div class="notif-actions"><span>Fechá-la</span><span>Deixá-la aberta</span></div>
+          </div>
+          <div class="persons">
+            <div class="person"><span class="avatar">A</span><div><strong>Alex</strong><small>Ausente · 4 min</small></div></div>
+            <div class="person"><span class="avatar two">S</span><div><strong>Sam</strong><small>Ausente · 1 h</small></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="asks">
+        <div class="ask"><q>Quando o último sair, desliga tudo.</q><p>A presença sabe quem está em casa pelos telemóveis na rede. O assistente escreve a automação; você revê-a e guarda-a.</p></div>
+        <div class="ask"><q>Pergunta-me antes de fechar a garagem à noite.</q><p>A notificação traz os botões, no ntfy, no Telegram ou no browser. Para uma porta de garagem, uma fechadura ou um alarme, um toque abre uma confirmação depois de iniciar sessão.</p></div>
+        <div class="ask"><q>Avisa-me quando a máquina de lavar acabar.</q><p>Um acionador na potência da tomada que fica abaixo de 5 W durante cinco minutos, e depois uma notificação. Nenhum dispositivo novo, só a tomada.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="scenes">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Modelos de cenas</p>
+        <h2>Prepare a cena.</h2>
+        <p class="lede">Modelos de cenas para as luzes de uma divisão: ambientes calmos, efeitos que as luzes de cada marca reproduzem nativamente e sequências temporizadas. Experimente um numa divisão, guarde-o ou anule-o.</p>
+      </div>
+      <div class="moods" role="group" aria-label="Alguns modelos de cenas">
+        <div class="mood" data-mood="candlelight"><img class="swatch" src="/moods/candlelight.webp" width="44" height="44" alt=""><strong>Luz de velas</strong><span>Luz muito quente e ténue para o jantar.</span></div>
+        <div class="mood moving" data-mood="fireplace"><img class="swatch" src="/moods/fireplace.webp" width="44" height="44" alt=""><strong>Lareira</strong><span>Vermelhos, laranjas e âmbar a dançar de forma irregular.</span></div>
+        <div class="mood moving" data-mood="ocean"><img class="swatch" src="/moods/ocean.webp" width="44" height="44" alt=""><strong>Oceano</strong><span>Azuis e turquesas que passam de luz em luz como ondas.</span></div>
+        <div class="mood moving" data-mood="northern-lights"><img class="swatch" src="/moods/northern-lights.webp" width="44" height="44" alt=""><strong>Aurora boreal</strong><span>Verde, turquesa e violeta a deslizar lentamente.</span></div>
+        <div class="mood moving" data-mood="sunset"><img class="swatch" src="/moods/sunset.webp" width="44" height="44" alt=""><strong>Pôr do sol</strong><span>Dez minutos do amarelo dourado a um vermelho ténue, passando pelo laranja e pelo rosa.</span></div>
+        <div class="mood moving" data-mood="disco"><img class="swatch" src="/moods/disco.webp" width="44" height="44" alt=""><strong>Disco</strong><span>Cada luz salta para uma cor viva a cada batida.</span></div>
+        <div class="mood moving" data-mood="police"><img class="swatch" src="/moods/police.webp" width="44" height="44" alt=""><strong>Sirene de polícia</strong><span>Vermelho e azul a trocar de luz em luz.</span></div>
+        <div class="mood moving" data-mood="halloween"><img class="swatch" src="/moods/halloween.webp" width="44" height="44" alt=""><strong>Halloween</strong><span>Roxo e laranja com um tremeluzir inquietante.</span></div>
+      </div>
+      <div class="asks">
+        <div class="ask"><q>Transforma a sala num bar de jazz.</q><p>O assistente escreve a cena a partir das suas palavras: as cores, quanto tempo dura cada uma, se se repete. Fica a saber quantas luzes há, nunca os seus nomes. Experimente-a e depois anule-a ou guarde-a.</p></div>
+        <div class="ask"><q>Halloween nas luzes da sala de jantar.</q><p>Roxo e laranja com um tremeluzir inquietante durante meia hora, e depois cada luz volta ao que era. Ou diga «parar».</p></div>
+        <div class="ask"><q>Um pôr do sol de dez minutos no quarto.</q><p>Do amarelo dourado a um vermelho ténue, passando pelo laranja e pelo rosa, e as luzes ficam assim. Também é um modelo na página Cenas.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="brains">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">O modelo à sua escolha</p>
+        <h2>Traga o seu próprio cérebro.</h2>
+        <p class="lede">O assistente é opcional, fica desligado até o adicionar e fala com o fornecedor que escolher, por HTTPS simples.</p>
+      </div>
+      <div class="brains">
+        <div class="brain"><strong>Claude</strong><span>Opus 5.5 por predefinição; Haiku quando o custo conta</span></div>
+        <div class="brain"><strong>OpenAI</strong><span>API Responses, nada guardado do lado deles</span></div>
+        <div class="brain"><strong>Gemini</strong><span>Flash por predefinição, um contexto de 1 milhão de tokens</span></div>
+        <div class="brain"><strong>Local</strong><span>Ollama, LM Studio ou vLLM na sua rede</span></div>
+        <div class="brain"><strong>Apple on-device</strong><span>Só perguntas, nada sai do Mac</span></div>
+      </div>
+    </div>
+  </section>
+
   <section class="band" id="plugins">
     <div class="wrap">
       <div class="section-head">
         <p class="eyebrow">Plugins</p>
-        <h2>Quarenta e três plugins, já incluídos.</h2>
-        <p class="lede">Dez são adaptações dos plugins do Homebridge que talvez já estejam em uso. Outros vinte e um, do Shelly e do Zigbee2MQTT ao Ring e ao Somfy TaHoma, foram escritos de raiz e leem a configuração do plugin do Homebridge que substituem. Cinco não têm um plugin do Homebridge a substituir: os carros Renault, os carregadores V2C, os inversores solares APsystems e as câmaras Reolink e IMOU. Os auxiliares não têm nenhum dispositivo: são sensores que a ponte calcula a partir dos seus outros acessórios. O Philips Hue e o IKEA DIRIGERA falam com as suas pontes na rede; o Wingman, com a app <a href="https://apps.apple.com/app/homeswift-wingman/id6826948479">Homeswift Wingman</a> da Mac App Store, junta os acessórios da app Casa e mantém as divisões, zonas e grupos da ponte iguais aos da app Casa; o EcoFlow lê as suas estações de energia a partir da nuvem da EcoFlow; Meteorologia traz a meteorologia da Open-Meteo onde fica a casa; o Z-Wave JS junta uma rede Z-Wave através do zwave-js-server, o servidor do Z-Wave JS UI e do Home Assistant. O Presence sabe quem está em casa pelos telemóveis na rede. Matter Devices faz da ponte mais um controlador dos dispositivos Matter das suas outras apps, Thread incluídos. Cada um é testado com uma simulação do dispositivo ou da nuvem.</p>
+        <h2>46 plugins, já incluídos.</h2>
+        <p class="lede">Ports dos plugins do Homebridge que talvez já use, reescritas que leem a configuração tal como está e outros que o Homebridge nunca teve, cada um testado face a uma imitação do seu dispositivo ou da sua nuvem.</p>
       </div>
-      <div class="plugins">
-        <div class="plugin"><span class="mono">AP</span><div><strong>APsystems ECU</strong><span>Microinversores solares</span></div></div>
-        <div class="plugin"><span class="mono">IP</span><div><strong>Câmaras IP</strong><span>Qualquer câmara RTSP ou HTTP</span></div></div>
-        <div class="plugin"><span class="mono">IM</span><div><strong>IMOU</strong><span>Câmaras e campainhas</span></div></div>
-        <div class="plugin"><span class="mono">DC</span><div><strong>Daikin Cloud</strong><span>Ar condicionado</span></div></div>
-        <div class="plugin"><span class="mono">DL</span><div><strong>Dolphin</strong><span>Robôs de piscina</span></div></div>
-        <div class="plugin"><span class="mono">DU</span><div><strong>Dummy</strong><span>Interruptores e sensores para automações</span></div></div>
-        <div class="plugin"><span class="mono">DY</span><div><strong>Dyson Pure Cool</strong><span>Purificadores e ventoinhas</span></div></div>
-        <div class="plugin"><span class="mono">EF</span><div><strong>EcoFlow</strong><span>Estações de energia, baterias</span></div></div>
-        <div class="plugin"><span class="mono">EK</span><div><strong>Elgato Key Lights</strong><span>Key Light, Ring Light</span></div></div>
-        <div class="plugin"><span class="mono">ES</span><div><strong>ESPHome</strong><span>Interruptores, luzes, sensores Bluetooth</span></div></div>
-        <div class="plugin"><span class="mono">eW</span><div><strong>eWeLink</strong><span>Interruptores e tomadas Sonoff</span></div></div>
-        <div class="plugin"><span class="mono">GN</span><div><strong>Google Nest</strong><span>Termóstatos, câmaras</span></div></div>
-        <div class="plugin"><span class="mono">GV</span><div><strong>Govee</strong><span>Luzes</span></div></div>
-        <div class="plugin"><span class="mono">HE</span><div><strong>Helpers</strong><span>Limiares, médias, aberto tempo demais</span></div></div>
-        <div class="plugin"><span class="mono">HA</span><div><strong>Home Assistant</strong><span>As suas entidades, de todas as marcas que lê</span></div></div>
-        <div class="plugin"><span class="mono">HW</span><div><strong>HTTP Webhooks</strong><span>Acessórios virtuais, webhooks</span></div></div>
-        <div class="plugin"><span class="mono">IK</span><div><strong>IKEA DIRIGERA</strong><span>Luzes, tomadas, sensores</span></div></div>
-        <div class="plugin"><span class="mono">LG</span><div><strong>LG ThinQ</strong><span>Eletrodomésticos</span></div></div>
-        <div class="plugin"><span class="mono">MT</span><div><strong>Matter Devices</strong><span>Dispositivos Matter de outras apps</span></div></div>
-        <div class="plugin"><span class="mono">MH</span><div><strong>Magic Home</strong><span>Luzes e tomadas Wi-Fi</span></div></div>
-        <div class="plugin"><span class="mono">MQ</span><div><strong>MQTT Thing</strong><span>Dispositivos MQTT, tópico a tópico</span></div></div>
-        <div class="plugin"><span class="mono">PH</span><div><strong>Philips Ambilight TV</strong><span>Televisor, comando</span></div></div>
-        <div class="plugin"><span class="mono">HU</span><div><strong>Philips Hue</strong><span>Luzes, cenas, efeitos</span></div></div>
-        <div class="plugin"><span class="mono">HS</span><div><strong>Philips Hue Sync Box</strong><span>Sincronização HDMI, entradas, modos</span></div></div>
-        <div class="plugin"><span class="mono">PR</span><div><strong>Presence</strong><span>Quem está em casa, pelos telemóveis</span></div></div>
-        <div class="plugin"><span class="mono">RN</span><div><strong>Renault</strong><span>Carros: bateria, carregamento, climatização</span></div></div>
-        <div class="plugin"><span class="mono">RL</span><div><strong>Reolink</strong><span>Câmaras, campainhas, NVR</span></div></div>
-        <div class="plugin"><span class="mono">RG</span><div><strong>Ring</strong><span>Alarme, câmaras, campainhas</span></div></div>
-        <div class="plugin"><span class="mono">RR</span><div><strong>Roborock</strong><span>Robôs aspiradores</span></div></div>
-        <div class="plugin"><span class="mono">SH</span><div><strong>Shelly</strong><span>Relés, estores, luzes, contadores</span></div></div>
-        <div class="plugin"><span class="mono">SM</span><div><strong>SmartThings</strong><span>Dispositivos, eletrodomésticos, televisores, cenas</span></div></div>
-        <div class="plugin"><span class="mono">ST</span><div><strong>Somfy TaHoma</strong><span>Estores, aquecimento, sensores</span></div></div>
-        <div class="plugin"><span class="mono">SO</span><div><strong>Sonos</strong><span>Colunas, grupos, favoritos</span></div></div>
-        <div class="plugin"><span class="mono">SB</span><div><strong>SwitchBot</strong><span>Bots, cortinas, sensores, comandos IV</span></div></div>
-        <div class="plugin"><span class="mono">TA</span><div><strong>tado°</strong><span>Termóstatos, válvulas de radiador</span></div></div>
-        <div class="plugin"><span class="mono">TP</span><div><strong>TP-Link Kasa</strong><span>Tomadas, réguas, lâmpadas</span></div></div>
-        <div class="plugin"><span class="mono">TP</span><div><strong>TP-Link Tapo</strong><span>Tomadas, lâmpadas e câmaras a bateria</span></div></div>
-        <div class="plugin"><span class="mono">TY</span><div><strong>Tuya</strong><span>Luzes, tomadas, sensores e climatização Smart Life</span></div></div>
-        <div class="plugin"><span class="mono">UA</span><div><strong>UniFi Access</strong><span>Fechaduras e leitores</span></div></div>
-        <div class="plugin"><span class="mono">UP</span><div><strong>UniFi Protect</strong><span>Câmaras, campainhas, sensores</span></div></div>
-        <div class="plugin"><span class="mono">V2</span><div><strong>V2C Trydan</strong><span>Carregadores de veículos elétricos</span></div></div>
-        <div class="plugin"><span class="mono">WE</span><div><strong>Meteorologia</strong><span>Temperatura, humidade, chuva, vento</span></div></div>
-        <a class="plugin" href="https://apps.apple.com/app/homeswift-wingman/id6826948479"><span class="mono"><svg width="32" height="24" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 320"><g fill="currentColor" stroke="none"><path d="M8 12C65 48 155 88 180 110C198 121 204 136 195 148L165 177C180 144 170 131 149 121C47 95 6 88 8 12Z M36 112L150 152L132 177C64 163 42 161 36 112Z M58 177L121 193L109 221C77 220 63 203 58 177Z"/><g transform="translate(500 0) scale(-1 1)"><path d="M8 12C65 48 155 88 180 110C198 121 204 136 195 148L165 177C180 144 170 131 149 121C47 95 6 88 8 12Z M36 112L150 152L132 177C64 163 42 161 36 112Z M58 177L121 193L109 221C77 220 63 203 58 177Z"/></g></g><path d="M136 220L250 104L364 220M153 205V305H347V205" fill="none" stroke="currentColor" stroke-width="29" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><strong>Wingman</strong><span>A app Casa, através de um Mac</span></div></a>
-        <div class="plugin"><span class="mono">XI</span><div><strong>Xiaomi</strong><span>Dispositivos Mi Home, robôs aspiradores</span></div></div>
-        <div class="plugin"><span class="mono">ZW</span><div><strong>Z-Wave JS</strong><span>Luzes, fechaduras, sensores Z-Wave</span></div></div>
-        <div class="plugin"><span class="mono">Z2</span><div><strong>Zigbee2MQTT</strong><span>Luzes, sensores, estores Zigbee</span></div></div>
-        <a class="plugin add" href="https://github.com/mp-consulting/homeswift/blob/main/docs/plugins.md"><span class="mono">+</span><div><strong>Adaptar um plugin</strong><span>De Node.js para Swift, passo a passo</span></div></a>
+      <div class="plugin-groups">
+        <div class="plugin-group">
+          <h3>Luzes e tomadas</h3>
+          <div class="plugins">
+            <div class="plugin"><span class="mono">EK</span><div><strong>Elgato Key Lights</strong><span>Key Light, Ring Light</span></div></div>
+            <div class="plugin"><span class="mono">GV</span><div><strong>Govee</strong><span>Luzes</span></div></div>
+            <div class="plugin"><span class="mono">HU</span><div><strong>Philips Hue</strong><span>Luzes, cenas, efeitos</span></div></div>
+            <div class="plugin"><span class="mono">IK</span><div><strong>IKEA DIRIGERA</strong><span>Luzes, tomadas, sensores</span></div></div>
+            <div class="plugin"><span class="mono">MH</span><div><strong>Magic Home</strong><span>Luzes e tomadas Wi-Fi</span></div></div>
+            <div class="plugin"><span class="mono">eW</span><div><strong>eWeLink</strong><span>Interruptores e tomadas Sonoff</span></div></div>
+            <div class="plugin"><span class="mono">SH</span><div><strong>Shelly</strong><span>Relés, estores, luzes, contadores</span></div></div>
+            <div class="plugin"><span class="mono">KS</span><div><strong>TP-Link Kasa</strong><span>Tomadas, réguas, lâmpadas</span></div></div>
+            <div class="plugin"><span class="mono">TP</span><div><strong>TP-Link Tapo</strong><span>Tomadas, lâmpadas e câmaras a bateria</span></div></div>
+            <div class="plugin"><span class="mono">TY</span><div><strong>Tuya</strong><span>Luzes, tomadas, sensores e climatização Smart Life</span></div></div>
+          </div>
+        </div>
+        <div class="plugin-group">
+          <h3>Clima e eletrodomésticos</h3>
+          <div class="plugins">
+            <div class="plugin"><span class="mono">DC</span><div><strong>Daikin Cloud</strong><span>Ar condicionado</span></div></div>
+            <div class="plugin"><span class="mono">DY</span><div><strong>Dyson Pure Cool</strong><span>Purificadores e ventoinhas</span></div></div>
+            <div class="plugin"><span class="mono">TA</span><div><strong>tado°</strong><span>Termóstatos, válvulas de radiador</span></div></div>
+            <div class="plugin"><span class="mono">LG</span><div><strong>LG ThinQ</strong><span>Eletrodomésticos</span></div></div>
+            <div class="plugin"><span class="mono">RR</span><div><strong>Roborock</strong><span>Robôs aspiradores</span></div></div>
+            <div class="plugin"><span class="mono">XI</span><div><strong>Xiaomi</strong><span>Dispositivos Mi Home, robôs aspiradores</span></div></div>
+            <div class="plugin"><span class="mono">DL</span><div><strong>Dolphin</strong><span>Robôs de piscina</span></div></div>
+            <div class="plugin"><span class="mono">SB</span><div><strong>SwitchBot</strong><span>Bots, cortinas, sensores, comandos IV</span></div></div>
+          </div>
+        </div>
+        <div class="plugin-group">
+          <h3>Câmaras e portas</h3>
+          <div class="plugins">
+            <div class="plugin"><span class="mono">UP</span><div><strong>UniFi Protect</strong><span>Câmaras, campainhas, sensores</span></div></div>
+            <div class="plugin"><span class="mono">UA</span><div><strong>UniFi Access</strong><span>Fechaduras e leitores</span></div></div>
+            <div class="plugin"><span class="mono">RL</span><div><strong>Reolink</strong><span>Câmaras, campainhas, NVR</span></div></div>
+            <div class="plugin"><span class="mono">IM</span><div><strong>IMOU</strong><span>Câmaras e campainhas</span></div></div>
+            <div class="plugin"><span class="mono">RG</span><div><strong>Ring</strong><span>Alarme, câmaras, campainhas</span></div></div>
+            <div class="plugin"><span class="mono">IP</span><div><strong>Câmaras IP</strong><span>Qualquer câmara RTSP ou HTTP</span></div></div>
+            <div class="plugin"><span class="mono">GN</span><div><strong>Google Nest</strong><span>Termóstatos, câmaras</span></div></div>
+          </div>
+        </div>
+        <div class="plugin-group">
+          <h3>Energia e carros</h3>
+          <div class="plugins">
+            <div class="plugin"><span class="mono">EF</span><div><strong>EcoFlow</strong><span>Estações de energia, baterias</span></div></div>
+            <div class="plugin"><span class="mono">AP</span><div><strong>APsystems ECU</strong><span>Microinversores solares</span></div></div>
+            <div class="plugin"><span class="mono">V2</span><div><strong>V2C Trydan</strong><span>Carregadores de veículos elétricos</span></div></div>
+            <div class="plugin"><span class="mono">RN</span><div><strong>Renault</strong><span>Carros: bateria, carregamento, climatização</span></div></div>
+          </div>
+        </div>
+        <div class="plugin-group">
+          <h3>TV e som</h3>
+          <div class="plugins">
+            <div class="plugin"><span class="mono">PH</span><div><strong>Philips Ambilight TV</strong><span>Televisor, comando</span></div></div>
+            <div class="plugin"><span class="mono">HS</span><div><strong>Philips Hue Sync Box</strong><span>Sincronização HDMI, entradas, modos</span></div></div>
+            <div class="plugin"><span class="mono">SO</span><div><strong>Sonos</strong><span>Colunas, grupos, favoritos</span></div></div>
+          </div>
+        </div>
+        <div class="plugin-group">
+          <h3>Hubs e protocolos</h3>
+          <div class="plugins">
+            <div class="plugin"><span class="mono">HA</span><div><strong>Home Assistant</strong><span>As suas entidades, de todas as marcas que lê</span></div></div>
+            <div class="plugin"><span class="mono">SM</span><div><strong>SmartThings</strong><span>Dispositivos, eletrodomésticos, televisores, cenas</span></div></div>
+            <div class="plugin"><span class="mono">ST</span><div><strong>Somfy TaHoma</strong><span>Estores, aquecimento, sensores</span></div></div>
+            <div class="plugin"><span class="mono">Z2</span><div><strong>Zigbee2MQTT</strong><span>Luzes, sensores, estores Zigbee</span></div></div>
+            <div class="plugin"><span class="mono">ZW</span><div><strong>Z-Wave JS</strong><span>Luzes, fechaduras, sensores Z-Wave</span></div></div>
+            <div class="plugin"><span class="mono">MT</span><div><strong>Matter Devices</strong><span>Dispositivos Matter de outras apps</span></div></div>
+            <div class="plugin"><span class="mono">ES</span><div><strong>ESPHome</strong><span>Interruptores, luzes, sensores Bluetooth</span></div></div>
+            <div class="plugin"><span class="mono">MQ</span><div><strong>MQTT Thing</strong><span>Dispositivos MQTT, tópico a tópico</span></div></div>
+            <div class="plugin"><span class="mono">HW</span><div><strong>HTTP Webhooks</strong><span>Acessórios virtuais, webhooks</span></div></div>
+            <a class="plugin" href="https://apps.apple.com/app/homeswift-wingman/id6826948479"><span class="mono"><svg width="32" height="24" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 320"><g fill="currentColor" stroke="none"><path d="M8 12C65 48 155 88 180 110C198 121 204 136 195 148L165 177C180 144 170 131 149 121C47 95 6 88 8 12Z M36 112L150 152L132 177C64 163 42 161 36 112Z M58 177L121 193L109 221C77 220 63 203 58 177Z"/><g transform="translate(500 0) scale(-1 1)"><path d="M8 12C65 48 155 88 180 110C198 121 204 136 195 148L165 177C180 144 170 131 149 121C47 95 6 88 8 12Z M36 112L150 152L132 177C64 163 42 161 36 112Z M58 177L121 193L109 221C77 220 63 203 58 177Z"/></g></g><path d="M136 220L250 104L364 220M153 205V305H347V205" fill="none" stroke="currentColor" stroke-width="29" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><strong>Wingman</strong><span>A app Casa, através de um Mac</span></div></a>
+          </div>
+        </div>
+        <div class="plugin-group">
+          <h3>Sem dispositivo</h3>
+          <div class="plugins">
+            <div class="plugin"><span class="mono">HE</span><div><strong>Helpers</strong><span>Limiares, médias, aberto tempo demais</span></div></div>
+            <div class="plugin"><span class="mono">DU</span><div><strong>Dummy</strong><span>Interruptores e sensores para automações</span></div></div>
+            <div class="plugin"><span class="mono">PR</span><div><strong>Presence</strong><span>Quem está em casa, pelos telemóveis</span></div></div>
+            <div class="plugin"><span class="mono">WE</span><div><strong>Meteorologia</strong><span>Temperatura, humidade, chuva, vento</span></div></div>
+          </div>
+        </div>
+        <div class="plugins plugin-own">
+            <a class="plugin add" href="https://github.com/mp-consulting/homeswift/blob/main/docs/plugins.md"><span class="mono">+</span><div><strong>Adaptar um plugin</strong><span>De Node.js para Swift, passo a passo</span></div></a>
+        </div>
       </div>
     </div>
   </section>
@@ -474,10 +577,10 @@
   <section class="band" id="wingman">
     <div class="wrap dev flip">
       <div class="wingman-stage">
-        <a class="wingman-app" href="https://apps.apple.com/app/homeswift-wingman/id6826948479">
+        <div class="wingman-app">
           <img src="/wingman.svg" width="112" height="112" alt="">
           <div><b>Homeswift Wingman</b><span>A app Casa para as pontes Homeswift</span></div>
-        </a>
+        </div>
         <a class="wingman-badge" href="https://apps.apple.com/app/homeswift-wingman/id6826948479"><img src="/badges/mac-app-store-pt.svg" height="48" alt="Descarregar na Mac App Store"></a>
         <small class="wingman-req">macOS 27.0.1 ou posterior, Apple Silicon</small>
       </div>
@@ -502,34 +605,36 @@
       </div>
       <div class="install">
         <div>
-          <div class="seg" role="tablist" aria-label="Método de instalação">
-            <button role="tab" id="tab-docker" aria-selected="true" data-pane="docker">Docker</button>
-            <button role="tab" id="tab-synology" aria-selected="false" data-pane="synology">Synology</button>
-            <button role="tab" id="tab-swift" aria-selected="false" data-pane="swift">Pacote Swift</button>
+          <div class="seg" role="tablist" aria-label="Onde é executado">
+            <button role="tab" id="tab-brew" aria-selected="true" aria-controls="pane-brew" data-pane="brew">Mac</button>
+            <button role="tab" id="tab-docker" aria-selected="false" aria-controls="pane-docker" data-pane="docker" tabindex="-1">Linux ou NAS</button>
+            <button role="tab" id="tab-synology" aria-selected="false" aria-controls="pane-synology" data-pane="synology" tabindex="-1">Synology</button>
           </div>
-          <div class="term" data-pane="docker">
-            <button class="copy">Copiar</button>
+          <div class="term" id="pane-brew" role="tabpanel" aria-labelledby="tab-brew" data-pane="brew">
+            <button type="button" class="copy"><svg aria-hidden="true"><use href="#i-copy"/></svg>Copiar</button>
+<pre><span class="c"># macOS 15 ou posterior. O Homebrew compila-o a partir do código-fonte.</span>
+brew install mp-consulting/tap/homeswift
+<span class="c"># A primeira execução escreve ~/.homeswift/config.json: pare-a com Ctrl-C.</span>
+homeswift
+<span class="c"># Adicione { "platform": "HomeswiftUI" } às suas "platforms" para a interface web,</span>
+<span class="c"># e deixe a ponte a correr em segundo plano.</span>
+brew services start homeswift</pre>
+          </div>
+          <div class="term" id="pane-docker" role="tabpanel" aria-labelledby="tab-docker" data-pane="docker" hidden>
+            <button type="button" class="copy"><svg aria-hidden="true"><use href="#i-copy"/></svg>Copiar</button>
 <pre><span class="c"># amd64 e arm64. A rede do anfitrião permite ao HomeKit encontrar a ponte por mDNS.</span>
 docker run -d --name homeswift --network host \
   --restart unless-stopped \
   -v ~/homeswift:/homeswift \
   ghcr.io/mp-consulting/homeswift:latest</pre>
           </div>
-          <div class="term" data-pane="synology" hidden>
-            <button class="copy">Copiar</button>
+          <div class="term" id="pane-synology" role="tabpanel" aria-labelledby="tab-synology" data-pane="synology" hidden>
+            <button type="button" class="copy"><svg aria-hidden="true"><use href="#i-copy"/></svg>Copiar</button>
 <pre><span class="c"># DSM 7.0 ou posterior, modelos x86_64 e aarch64. Não é preciso Docker.</span>
 <span class="c"># 1. Descarregue o .spk do modelo a partir da versão mais recente:</span>
 https://github.com/mp-consulting/homeswift/releases/latest
 <span class="c"># 2. Centro de pacotes › Instalação manual e depois siga o assistente.</span>
 <span class="c"># 3. Abra o Homeswift a partir do menu principal do DSM.</span></pre>
-          </div>
-          <div class="term" data-pane="swift" hidden>
-            <button class="copy">Copiar</button>
-<pre><span class="c">// Package.swift: crie um acessório próprio sobre a biblioteca.</span>
-dependencies: [
-    .<span class="t">package</span>(url: <span class="s">"https://github.com/mp-consulting/homeswift.git"</span>,
-             from: <span class="s">"0.39.5"</span>),
-]</pre>
           </div>
         </div>
         <ol class="steps">
@@ -538,6 +643,13 @@ dependencies: [
           <li><div><strong>Adicione plugins</strong><p>Escolha-os na página Plugins e preencha as definições.</p></div></li>
           <li><div><strong>Adicione a ponte na app Casa</strong><p>Leia o código QR na página Estado ou introduza o código de 8 dígitos.</p></div></li>
         </ol>
+      </div>
+      <div class="stuck">
+        <p><b>Bloqueado?</b> A documentação cobre o emparelhamento, a interface web e cada plugin. Para um erro, descarregue os diagnósticos nas Definições, um ficheiro com cada segredo ocultado, e anexe-o a um problema.</p>
+        <div class="cta">
+          <a class="btn btn-plain" href="https://github.com/mp-consulting/homeswift/tree/main/docs"><svg aria-hidden="true"><use href="#i-book"/></svg>Ler a documentação</a>
+          <a class="btn btn-plain" href="https://github.com/mp-consulting/homeswift/issues/new/choose"><svg aria-hidden="true"><use href="#i-flag"/></svg>Comunicar um problema</a>
+        </div>
       </div>
     </div>
   </section>
@@ -553,7 +665,16 @@ dependencies: [
           <li>Defina um valor quando o dispositivo muda e todas as apps Casa subscritas se atualizam.</li>
         </ul>
       </div>
-      <div class="term">
+      <div class="term-stack">
+        <div class="term">
+          <button type="button" class="copy"><svg aria-hidden="true"><use href="#i-copy"/></svg>Copiar</button>
+<pre><span class="c">// Package.swift: crie um acessório próprio sobre a biblioteca.</span>
+dependencies: [
+    .<span class="t">package</span>(url: <span class="s">"https://github.com/mp-consulting/homeswift.git"</span>,
+             from: <span class="s">"0.39.5"</span>),
+]</pre>
+        </div>
+        <div class="term">
 <pre><span class="k">import</span> <span class="t">Homeswift</span>
 
 <span class="k">let</span> light = <span class="t">Service</span>(.lightbulb, name: <span class="s">"Desk Lamp"</span>,
@@ -572,6 +693,7 @@ light.characteristic(.on).onWrite(changesOnly: <span class="k">true</span>) { va
                            storage: <span class="t">FileStorage</span>(name: <span class="s">"my-bridge"</span>))
 print(<span class="s">"Setup code:"</span>, server.setupCode)  <span class="c">// 1234-5678</span>
 <span class="k">try await</span> server.run()</pre>
+        </div>
       </div>
     </div>
   </section>
@@ -583,7 +705,7 @@ print(<span class="s">"Setup code:"</span>, server.setupCode)  <span class="c">/
         <p class="lede">O Homeswift é gratuito e de código aberto, sem conta nem nuvem própria. O seu apoio paga os dispositivos em que os plugins são testados, e o tempo para escrever os próximos.</p>
       </div>
       <div class="cta sponsor-cta">
-        <a class="btn btn-primary" href="https://github.com/sponsors/mp-consulting"><svg aria-hidden="true"><use href="#i-heart"/></svg>Patrocinar no GitHub</a>
+        <a class="btn btn-plain" href="https://github.com/sponsors/mp-consulting"><svg aria-hidden="true"><use href="#i-heart"/></svg>Patrocinar no GitHub</a>
         <a class="btn btn-plain" href="https://paypal.me/mickaelpalma"><svg aria-hidden="true"><use href="#i-gift"/></svg>Doar com PayPal</a>
       </div>
     </div>
@@ -617,5 +739,7 @@ print(<span class="s">"Setup code:"</span>, server.setupCode)  <span class="c">/
 </footer>
 
 <script src="../site.js" defer></script>
+<script src="../install.js" defer></script>
+<script src="../nav.js" defer></script>
 </body>
 </html>

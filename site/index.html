@@ -39,6 +39,7 @@
 <script src="i18n.js"></script>
 </head>
 <body>
+<a class="skip" href="#top" data-i18n>Skip to content</a>
 <!-- The home page: the Assistant and agents, with a live demo (home.js); the bridge itself is bridge.html. fr/, es/ and
      pt/index.html are generated from this page and i18n-*.js by Scripts/site-languages.mjs: edit this one and the
      catalogs, then run it. Text marked data-i18n is translated; the demo's own strings go through t() in home.js. -->
@@ -61,9 +62,14 @@
     <symbol id="i-spark" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5c.4 3.9 1.6 6.1 3.4 7.6 1.6 1.3 3.6 1.8 6.1 1.9-2.5.1-4.5.6-6.1 1.9-1.8 1.5-3 3.7-3.4 7.6-.4-3.9-1.6-6.1-3.4-7.6C7 12.6 5 12.1 2.5 12c2.5-.1 4.5-.6 6.1-1.9C10.4 8.6 11.6 6.4 12 2.5z"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5zM4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.5 3 8.4 7 10 4-1.6 7-5.5 7-10V6l-7-3z"/></symbol>
-    <symbol id="i-gh" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.6 2.4 1.1 3 .9.1-.7.4-1.1.6-1.4-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></symbol><symbol id="i-gh" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.6 2.4 1.1 3 .9.1-.7.4-1.1.6-1.4-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
     <symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></symbol>
     <symbol id="i-heart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z"/></symbol>
     <symbol id="i-gift" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="8" width="17" height="4.5" rx="1"/><path d="M5.5 12.5V20h13v-7.5M12 8v12M12 8c-1-3-4.5-4-5.3-2.2C6 7.4 9 8 12 8zm0 0c1-3 4.5-4 5.3-2.2C18 7.4 15 8 12 8z"/></symbol>
@@ -72,16 +78,24 @@
 
 <header class="nav band">
   <div class="wrap nav-bar">
-    <a class="brand" href="#top" aria-label="Homeswift home"><svg aria-hidden="true"><use href="#logo"/></svg>Homeswift</a>
-    <nav class="nav-links" aria-label="Sections" data-i18n>
-      <a href="#agents" data-i18n>Agents</a>
-      <a href="#trust" data-i18n>Safety</a>
-      <a href="#ways" data-i18n>Ways to ask</a>
-      <a href="#bridge" data-i18n>The bridge</a>
-      <a href="#wingman">Wingman</a>
-      <a href="#install" data-i18n>Install</a>
-    </nav>
-    <select class="lang" id="lang" aria-label="Language" data-i18n><option value="/" lang="en" selected>English</option><option value="/fr/" lang="fr">Français</option><option value="/es/" lang="es">Español</option><option value="/pt/" lang="pt">Português</option></select>
+    <a class="brand" href="./" aria-label="Homeswift home"><svg aria-hidden="true"><use href="#logo"/></svg>Homeswift</a>
+    <div class="nav-panel" id="nav-panel">
+      <nav class="nav-links" aria-label="Main" data-i18n>
+        <a href="./" aria-current="page" data-i18n>AI</a>
+        <a href="bridge.html" data-i18n>Bridge</a>
+        <a href="#install" data-i18n>Install</a>
+        <a href="https://github.com/mp-consulting/homeswift/tree/main/docs" data-i18n>Docs</a>
+      </nav>
+      <nav class="nav-sections" aria-label="On this page" data-i18n>
+        <p data-i18n>On this page</p>
+        <a href="#agents" data-i18n>Agents</a>
+        <a href="#trust" data-i18n>Safety</a>
+        <a href="#ways" data-i18n>Ways to ask</a>
+        <a href="#wingman">Wingman</a>
+      </nav>
+      <select class="lang" id="lang" aria-label="Language" data-i18n><option value="/" lang="en" selected>English</option><option value="/fr/" lang="fr">Français</option><option value="/es/" lang="es">Español</option><option value="/pt/" lang="pt">Português</option></select>
+    </div>
+    <button type="button" class="btn btn-plain menu" aria-expanded="false" aria-controls="nav-panel"><svg aria-hidden="true"><use href="#i-menu"/></svg><span data-i18n>Menu</span></button>
     <a class="btn btn-plain gh" href="https://github.com/mp-consulting/homeswift" aria-label="GitHub"><svg aria-hidden="true"><use href="#i-gh"/></svg><span>GitHub</span></a>
   </div>
 </header>
@@ -90,10 +104,9 @@
   <div class="band hero home-hero">
     <div class="wrap">
       <div class="hero-copy">
-        <a class="news" href="#automations"><b data-i18n>New</b><span data-i18n>Automations that know who’s home</span></a>
-        <p class="eyebrow" data-i18n>The MCP server for your home</p>
+        <a class="news" href="bridge.html#automations"><b data-i18n>New</b><span data-i18n>Automations that know who’s home</span></a>
         <h1 data-i18n>Let your AI run the house.</h1>
-        <p class="lede" data-i18n>Connect Claude, or any agent that speaks MCP, and it can see and run every device in your Home app. It still asks before it unlocks, writes down everything it does, and never takes orders from a device’s name.</p>
+        <p class="lede" data-i18n>Connect Claude, or any agent that speaks MCP, the open standard agents use to reach tools, and it can see and run every device in your Home app. It still asks before it unlocks, writes down everything it does, and never takes orders from a device’s name.</p>
         <div class="cta">
           <a class="btn btn-primary" href="#install" data-i18n>Get started</a>
           <a class="btn btn-plain" href="#trust" data-i18n><svg aria-hidden="true"><use href="#i-shield"/></svg>How it stays safe</a>
@@ -102,7 +115,7 @@
       </div>
 
       <div class="chat-stage">
-        <div class="house" id="house" aria-label="Demo accessories" data-i18n>
+        <div class="house" id="house" role="group" aria-label="Demo accessories" data-i18n>
           <div class="w small tile on" data-id="living" data-kind="light"><div class="w-head"><div class="icon light"><svg><use href="#i-bulb"/></svg></div></div><div class="who"><strong data-i18n>Living Room</strong><span class="status">On · 80 %</span></div></div>
           <div class="w small tile on" data-id="kitchen" data-kind="light"><div class="w-head"><div class="icon light"><svg><use href="#i-bulb"/></svg></div></div><div class="who"><strong data-i18n>Kitchen</strong><span class="status">On</span></div></div>
           <div class="w small tile on" data-id="porch" data-kind="light"><div class="w-head"><div class="icon light"><svg><use href="#i-bulb"/></svg></div></div><div class="who"><strong data-i18n>Porch</strong><span class="status">On</span></div></div>
@@ -148,7 +161,8 @@
             <button type="button" class="scope" role="radio" aria-checked="true" data-scope="control"><i></i><strong data-i18n>Control</strong><span data-i18n>Also turn accessories on and off and run scenes. Locks, garage doors and alarms still ask you first.</span></button>
             <button type="button" class="scope" role="radio" aria-checked="false" data-scope="admin"><i></i><strong data-i18n>Administer</strong><span data-i18n>Also change config.json, plugins and settings, and restart the bridge.</span></button>
           </div>
-          <div class="consent-actions"><span class="b-no" data-i18n>Deny</span><span class="b-yes" data-i18n>Allow</span></div>
+          <div class="consent-actions" id="consent-actions"><button type="button" class="b-no" data-answer="deny" data-i18n><svg aria-hidden="true"><use href="#i-x"/></svg>Deny</button><button type="button" class="b-yes" data-answer="allow" data-i18n><svg aria-hidden="true"><use href="#i-check"/></svg>Allow</button></div>
+          <p class="consent-result" id="consent-result" role="status" hidden></p>
           <p class="consent-tools" id="consent-tools"></p>
         </div>
         <div class="agents-side">
@@ -158,7 +172,7 @@
             <li><div><strong data-i18n>Sign in and choose</strong><p data-i18n>Read, Control or Administer, never more than your account may do. It follows you to the Claude apps on your phone.</p></div></li>
           </ol>
           <div class="figures">
-            <div><span class="big">46</span><small data-i18n>tools, plus each plugin's own actions, like pairing a TV</small></div>
+            <div><span class="big">81</span><small data-i18n>tools, plus each plugin's own actions, like pairing a TV</small></div>
             <div><span class="big">5</span><small data-i18n>prompts: diagnose the logs, troubleshoot a device, build a scene…</small></div>
             <div><span class="big" data-i18n>Live</span><small data-i18n>accessory changes and new log lines pushed to the agent</small></div>
           </div>
@@ -231,7 +245,7 @@
             <div class="mock-mic"><svg aria-hidden="true"><use href="#i-mic"/></svg>Hold to speak</div>
           </div>
           <h3 data-i18n>In the bridge's web UI</h3>
-          <p data-i18n>The sparkle button on every page, or ⌘K. Hold the mic to speak, and hear the answer read back. Conversations are kept, per user, on your own machine.</p>
+          <p data-i18n>The sparkle button on every page, or ⌘K (Ctrl K on Windows and Linux). Hold the mic to speak, and hear the answer read back. Conversations are kept, per user, on your own machine.</p>
         </article>
         <article class="card way">
           <div class="mock mock-claude">
@@ -253,141 +267,14 @@ nightly restart runs at 03:00…</span></pre>
           <p data-i18n-html><code>ask</code>, <code>explain</code> an error, <code>diagnose</code> a log, or get today's <code>digest</code>. Pipe <code>journalctl</code> straight in.</p>
         </article>
       </div>
-    </div>
-  </section>
-
-  <section class="band" id="more">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow" data-i18n>More than a remote</p>
-        <h2 data-i18n>It knows how your house is put together.</h2>
-        <p class="lede" data-i18n>The assistant reads the same plugins, logs and history the bridge does, so it can answer the questions a switch can't.</p>
-      </div>
+      <h3 class="asks-title" data-i18n>It knows how your house is put together.</h3>
       <div class="asks">
         <div class="ask"><q data-i18n>Why did the porch light drop off last night?</q><p data-i18n>Searches the log around the time, tells you what happened and whether there's anything to fix.</p></div>
         <div class="ask"><q data-i18n>What happened today?</q><p data-i18n>A daily digest under 200 words, what needs attention first. It's also on the Status page each morning.</p></div>
         <div class="ask"><q data-i18n>Add the Elgato light at 192.168.1.50.</q><p data-i18n>Writes the plugin's settings, checked against its schema, and shows you the change before saving.</p></div>
-        <div class="ask"><q data-i18n>Pair my Philips TV.</q><p data-i18n>Finds the TV, runs the pairing, and keeps the password it gets out of the conversation.</p></div>
-        <div class="ask"><q data-i18n>Make a movie-night scene.</q><p data-i18n>Picks the accessories, proposes values, tries them, and saves a scene you can schedule.</p></div>
-        <div class="ask"><q data-i18n>Tidy up my rooms.</q><p data-i18n>Suggests rooms and clearer names for forty accessories called “Switch 2”.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <section class="band" id="automations">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow" data-i18n>New: Automations</p>
-        <h2 data-i18n>Automations that know who’s home.</h2>
-        <p class="lede" data-i18n>Say what should happen and the assistant drafts the automation for you to check: when, only if, then what. Presence knows who is home by the phones they carry, and a notification can ask you first.</p>
-      </div>
-      <!-- A drawing (demonstration names), not a screenshot: an Automation as the Automations page shows it, the
-           notification it sends with its buttons, and the Persons it watches. -->
-      <div class="auto-stage" aria-hidden="true">
-        <div class="auto-card">
-          <div class="auto-head">
-            <span class="auto-glyph"><svg><use href="#i-bolt"/></svg></span>
-            <div><strong data-i18n>Last one out</strong><small data-i18n>Automation · On</small></div>
-            <span class="auto-switch"></span>
-          </div>
-          <ol class="auto-steps">
-            <li><span class="auto-kind" data-i18n>When</span><span data-i18n>Everyone has left home</span></li>
-            <li><span class="auto-kind" data-i18n>Only if</span><span data-i18n>The Garage Door is open</span></li>
-            <li><span class="auto-kind" data-i18n>Then</span><span data-i18n>Turn off every light and plug</span></li>
-            <li><span class="auto-kind" data-i18n>Then</span><span data-i18n>Notify, with two buttons</span></li>
-          </ol>
-        </div>
-        <div class="auto-side">
-          <div class="notif">
-            <div class="notif-head"><svg><use href="#logo"/></svg><strong>Homeswift</strong><small data-i18n>now</small></div>
-            <p data-i18n>Everyone has left and the Garage Door is open.</p>
-            <div class="notif-actions"><span data-i18n>Close it</span><span data-i18n>Leave it open</span></div>
-          </div>
-          <div class="persons">
-            <div class="person"><span class="avatar">A</span><div><strong>Alex</strong><small data-i18n>Away · 4 min</small></div></div>
-            <div class="person"><span class="avatar two">S</span><div><strong>Sam</strong><small data-i18n>Away · 1 h</small></div></div>
-          </div>
-        </div>
-      </div>
-      <div class="asks">
-        <div class="ask"><q data-i18n>When the last person leaves, turn everything off.</q><p data-i18n>Presence knows who is home by the phones on the network. The assistant drafts the automation; you check it and save.</p></div>
-        <div class="ask"><q data-i18n>Ask me before closing the garage at night.</q><p data-i18n>The notification carries the buttons, on ntfy, Telegram or the browser. For a garage door, a lock or an alarm, a tap opens a confirmation behind your sign-in.</p></div>
-        <div class="ask"><q data-i18n>Tell me when the washing machine is done.</q><p data-i18n>A trigger on the plug’s power staying under 5 W for five minutes, then a notification. No new device, just the plug.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <section class="band" id="scenes">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow" data-i18n>Scene templates</p>
-        <h2 data-i18n>Set the scene.</h2>
-        <p class="lede" data-i18n>Scene templates for a room’s lights: calm ambiances such as candlelight, effects such as a fireplace or a sunrise that each brand’s lights play natively (Hue effects, Govee scenes, IKEA fades, SONOFF L2 scenes, Ambilight following the music), and timed sequences such as a police siren. Browse 143 photographic palettes in 28 themes, try one on a room, and save it as a scene, in Homeswift or on your Hue Bridge or IKEA hub, with a picture of your own and a switch in the Home app. Any run can be undone: the lights go back as they were.</p>
-      </div>
-      <div class="moods" aria-label="Some of the scene templates" data-i18n>
-        <div class="mood"><img class="swatch" src="/moods/arctic-aurora.webp" width="44" height="44" loading="lazy" alt=""><strong>Arctic aurora</strong></div>
-        <div class="mood"><img class="swatch" src="/moods/rolling-hills.webp" width="44" height="44" loading="lazy" alt=""><strong>Rolling hills</strong></div>
-        <div class="mood"><img class="swatch" src="/moods/blossom.webp" width="44" height="44" loading="lazy" alt=""><strong>Blossom</strong></div>
-        <div class="mood" data-mood="candlelight"><img class="swatch" src="/moods/candlelight.webp" width="44" height="44" alt=""><strong data-i18n>Candlelight</strong><span data-i18n>Very warm, dim light for dinner.</span></div>
-        <div class="mood moving" data-mood="fireplace"><img class="swatch" src="/moods/fireplace.webp" width="44" height="44" alt=""><strong data-i18n>Fireplace</strong><span data-i18n>Reds, oranges and amber dancing unevenly.</span></div>
-        <div class="mood moving" data-mood="ocean"><img class="swatch" src="/moods/ocean.webp" width="44" height="44" alt=""><strong data-i18n>Ocean</strong><span data-i18n>Blues and teals rolling from light to light like waves.</span></div>
-        <div class="mood moving" data-mood="northern-lights"><img class="swatch" src="/moods/northern-lights.webp" width="44" height="44" alt=""><strong data-i18n>Northern lights</strong><span data-i18n>Green, teal and violet drifting slowly.</span></div>
-        <div class="mood moving" data-mood="sunset"><img class="swatch" src="/moods/sunset.webp" width="44" height="44" alt=""><strong data-i18n>Sunset</strong><span data-i18n>Ten minutes from golden yellow through orange and pink to a dim red.</span></div>
-        <div class="mood moving" data-mood="disco"><img class="swatch" src="/moods/disco.webp" width="44" height="44" alt=""><strong data-i18n>Disco</strong><span data-i18n>Every light jumps to a vivid colour on each beat.</span></div>
-        <div class="mood moving" data-mood="police"><img class="swatch" src="/moods/police.webp" width="44" height="44" alt=""><strong data-i18n>Police siren</strong><span data-i18n>Red and blue swapping from light to light.</span></div>
-        <div class="mood moving" data-mood="halloween"><img class="swatch" src="/moods/halloween.webp" width="44" height="44" alt=""><strong data-i18n>Halloween</strong><span data-i18n>Purple and orange with an eerie flicker.</span></div>
-      </div>
-      <div class="asks">
         <div class="ask"><q data-i18n>Make the living room feel like a jazz bar.</q><p data-i18n>Your assistant writes the scene from your words: the colours, how long each holds, whether it loops. It learns how many lights there are, never their names. Try it, then undo it or save it.</p></div>
-        <div class="ask"><q data-i18n>Halloween on the dining room lights.</q><p data-i18n>Purple and orange with an eerie flicker for half an hour, then every light back as it was. Or say “stop”.</p></div>
-        <div class="ask"><q data-i18n>A ten-minute sunset in the bedroom.</q><p data-i18n>Golden yellow through orange and pink to a dim red, and the lights stay there. Also a template on the Scenes page.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <section class="band" id="brains">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow" data-i18n>Your choice of model</p>
-        <h2 data-i18n>Bring your own brain.</h2>
-        <p class="lede" data-i18n>The assistant is optional, off until you add it, and talks to the provider you pick over plain HTTPS.</p>
-      </div>
-      <div class="brains">
-        <div class="brain"><strong>Claude</strong><span data-i18n>Opus 5.5 by default; Haiku when cost matters</span></div>
-        <div class="brain"><strong>OpenAI</strong><span data-i18n>Responses API, nothing stored on their side</span></div>
-        <div class="brain"><strong>Gemini</strong><span data-i18n>Flash by default, a 1M-token context</span></div>
-        <div class="brain"><strong>Local</strong><span data-i18n>Ollama, LM Studio or vLLM on your network</span></div>
-        <div class="brain"><strong>Apple on-device</strong><span data-i18n>Questions only, nothing leaves the Mac</span></div>
-      </div>
-    </div>
-  </section>
-
-  <section class="band" id="bridge">
-    <div class="wrap bridge">
-      <div>
-        <p class="eyebrow" data-i18n>Underneath</p>
-        <h2 data-i18n>A bridge first. A fast one.</h2>
-        <p class="lede" data-i18n>The assistant sits on Homebridge, rewritten in Swift: your Homebridge config and plugins, in one small binary with no Node.js. Turn the assistant off and it's still the lightest bridge you can run.</p>
-        <div class="figures">
-          <div><span class="big" data-i18n>10.5 MB</span><small data-i18n>memory at idle, against 79 MB for HAP-NodeJS</small></div>
-          <div><span class="big" data-i18n>53 ms</span><small data-i18n>from a write to every Home app seeing it, against 253 ms for HAP-NodeJS</small></div>
-          <div><span class="big">45</span><small data-i18n>plugins compiled in, from UniFi Protect to Daikin</small></div>
-        </div>
-        <p class="small figures-foot" data-i18n-html>Apple M1, one run each over loopback. <a href="bridge.html#performance">The full comparison</a>.</p>
-      </div>
-      <div class="plugins compact">
-        <div class="plugin"><span class="mono">UP</span><div><strong>UniFi Protect</strong><span data-i18n>Cameras, doorbells</span></div></div>
-        <div class="plugin"><span class="mono">UA</span><div><strong>UniFi Access</strong><span data-i18n>Door locks</span></div></div>
-        <div class="plugin"><span class="mono">DC</span><div><strong>Daikin Cloud</strong><span data-i18n>Air conditioners</span></div></div>
-        <div class="plugin"><span class="mono">DY</span><div><strong>Dyson</strong><span data-i18n>Purifiers, fans</span></div></div>
-        <div class="plugin"><span class="mono">LG</span><div><strong>LG ThinQ</strong><span data-i18n>Appliances</span></div></div>
-        <div class="plugin"><span class="mono">PH</span><div><strong>Philips TV</strong><span data-i18n>Ambilight, remote</span></div></div>
-        <div class="plugin"><span class="mono">EK</span><div><strong>Elgato</strong><span data-i18n>Key Lights</span></div></div>
-        <div class="plugin"><span class="mono">GV</span><div><strong>Govee</strong><span data-i18n>Lights</span></div></div>
-        <div class="plugin"><span class="mono">HU</span><div><strong>Philips Hue</strong><span data-i18n>Lights, scenes</span></div></div>
-        <div class="plugin"><span class="mono">IK</span><div><strong>IKEA</strong><span data-i18n>Lights, outlets</span></div></div>
-        <div class="plugin"><span class="mono">eW</span><div><strong>eWeLink</strong><span data-i18n>Sonoff</span></div></div>
-        <div class="plugin"><span class="mono">DL</span><div><strong>Dolphin</strong><span data-i18n>Pool cleaners</span></div></div>
+        <div class="ask"><q data-i18n>When the last person leaves, turn everything off.</q><p data-i18n>Presence knows who is home by the phones on the network. The assistant drafts the automation; you check it and save.</p></div>
+        <div class="ask"><q data-i18n>Tidy up my rooms.</q><p data-i18n>Suggests rooms and clearer names for forty accessories called “Switch 2”.</p></div>
       </div>
     </div>
   </section>
@@ -395,10 +282,10 @@ nightly restart runs at 03:00…</span></pre>
   <section class="band" id="wingman">
     <div class="wrap dev flip">
       <div class="wingman-stage">
-        <a class="wingman-app" href="https://apps.apple.com/app/homeswift-wingman/id6826948479">
+        <div class="wingman-app">
           <img src="/wingman.svg" width="112" height="112" alt="">
           <div><b>Homeswift Wingman</b><span data-i18n>Apple Home for Homeswift bridges</span></div>
-        </a>
+        </div>
         <div data-i18n-html><a class="wingman-badge" href="https://apps.apple.com/app/homeswift-wingman/id6826948479"><img src="/badges/mac-app-store-en.svg" height="48" alt="Download on the Mac App Store"></a></div>
         <small class="wingman-req" data-i18n>macOS 27.0.1 or later, Apple Silicon</small>
       </div>
@@ -420,33 +307,101 @@ nightly restart runs at 03:00…</span></pre>
       <div class="section-head">
         <p class="eyebrow" data-i18n>Install</p>
         <h2 data-i18n>Talking in five minutes.</h2>
+        <p class="lede" data-i18n>Run the bridge and add it to the Home app. Then talk to it through Claude, with no API key, or through the assistant in its web UI.</p>
       </div>
       <div class="install">
-        <div class="term-stack">
-          <div class="term">
-<pre><span class="c" data-i18n># 1. The bridge. Host networking lets HomeKit find it over mDNS.</span>
+        <div>
+          <div class="seg" role="tablist" aria-label="Where it runs" data-i18n>
+            <button role="tab" id="tab-brew" aria-selected="true" aria-controls="pane-brew" data-pane="brew" data-i18n>Mac</button>
+            <button role="tab" id="tab-docker" aria-selected="false" aria-controls="pane-docker" data-pane="docker" tabindex="-1" data-i18n>Linux or NAS</button>
+            <button role="tab" id="tab-synology" aria-selected="false" aria-controls="pane-synology" data-pane="synology" tabindex="-1">Synology</button>
+          </div>
+          <div class="term" id="pane-brew" role="tabpanel" aria-labelledby="tab-brew" data-pane="brew">
+            <button type="button" class="copy" data-i18n><svg aria-hidden="true"><use href="#i-copy"/></svg>Copy</button>
+<pre><span class="c" data-i18n># macOS 15 or later. Homebrew builds it from source.</span>
+brew install mp-consulting/tap/homeswift
+<span class="c" data-i18n># The first run writes ~/.homeswift/config.json: stop it with Ctrl-C.</span>
+homeswift
+<span class="c" data-i18n># Add { "platform": "HomeswiftUI" } to its "platforms" for the web UI,</span>
+<span class="c" data-i18n># then keep the bridge running in the background.</span>
+brew services start homeswift</pre>
+          </div>
+          <div class="term" id="pane-docker" role="tabpanel" aria-labelledby="tab-docker" data-pane="docker" hidden>
+            <button type="button" class="copy" data-i18n><svg aria-hidden="true"><use href="#i-copy"/></svg>Copy</button>
+<pre><span class="c" data-i18n># amd64 and arm64, the web UI on. Host networking lets HomeKit find it over mDNS.</span>
 docker run -d --name homeswift --network host \
   --restart unless-stopped \
   -v ~/homeswift:/homeswift \
   ghcr.io/mp-consulting/homeswift:latest</pre>
           </div>
-          <div class="term">
-<pre><span class="c" data-i18n>// 2. The assistant: one block in config.json, with a budget.</span>
-{ <span class="s">"platform"</span>: <span class="s">"HomeswiftAiKit"</span>,
-  <span class="s">"provider"</span>: <span class="s">"anthropic"</span>,
-  <span class="s">"apiKey"</span>: <span class="s">"sk-ant-…"</span>,
-  <span class="s">"budget"</span>: { <span class="s">"monthlyUsd"</span>: <span class="k">5</span> } }</pre>
+          <div class="term" id="pane-synology" role="tabpanel" aria-labelledby="tab-synology" data-pane="synology" hidden>
+            <button type="button" class="copy" data-i18n><svg aria-hidden="true"><use href="#i-copy"/></svg>Copy</button>
+<pre><span class="c" data-i18n># DSM 7.0 or later, x86_64 and aarch64 models. No Docker needed.</span>
+<span class="c" data-i18n># 1. Download the .spk for your model from the latest release:</span>
+https://github.com/mp-consulting/homeswift/releases/latest
+<span class="c" data-i18n># 2. Package Center › Manual Install, then follow the wizard.</span></pre>
           </div>
         </div>
         <ol class="steps">
           <li><div><strong data-i18n>Open the web UI</strong><p data-i18n>On port 8581, and create your account with the code the bridge prints.</p></div></li>
           <li><div><strong data-i18n>Add your devices</strong><p data-i18n>Pick plugins and fill in their settings, or ask the assistant to do it.</p></div></li>
           <li><div><strong data-i18n>Add the bridge in Home</strong><p data-i18n>Scan the QR code on the Status page.</p></div></li>
-          <li><div><strong data-i18n>Say something</strong><p data-i18n>Press ⌘K and tell your house what you want.</p></div></li>
         </ol>
+      </div>
+      <div class="tracks">
+        <div class="track">
+          <h3><span data-i18n>With Claude</span><small data-i18n>No API key</small></h3>
+          <ol class="steps">
+            <li><div><strong data-i18n>Put the web UI online</strong><p data-i18n>Over HTTPS at a name: Cloudflare Tunnel, Tailscale Funnel or your own reverse proxy.</p></div></li>
+            <li><div><strong data-i18n>Add the connector</strong><p data-i18n-html>In Claude, Settings › Connectors › Add custom connector, with <code>https://home.example.com/mcp</code>. No client ID to copy: Claude registers itself.</p></div></li>
+            <li><div><strong data-i18n>Sign in and choose</strong><p data-i18n>Read, Control or Administer, never more than your account may do. It follows you to the Claude apps on your phone.</p></div></li>
+          </ol>
+        </div>
+        <div class="track">
+          <h3><span data-i18n>The assistant in the web UI</span><small data-i18n>Your key, or your own model</small></h3>
+          <div class="term">
+            <button type="button" class="copy" data-i18n><svg aria-hidden="true"><use href="#i-copy"/></svg>Copy</button>
+<pre><span class="c" data-i18n>// In config.json's "platforms", with a budget.</span>
+{ <span class="s">"platform"</span>: <span class="s">"HomeswiftAiKit"</span>,
+  <span class="s">"provider"</span>: <span class="s">"anthropic"</span>,
+  <span class="s">"apiKey"</span>: <span class="s">"sk-ant-…"</span>,
+  <span class="s">"budget"</span>: { <span class="s">"monthlyUsd"</span>: <span class="k">5</span> } }</pre>
+          </div>
+          <p class="track-note" data-i18n-html>Then press <kbd>⌘K</kbd> or <kbd>Ctrl K</kbd> on any page and tell your house what you want. OpenAI, Gemini and local models work too: <a href="bridge.html#brains">the models</a>.</p>
+        </div>
+      </div>
+      <div class="stuck">
+        <p data-i18n-html><b>Stuck?</b> The docs cover connecting Claude, the web UI and every plugin. For a bug, download the diagnostics from Settings, one file with every secret masked, and attach it to an issue.</p>
+        <div class="cta">
+          <a class="btn btn-plain" href="https://github.com/mp-consulting/homeswift/tree/main/docs" data-i18n><svg aria-hidden="true"><use href="#i-book"/></svg>Read the docs</a>
+          <a class="btn btn-plain" href="https://github.com/mp-consulting/homeswift/issues/new/choose" data-i18n><svg aria-hidden="true"><use href="#i-flag"/></svg>Report a problem</a>
+        </div>
       </div>
     </div>
   </section>
+  <section class="band" id="bridge">
+    <div class="wrap bridge">
+      <div>
+        <p class="eyebrow" data-i18n>Underneath</p>
+        <h2 data-i18n>A bridge first. A fast one.</h2>
+        <p class="lede" data-i18n>The assistant sits on Homebridge, rewritten in Swift: your Homebridge config and plugins, in one small binary with no Node.js. Turn the assistant off and it's still the lightest bridge you can run.</p>
+        <div class="figures">
+          <div><span class="big" data-i18n>10.5 MB</span><small data-i18n>memory at idle, against 79 MB for HAP-NodeJS</small></div>
+          <div><span class="big" data-i18n>53 ms</span><small data-i18n>from a write to every Home app seeing it, against 253 ms for HAP-NodeJS</small></div>
+          <div><span class="big">46</span><small data-i18n>plugins compiled in, from UniFi Protect to Daikin</small></div>
+        </div>
+        <p class="small figures-foot" data-i18n-html>Apple M1, one run each over loopback. <a href="bridge.html#performance">The full comparison</a>.</p>
+      </div>
+      <nav class="bridge-links" aria-label="On the bridge page" data-i18n>
+        <a href="bridge.html#performance"><strong data-i18n>Performance</strong><span data-i18n>Measured against HAP-NodeJS, with the method</span></a>
+        <a href="bridge.html#automations"><strong data-i18n>Automations</strong><span data-i18n>That know who’s home, drafted from your words</span></a>
+        <a href="bridge.html#scenes"><strong data-i18n>Scene templates</strong><span data-i18n>From candlelight to a police siren, played by each brand’s lights</span></a>
+        <a href="bridge.html#brains"><strong data-i18n>Models</strong><span data-i18n>Claude, OpenAI, Gemini, a local model or Apple’s on-device one</span></a>
+        <a href="bridge.html#plugins"><strong data-i18n>Plugins</strong><span data-i18n>Each one tested against a fake of its device or cloud</span></a>
+      </nav>
+    </div>
+  </section>
+
   <section class="band" id="sponsor">
     <div class="wrap sponsor">
       <div class="sponsor-copy">
@@ -455,7 +410,7 @@ docker run -d --name homeswift --network host \
         <p class="lede" data-i18n>Homeswift is free and open source, with no account and no cloud of its own. Sponsoring pays for the devices plugins are tested on, and the time to write the next ones.</p>
       </div>
       <div class="cta sponsor-cta">
-        <a class="btn btn-primary" href="https://github.com/sponsors/mp-consulting" data-i18n><svg aria-hidden="true"><use href="#i-heart"/></svg>Sponsor on GitHub</a>
+        <a class="btn btn-plain" href="https://github.com/sponsors/mp-consulting" data-i18n><svg aria-hidden="true"><use href="#i-heart"/></svg>Sponsor on GitHub</a>
         <a class="btn btn-plain" href="https://paypal.me/mickaelpalma" data-i18n><svg aria-hidden="true"><use href="#i-gift"/></svg>Donate with PayPal</a>
       </div>
     </div>
@@ -488,5 +443,7 @@ docker run -d --name homeswift --network host \
 </footer>
 
 <script src="home.js" defer></script>
+<script src="install.js" defer></script>
+<script src="nav.js" defer></script>
 </body>
 </html>

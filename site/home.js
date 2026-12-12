@@ -270,16 +270,23 @@
     if (r.height > innerHeight - top || (r.top >= top - 1 && r.bottom <= innerHeight + 1)) return;
     scrollBy({ top: r.top - top, behavior: reduce ? 'auto' : 'smooth' });
   }
-  function showChips(order) {
-    chips.replaceChildren(...order.map((key) => {
+  // Three at a time, then More ideas brings the next three, round the list.
+  let chipPage = 0;
+  function showChips() {
+    const keys = [0, 1, 2].map((i) => chipOrder[(chipPage * 3 + i) % chipOrder.length]);
+    const more = document.createElement('button');
+    more.type = 'button'; more.className = 'more';
+    more.innerHTML = '<svg aria-hidden="true"><use href="#i-spark"/></svg>';
+    more.append(t('More ideas'));
+    more.addEventListener('click', () => { chipPage += 1; showChips(); chips.querySelector('button')?.focus(); });
+    chips.replaceChildren(...keys.map((key) => {
       const s = typeof suggestions[key] === 'string' ? { label: suggestions[key] } : suggestions[key], button = document.createElement('button');
       button.type = 'button'; button.textContent = t(s.label);
       button.addEventListener('click', () => { if (busy) return; stopIntro(); keepStageInView(); s.before?.(); send(t(s.text ?? s.label), scripts[s.script ?? key]); });
       return button;
-    }));
-    chips.scrollLeft = 0;
+    }), more);
   }
-  showChips(chipOrder);
+  showChips();
   $('composer').addEventListener('submit', (e) => { e.preventDefault(); stopIntro(); const text = input.value; input.value = ''; send(text); });
   input.addEventListener('focus', stopIntro);
 
@@ -297,16 +304,11 @@
     send(line, scripts.off);
   })();
 
-  // The language picker: each option's value is that language's page (the footer links to them too, without a script).
-  const picker = $('lang');
-  const pages = { '/': '/', '/fr/': '/fr/', '/es/': '/es/', '/pt/': '/pt/' };
-  picker.addEventListener('change', () => { if (Object.hasOwn(pages, picker.value)) location.href = pages[picker.value]; });
-
   // The hero's order of arrival, and the blocks below it that rise into view.
   document.querySelectorAll('.hero-copy > *').forEach((el, i) => el.style.setProperty('--i', i));
   document.querySelectorAll('#house .w').forEach((el, i) => el.style.setProperty('--i', i));
   if (document.documentElement.classList.contains('motion') && 'IntersectionObserver' in window) {
-    const groups = ['.section-head', '.bridge > div:first-child', '.ways', '.trust', '.auto-stage', '.asks', '.brains', '.plugins', '.figures', '.term-stack', '.steps'];
+    const groups = ['.section-head', '.bridge > div:first-child', '.ways', '.trust', '.asks', '.bridge-links', '.figures', '.tracks', '.steps'];
     const reveal = new IntersectionObserver((entries) => entries.forEach(({ isIntersecting, target }) => {
       if (!isIntersecting) return;
       reveal.unobserve(target);
@@ -329,13 +331,40 @@
     control: ['set_accessory', 'set_accessories', 'set_security_accessory', 'identify_accessory', 'run_scene'],
     admin: ['update_config', 'patch_config', 'restart_bridge', 'get_audit_log', 'save_scene', 'reset_pairings', '…'],
   };
-  const scopeCount = { read: 19, control: 24, admin: 43 };
+  const scopeCount = { read: 36, control: 43, admin: 81 };
   function pickScope(scope) {
-    document.querySelectorAll('.scope').forEach((s) => s.setAttribute('aria-checked', s.dataset.scope === scope));
+    document.querySelectorAll('.scope').forEach((s) => { s.setAttribute('aria-checked', s.dataset.scope === scope); s.tabIndex = s.dataset.scope === scope ? 0 : -1; });
     const before = { control: t('all of Read’s {n}', { n: scopeCount.read }), admin: t('all of Control’s {n}', { n: scopeCount.control }) }[scope];
     const list = [...(before ? [before] : []), ...scopeTools[scope]].join(', ');
     $('consent-tools').innerHTML = `<b>${number(scopeCount[scope])}</b> ${escape(t('tools at this scope:'))} <span>${escape(list)}</span>`;
   }
-  document.querySelectorAll('.scope').forEach((s) => s.addEventListener('click', () => pickScope(s.dataset.scope)));
-  pickScope('control');
+  // Deny and Allow answer as the sign-in page does; picking another scope, or Start over, asks again.
+  const actions = $('consent-actions'), result = $('consent-result');
+  let scope = 'control';
+  function ask() { actions.hidden = false; result.hidden = true; result.replaceChildren(); }
+  function answer(allowed) {
+    const name = document.querySelector(`.scope[data-scope="${scope}"] strong`).textContent;
+    const again = Object.assign(document.createElement('button'), { type: 'button', className: 'consent-again' });
+    again.innerHTML = '<svg aria-hidden="true"><use href="#i-undo"/></svg>';
+    again.append(t('Start over'));
+    again.addEventListener('click', () => { ask(); actions.querySelector('.b-yes').focus(); });
+    const text = allowed ? t('Connected with {scope}: Claude may use {n} tools. Disconnect it at any time under Connected apps.', { scope: name, n: number(scopeCount[scope]) })
+      : t('Denied. Claude gets nothing, and nothing changed on your bridge.');
+    result.className = `consent-result ${allowed ? 'allowed' : 'denied'}`;
+    result.replaceChildren(Object.assign(document.createElement('span'), { textContent: text }), again);
+    actions.hidden = true; result.hidden = false;
+    again.focus({ preventScroll: true });
+  }
+  actions.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => answer(b.dataset.answer === 'allow')));
+  document.querySelectorAll('.scope').forEach((s) => s.addEventListener('click', () => { scope = s.dataset.scope; pickScope(scope); ask(); }));
+  // A radio group's keys: the arrows move to the next or previous scope and choose it, Home and End to the ends.
+  document.querySelector('.scopes').addEventListener('keydown', (e) => {
+    const all = [...document.querySelectorAll('.scope')], i = all.findIndex((s) => s.dataset.scope === scope);
+    const to = { ArrowDown: i + 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowLeft: i - 1, Home: 0, End: all.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const next = all[(to + all.length) % all.length];
+    next.click(); next.focus();
+  });
+  pickScope(scope);
 })();

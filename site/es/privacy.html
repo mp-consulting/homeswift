@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="../site.css">
 </head>
 <body>
+<a class="skip" href="#top">Saltar al contenido</a>
 <svg class="sprite" width="0" height="0" aria-hidden="true">
   <defs>
     <linearGradient id="hs-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFA01C"/><stop offset="1" stop-color="#F0442E"/></linearGradient>
@@ -30,24 +31,33 @@
     <symbol id="i-plug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="3" width="12" height="18" rx="3"/><path d="M10.5 9v2M13.5 9v2"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
     <symbol id="i-unlock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.7-1.5"/></symbol>
-    <symbol id="i-gh" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.6 2.4 1.1 3 .9.1-.7.4-1.1.6-1.4-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></symbol><symbol id="i-gh" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.6 2.4 1.1 3 .9.1-.7.4-1.1.6-1.4-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
   </defs>
 </svg>
 
 <header class="nav band">
   <div class="wrap nav-bar">
-    <a class="brand" href="/es/" aria-label="Inicio de Homeswift"><svg aria-hidden="true"><use href="#logo"/></svg>Homeswift</a>
-    <nav class="nav-links" aria-label="Secciones"><a href="/es/">Inicio</a><a href="https://github.com/mp-consulting/homeswift/tree/main/docs">Docs</a></nav>
-    <a class="btn btn-plain" href="https://github.com/mp-consulting/homeswift"><svg aria-hidden="true"><use href="#i-gh"/></svg>GitHub</a>
+    <a class="brand" href="./" aria-label="Inicio de Homeswift"><svg aria-hidden="true"><use href="#logo"/></svg>Homeswift</a>
+    <div class="nav-panel" id="nav-panel">
+      <nav class="nav-links" aria-label="Principal">
+        <a href="./">IA</a>
+        <a href="bridge.html">Puente</a>
+        <a href="./#install">Instalar</a>
+        <a href="https://github.com/mp-consulting/homeswift/tree/main/docs">Documentación</a>
+      </nav>
+      <select class="lang" id="lang" aria-label="Idioma"><option value="/privacy.html" lang="en">English</option><option value="/fr/privacy.html" lang="fr">Français</option><option value="/es/privacy.html" lang="es" selected>Español</option><option value="/pt/privacy.html" lang="pt">Português</option></select>
+    </div>
+    <button type="button" class="btn btn-plain menu" aria-expanded="false" aria-controls="nav-panel"><svg aria-hidden="true"><use href="#i-menu"/></svg><span>Menú</span></button>
+    <a class="btn btn-plain gh" href="https://github.com/mp-consulting/homeswift" aria-label="GitHub"><svg aria-hidden="true"><use href="#i-gh"/></svg><span>GitHub</span></a>
   </div>
 </header>
 
-<main>
+<main id="top">
   <section class="band">
     <div class="wrap prose">
       <p class="eyebrow">Privacidad</p>
       <h1 class="prose-title">Qué sabe de ti este sitio</h1>
-      <p class="lede">Nada que recopile por su cuenta. homeswift.dev es una página estática, más esta: sin cookies, sin analítica,
+      <p class="lede">Nada que recopile por su cuenta. homeswift.dev son unas pocas páginas estáticas: sin cookies, sin analítica,
         sin formularios, sin cuentas y sin nada cargado desde otro sitio. Tu navegador descarga cada archivo solo desde
         homeswift.dev, y su política de seguridad lo impone.</p>
 
@@ -81,12 +91,14 @@
 
 <footer class="band">
   <div class="wrap">
-    <a class="brand" href="#top"><svg aria-hidden="true"><use href="#logo"/></svg>homeswift.dev</a>
+    <a class="brand" href="/es/"><svg aria-hidden="true"><use href="#logo"/></svg>homeswift.dev</a>
     <nav aria-label="Pie de página">
+      <a href="/es/">Agentes de IA</a>
       <a href="https://github.com/mp-consulting/homeswift">GitHub</a>
       <a href="https://github.com/mp-consulting/homeswift/tree/main/docs">Docs</a>
       <a href="/design/?lang=es">Sistema de diseño</a>
       <a href="https://github.com/mp-consulting/homeswift/blob/main/CHANGELOG.md">Novedades</a>
+      <a href="https://github.com/sponsors/mp-consulting">Patrocinar</a>
       <a href="https://github.com/mp-consulting/homeswift/blob/main/CONTRIBUTING.md">Contribuir</a>
       <a href="https://github.com/mp-consulting/homeswift/blob/main/LICENSE">Licencia MIT</a>
       <a href="/es/privacy.html">Privacidad</a>
@@ -102,5 +114,6 @@
     <p class="small">HomeKit, Swift y el logotipo de Swift son marcas comerciales de Apple Inc. Homeswift es un proyecto independiente, no creado ni respaldado por Apple.</p>
   </div>
 </footer>
+<script src="../nav.js" defer></script>
 </body>
 </html>
