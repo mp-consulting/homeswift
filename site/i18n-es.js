@@ -310,5 +310,13 @@ HomeswiftI18n.add("es", {
  "Keep Homeswift free.": "Que Homeswift siga siendo gratis.",
  "Homeswift is free and open source, with no account and no cloud of its own. Sponsoring pays for the devices plugins are tested on, and the time to write the next ones.": "Homeswift es gratis y de código abierto, sin cuenta ni nube propia. Tu apoyo paga los dispositivos con los que se prueban los plugins, y el tiempo de escribir los siguientes.",
  "Sponsor on GitHub": "Patrocinar en GitHub",
- "Donate with PayPal": "Donar con PayPal"
+ "Donate with PayPal": "Donar con PayPal",
+  "Apple Home for Homeswift bridges": "La app Casa para los puentes Homeswift",
+  "macOS 27.0.1 or later, Apple Silicon": "macOS 27.0.1 o posterior, Apple Silicon",
+  "Everything in the Home app, for your agent.": "Toda la app Casa, para tu agente.",
+  "Homeswift Wingman is a menu bar app for the Mac that brings Apple Home to the bridge, wherever it runs: the same Mac, a Synology, a Linux container.": "Homeswift Wingman es una app de la barra de menús para Mac que lleva la app Casa al puente, esté donde esté: el mismo Mac, un Synology, un contenedor Linux.",
+  "The Home app's accessories, Matter ones included, become devices your agent can see and run, beside the bridge's own.": "Los accesorios de la app Casa, Matter incluidos, pasan a ser dispositivos que tu agente ve y controla, junto a los del puente.",
+  "Rooms, zones and groups stay the same in the bridge and in the Home app, both ways.": "Las habitaciones, zonas y grupos siguen siendo los mismos en el puente y en la app Casa, en ambos sentidos.",
+  "Paired with a six-digit code and a pinned certificate, over TLS, on your network only.": "Emparejada con un código de seis cifras y un certificado fijado, por TLS, solo en tu red.",
+  "<a class=\"wingman-badge\" href=\"https://apps.apple.com/app/homeswift-wingman/id6826948479\"><img src=\"/badges/mac-app-store-en.svg\" height=\"48\" alt=\"Download on the Mac App Store\"></a>": "<a class=\"wingman-badge\" href=\"https://apps.apple.com/app/homeswift-wingman/id6826948479\"><img src=\"/badges/mac-app-store-es.svg\" height=\"48\" alt=\"Descárgalo en el Mac App Store\"></a>"
 });
