@@ -3,7 +3,7 @@
 
 /* Languages: fr/, es/ and pt/ are copies of the page in French, Spanish and Portuguese, which run about a third longer
    than English, so long words may break in headings and narrow cards rather than overflow. */
-h1, h2, h3, .way h3, .who strong, .plugin strong { overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; }
+h1, h2, h3, .way h3, .plugin strong { overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; }
 /* Small text breaks only where a word is too long for its line, never to hyphenate a short one. */
 .plugin span, .figures small { overflow-wrap: break-word; }
 /* Hero: the copy, then a stage with the house above the chat. */
@@ -15,13 +15,14 @@ h1, h2, h3, .way h3, .who strong, .plugin strong { overflow-wrap: break-word; hy
 .chat-stage { container-type: inline-size; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 
 /* A miniature of the same two-column compact tiles shown in the bridge. */
-.house { --gap: 8px; --u: calc((100cqw - 3 * var(--gap)) / 4); display: grid; grid-template-columns: repeat(4, var(--u)); grid-auto-rows: max(64px, calc(var(--u) * 0.36)); gap: var(--gap); }
+.house { --gap: 8px; --u: calc((100cqw - 3 * var(--gap)) / 4); display: grid; grid-template-columns: repeat(4, var(--u)); grid-auto-rows: minmax(max(64px, calc(var(--u) * 0.36)), auto); gap: var(--gap); }
 /* Two columns: a tile is one row of icon and name, so rows stay short and the chat's field stays in the first screen. */
-@container (max-width: 560px) { .house { --u: calc((100cqw - var(--gap)) / 2); grid-template-columns: repeat(2, var(--u)); grid-auto-rows: max(64px, calc(var(--u) * 0.26)); } }
+@container (max-width: 560px) { .house { --u: calc((100cqw - var(--gap)) / 2); grid-template-columns: repeat(2, var(--u)); grid-auto-rows: minmax(max(64px, calc(var(--u) * 0.26)), auto); } }
 .house .w.small { flex-direction: row; align-items: center; gap: 8px; }
 .house .w-head { flex: none; }
 .house .w .pct { display: none; }
-.house .who strong { white-space: nowrap; }
+/* A name wraps to a second line rather than losing its end ("Living Room" in a narrow tile), and never hyphenates. */
+.house .who strong { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 @container (max-width: 330px) { .house .w .pct { display: none; } }
 .house .w { padding: 8px; border-radius: var(--radius-lg); gap: 4px; box-shadow: var(--shadow-small); transition: background-color 280ms var(--ease-out), color 280ms var(--ease-out), box-shadow 280ms var(--ease-out), transform 400ms var(--spring); }
 .house .icon { width: 34px; height: 34px; border-radius: 50%; }
