@@ -310,5 +310,13 @@ HomeswiftI18n.add("pt", {
  "Keep Homeswift free.": "Mantenha o Homeswift gratuito.",
  "Homeswift is free and open source, with no account and no cloud of its own. Sponsoring pays for the devices plugins are tested on, and the time to write the next ones.": "O Homeswift é gratuito e de código aberto, sem conta nem nuvem própria. O seu apoio paga os dispositivos em que os plugins são testados, e o tempo para escrever os próximos.",
  "Sponsor on GitHub": "Patrocinar no GitHub",
- "Donate with PayPal": "Doar com PayPal"
+ "Donate with PayPal": "Doar com PayPal",
+  "Apple Home for Homeswift bridges": "A app Casa para as pontes Homeswift",
+  "macOS 27.0.1 or later, Apple Silicon": "macOS 27.0.1 ou posterior, Apple Silicon",
+  "Everything in the Home app, for your agent.": "Toda a app Casa, para o seu agente.",
+  "Homeswift Wingman is a menu bar app for the Mac that brings Apple Home to the bridge, wherever it runs: the same Mac, a Synology, a Linux container.": "O Homeswift Wingman é uma app da barra de menus para Mac que leva a app Casa à ponte, onde quer que corra: o mesmo Mac, um Synology, um contentor Linux.",
+  "The Home app's accessories, Matter ones included, become devices your agent can see and run, beside the bridge's own.": "Os acessórios da app Casa, Matter incluídos, passam a ser dispositivos que o seu agente vê e controla, ao lado dos da ponte.",
+  "Rooms, zones and groups stay the same in the bridge and in the Home app, both ways.": "As divisões, zonas e grupos mantêm-se iguais na ponte e na app Casa, nos dois sentidos.",
+  "Paired with a six-digit code and a pinned certificate, over TLS, on your network only.": "Emparelhada com um código de seis dígitos e um certificado fixado, por TLS, apenas na sua rede.",
+  "<a class=\"wingman-badge\" href=\"https://apps.apple.com/app/homeswift-wingman/id6826948479\"><img src=\"/badges/mac-app-store-en.svg\" height=\"48\" alt=\"Download on the Mac App Store\"></a>": "<a class=\"wingman-badge\" href=\"https://apps.apple.com/app/homeswift-wingman/id6826948479\"><img src=\"/badges/mac-app-store-pt.svg\" height=\"48\" alt=\"Descarregar na Mac App Store\"></a>"
 });
