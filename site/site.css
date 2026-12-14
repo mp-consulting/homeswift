@@ -110,21 +110,33 @@ code, pre { font-family: var(--mono); }
 .nav-links a { white-space: nowrap; }
 .nav-links a[aria-current="page"] { color: var(--ink); font-weight: 600; }
 .nav-sections, .nav .menu { display: none; }
-.lang { font: 500 0.8125rem/1 var(--font); color: var(--muted); background: var(--track); border: 0; border-radius: 999px; padding: 8px 26px 8px 12px; margin-right: 6px; cursor: pointer;
-  appearance: none; -webkit-appearance: none; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
-  background-position: calc(100% - 13px) 52%, calc(100% - 9px) 52%; background-size: 4px 4px; background-repeat: no-repeat;
+/* The language picker reads as one of the nav's links: same size, same text, a track on hover, and a thin chevron in currentColor. */
+.lang { font: 500 0.9375rem/1 var(--font); color: var(--muted); background-color: transparent; border: 0; border-radius: 999px; height: 37px; padding: 0 30px 0 12px; margin-right: 4px; cursor: pointer;
+  appearance: none; -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent calc(50% - 0.8px), currentColor calc(50% - 0.8px), currentColor calc(50% + 0.8px), transparent calc(50% + 0.8px)),
+    linear-gradient(135deg, transparent calc(50% - 0.8px), currentColor calc(50% - 0.8px), currentColor calc(50% + 0.8px), transparent calc(50% + 0.8px));
+  background-position: calc(100% - 18px) 55%, calc(100% - 13px) 55%; background-size: 5px 5px; background-repeat: no-repeat;
   transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out); -webkit-tap-highlight-color: transparent; }
 .lang:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-@media (hover: hover) { .lang:hover { color: var(--ink); } }
-.lang:active { background-color: color-mix(in srgb, var(--ink) 14%, transparent); transition-duration: 0ms; }
-/* Narrow screens: a Menu button opens a panel under the bar with the links, then the page's sections. */
+@media (hover: hover) { .lang:hover { color: var(--ink); background-color: var(--track); } }
+.lang:active { color: var(--ink); background-color: var(--track); transition-duration: 0ms; }
+/* Narrow screens: as in the Homeswift app, a round Menu button floats at the bottom right, in thumb reach, and its panel
+   opens above it with the links, then the page's sections. The bar keeps the brand and GitHub; it is solid glass here,
+   since a backdrop filter on it would hold the fixed button inside it. */
 @media (max-width: 760px) {
   .brand { margin-right: auto; }
-  .nav .menu { display: inline-flex; }
-  .nav-panel { display: none; position: absolute; top: calc(100% + 8px); left: 0; right: 0; padding: 8px; border-radius: 22px;
-    background: var(--glass-solid); border: 1px solid var(--glass-edge); box-shadow: var(--shadow); max-height: calc(100svh - 96px); overflow-y: auto; overscroll-behavior: contain; }
+  .nav-bar { background: var(--glass-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .nav .btn.menu { display: inline-flex; position: fixed; z-index: 30; right: max(14px, env(safe-area-inset-right, 0px)); bottom: max(14px, env(safe-area-inset-bottom, 0px));
+    width: 54px; height: 54px; min-height: 54px; padding: 0; justify-content: center; border-radius: 50%;
+    color: var(--ink); background: var(--glass-solid); border: 1px solid var(--glass-edge); box-shadow: var(--shadow); }
+  .nav .btn.menu svg { width: 24px; height: 24px; }
+  .nav .btn.menu span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .nav .btn.menu[aria-expanded="true"] { background: var(--bg-raised); box-shadow: var(--shadow-small), inset 0 0 0 1px var(--glass-edge); }
+  .nav-panel { display: none; position: fixed; z-index: 30; right: max(14px, env(safe-area-inset-right, 0px)); bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + 66px);
+    width: min(280px, calc(100vw - 28px)); padding: 8px; border-radius: 22px; transform-origin: bottom right;
+    background: var(--glass-solid); border: 1px solid var(--glass-edge); box-shadow: var(--shadow); max-height: calc(100svh - 150px); overflow-y: auto; overscroll-behavior: contain; }
   .nav-panel.open { display: grid; gap: 6px; }
-  .nav-panel .lang { justify-self: start; margin: 4px 14px 8px; padding-block: 10px; }
+  .nav-panel .lang { justify-self: start; margin: 4px 2px 8px; height: 44px; font-size: 1.0625rem; color: var(--ink); background-color: var(--track); }
   .nav-links, .nav-sections { display: grid; gap: 0; margin: 0; }
   .nav-links a, .nav-sections a { font-size: 1.0625rem; color: var(--ink); text-decoration: none; padding: 12px 14px; border-radius: 14px; min-height: 44px; }
   .nav-sections { border-top: 1px solid var(--line); padding-top: 6px; }
@@ -132,13 +144,14 @@ code, pre { font-family: var(--mono); }
   .nav-sections a { font-size: 0.9375rem; color: var(--muted); padding-block: 10px; }
   @media (hover: hover) { .nav-sections a:hover { color: var(--ink); background: var(--track); } }
   @media (prefers-reduced-motion: no-preference) { .nav-panel.open { animation: panel-in 220ms var(--ease-out); } }
+  /* The page's end scrolls clear of the floating button. */
+  body > footer { padding-bottom: calc(54px + 28px); }
 }
-@keyframes panel-in { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }
+@keyframes panel-in { from { opacity: 0; transform: translateY(6px) scale(0.96); } }
 @media (max-width: 480px) {
-  /* GitHub becomes a circle as tall as the Menu button beside it. */
+  /* GitHub becomes a circle. */
   .nav .gh span { display: none; }
   .nav .btn.gh { width: 40px; height: 40px; min-height: 40px; padding: 0; justify-content: center; }
-  .nav .btn.menu { height: 40px; min-height: 40px; padding: 0 14px; }
 }
 .btn { display: inline-flex; align-items: center; gap: 8px; font: 600 0.9375rem/1 var(--font); letter-spacing: -0.005em; text-decoration: none; padding: 11px 18px; border-radius: 999px; border: 0; cursor: pointer; white-space: nowrap;
   transition: transform 400ms var(--spring), filter 160ms var(--ease-out), background-color 160ms var(--ease-out); -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
