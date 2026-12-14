@@ -487,7 +487,8 @@
       lowerButton.setAttribute("aria-label", lower(number.textContent));
       raiseButton.setAttribute("aria-label", raise(number.textContent));
     };
-    const show = (next) => { value = clamp(Math.round(next / step) * step, min, max); number.textContent = degrees(+value.toFixed(2)); name(); };
+    // A press lands on the step; a reported value (22.3° from a 0.1° accessory) shows as it is.
+    const show = (next, snap = true) => { value = clamp(snap ? Math.round(next / step) * step : next, min, max); number.textContent = degrees(+value.toFixed(2)); name(); };
     const bump = (delta) => {
       show(value + delta);
       clearTimeout(timer);
@@ -497,7 +498,7 @@
     const lowerButton = round("minus", -step), raiseButton = round("plus", step);
     name();
     const node = el("div", { class: "setpoint" }, lowerButton, el("div", { class: "sp-value", "aria-live": "polite" }, number, caption), raiseButton);
-    return { node, set: (next) => { if (!timer) show(next); }, retarget: (next) => { target = next; name(); } };
+    return { node, set: (next) => { if (!timer) show(next, false); }, retarget: (next) => { target = next; name(); } };
   }
 
   /// A 240° arc from `min` to `max`: the reading as a dot, a target as a tick, the band between them in the mode's colour.
@@ -588,6 +589,14 @@
   /// nothing happens. Space and Enter hold it from the keyboard. The fill's transition in style.css lasts as long.
   /// `armed`: whether a hold is needed now; when it is not, a tap calls `onTap` (a lock's safe side, an output off).
   const HOLD_MS = 900;
+  /// A hold let go as a tap: the button nudges and says so (`hold-incomplete`, which bubbles), so a tap is not silence.
+  function holdMissed(node) {
+    node.classList.remove("hold-missed");
+    void node.offsetWidth;
+    node.classList.add("hold-missed");
+    node.addEventListener("animationend", () => node.classList.remove("hold-missed"), { once: true });
+    node.dispatchEvent(new CustomEvent("hold-incomplete", { bubbles: true }));
+  }
   function hold(label, onConfirm, { armed = () => true, onTap = null, className = "hold", actionIcon } = {}) {
     const text = el("span", { text: label });
     const fillText = el("span", { class: "hold-fill", "aria-hidden": "true", text: label });
@@ -609,7 +618,7 @@
     node.addEventListener("click", (event) => {
       event.preventDefault();
       if (confirmed) { confirmed = false; return; }
-      if (!armed()) onTap?.();
+      if (!armed()) onTap?.(); else holdMissed(node);
     });
     const name = (next) => { text.textContent = next; fillText.textContent = next; node.setAttribute("aria-label", t("{action} (press and hold)", { action: next })); };
     name(label);
@@ -1252,7 +1261,7 @@
     const labels = new Map([[parts.heat, t("Heat to")], [parts.cool, t("Cool to")], [parts.single, t("Set to")]]);
     const controls = [...labels.keys()].filter((c) => canWrite(c)).map((characteristic) => {
       const target = characteristic === parts.heat ? "heat" : characteristic === parts.cool ? "cool" : null;
-      const control = setpoint({ label: labels.get(characteristic), target, min: characteristic.minValue ?? 10, max: characteristic.maxValue ?? 35, step: characteristic.minStep || 0.5 },
+      const control = setpoint({ label: labels.get(characteristic), target, min: characteristic.minValue ?? 10, max: characteristic.maxValue ?? 35, step: Math.max(characteristic.minStep || 0.5, 0.5) },
         (v) => ctx.write(parts.service, characteristic, v));
       ctx.watch(() => control.set(numberOf(characteristic)));
       return { characteristic, control };
@@ -2710,7 +2719,7 @@
         hit.addEventListener("click", () => {
           // Releasing a completed hold also fires click: do not immediately reverse the action.
           if (confirmed) { confirmed = false; return; }
-          if (!built.hold.armed()) built.hold.tap();
+          if (!built.hold.armed()) built.hold.tap(); else holdMissed(hit);
         });
         node.append(el("span", { class: "w-veil", "aria-hidden": "true" }));
       } else hit.addEventListener("click", () => {
