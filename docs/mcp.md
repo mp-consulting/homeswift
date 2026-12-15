@@ -378,9 +378,9 @@ its snapshot settings. TLV8 and data values mean nothing as text: they are null 
   `webhook`, `ntfy`, `pushover`, `telegram`, `browser`) and answers per channel, 5 a minute at most. The channels
   are set up on the web UI's Notifications page, in a file of their own that no tool reads.
   `get_notification_history` reads the Notification History back, newest first: each notification's time, event,
-  title, message, Automation, `outcome` (`sent`, `failed`, `cooldown`, `hourlyLimit`, `noChannel`) and each channel's
-  result with its error; filtered by `event`, `outcome` (`notSent` for every one that did not go out), `since` and
-  `until`. It answers "why did I get no alert". Its text is data, wrapped in `<untrusted-data>`.
+  title, message, Automation, `outcome` (`sent`, `partlySent`, `failed`, `cooldown`, `hourlyLimit`, `noChannel`) and each
+  channel's result with its error; filtered by `event`, `outcome` (`heldBack` for the two limits, `notSent` for every
+  one that did not reach every channel), `since` and `until`. It answers "why did I get no alert". Its text is data, wrapped in `<untrusted-data>`.
 - **History and Logbook** (GLOSSARY.md, "History"; [docs/ui.md](ui.md#history-and-logbook)). `get_accessory_history`
   reads the History of every characteristic of an accessory over `hours` (24 by default): a number gets the min and max
   with when, the time-weighted average, the last value and the points averaged down to `maxPoints`, from each change

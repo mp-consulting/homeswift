@@ -291,15 +291,15 @@ try {
   await evaluate(`(async () => {
     const at = (minutes) => new Date(Date.UTC(2026, 4, 12, 19, 30) - minutes * 60000).toISOString();
     const entries = [
-      {ts: at(3), event: 'automationMessage', automation: 'Power limit warning', title: 'Power close to the limit', message: 'The house is drawing more than 27 A. Turn something off.', outcome: 'sent', channels: [{channel: 'browser', ok: true}, {channel: 'ntfy', ok: true}]},
-      {ts: at(41), event: 'pluginError', subject: 'Demo Lights', title: 'Demo Lights: error', message: 'Could not reach the hub at 192.0.2.10: timed out', outcome: 'cooldown'},
-      {ts: at(52), event: 'pluginError', subject: 'Demo Lights', title: 'Demo Lights: error', message: 'Could not reach the hub at 192.0.2.10: timed out', outcome: 'sent', channels: [{channel: 'browser', ok: true}, {channel: 'ntfy', ok: false, error: 'HTTP 500'}]},
+      {ts: at(3), event: 'automationMessage', automation: 'Power limit warning', automationId: 'demo', title: 'Power close to the limit', message: 'The house is drawing more than 27 A. Turn something off.', outcome: 'sent', channels: [{channel: 'browser', ok: true}, {channel: 'ntfy', ok: true}]},
+      {ts: at(41), event: 'pluginError', subject: 'Demo Lights', title: 'Demo Lights: error', message: 'Could not reach the hub at 192.0.2.10: timed out', outcome: 'cooldown', earlier: at(52)},
+      {ts: at(52), event: 'pluginError', subject: 'Demo Lights', title: 'Demo Lights: error', message: 'Could not reach the hub at 192.0.2.10: timed out', outcome: 'partlySent', channels: [{channel: 'browser', ok: true}, {channel: 'ntfy', ok: false, error: 'HTTP 500'}]},
       {ts: at(118), event: 'accessoryOffline', title: 'Hallway Lamp is not responding', message: 'Hallway Lamp has answered No Response for 5 minutes.', outcome: 'sent', channels: [{channel: 'browser', ok: true}]},
       {ts: at(240), event: 'test', title: 'Test notification', message: 'Notifications from Homeswift are working.', outcome: 'failed', channels: [{channel: 'ntfy', ok: false, error: 'HTTP 403'}]},
       {ts: at(300), event: 'bridgeStarted', title: 'Homeswift started', message: 'Homeswift is running with 24 accessories.', outcome: 'noChannel'},
     ];
     const settings = {events: [['bridgeStarted','Homeswift started'],['pluginError','A plugin reported an error'],['accessoryOffline','An accessory stopped responding'],['automationMessage','A message from an automation']].map(([name,label])=>({name,label,enabled:true}))};
-    const context = {views:{}, api:async(path)=>path.includes('/history') ? {total: entries.length, entries, days: 14} : settings, show:(main,...nodes)=>main.replaceChildren(...nodes),
+    const context = {views:{}, api:async(path)=>path.includes('/history') ? {total: entries.length, entries, kept: entries.length, days: 14, counts: {outcomes: {sent: 2, partlySent: 1, failed: 1, noChannel: 1, cooldown: 1}, events: {automationMessage: 1, pluginError: 2, accessoryOffline: 1, test: 1, bridgeStarted: 1}}} : settings, show:(main,...nodes)=>main.replaceChildren(...nodes),
       pageHead:(title,subtitle)=>HomeswiftCommon.el('div',{class:'page-head'},HomeswiftCommon.el('h1',{text:title}),HomeswiftCommon.el('p',{text:subtitle}))};
     HomeswiftHome.install(context);
     await HomeswiftHome.notificationsView(document.querySelector('main'), HomeswiftAdmin.subnav('notifications'), 'history');

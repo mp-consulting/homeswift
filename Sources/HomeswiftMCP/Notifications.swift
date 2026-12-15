@@ -176,6 +176,8 @@ public struct NotificationMessage: Sendable {
     var buttons: [DeliveredButton] = []
     /// The Automation whose Notify Step wrote it, for the Notification History.
     var automation: String?
+    /// That Automation's id, for the history's link to it.
+    var automationId: String?
 }
 
 enum NotificationRules {
@@ -580,8 +582,9 @@ extension HomeswiftCatalog {
             recordNotification(message, subject: subject, outcome: .noChannel, key: key, now: now)
             return nil
         }
+        var earlier: Date?
         let held = home.dispatch.withLockedValue { state -> NotificationHistory.Outcome? in
-            if let last = state.lastSent[key], now.timeIntervalSince(last) < NotificationRules.cooldown { return .cooldown }
+            if let last = state.lastSent[key], now.timeIntervalSince(last) < NotificationRules.cooldown { earlier = last; return .cooldown }
             // Past their cooldown, the keys are forgotten: an Automation's message has a new one each time.
             state.lastSent = state.lastSent.filter { now.timeIntervalSince($0.value) < NotificationRules.cooldown }
             state.sent = state.sent.filter { now.timeIntervalSince($0) < 3600 }
@@ -592,18 +595,18 @@ extension HomeswiftCatalog {
         }
         if let held {
             logger.debug("Notification \(key) held back by its limits")
-            recordNotification(message, subject: subject, outcome: held, key: key, now: now)
+            recordNotification(message, subject: subject, outcome: held, key: key, earlier: earlier, now: now)
             return nil
         }
         let results = await sendAll(message)
-        recordNotification(message, subject: subject, outcome: results.contains { $0["ok"] == true } ? .sent : .failed, channels: results, key: key, now: now)
+        recordNotification(message, subject: subject, outcome: NotificationHistory.outcome(of: results), channels: results, key: key, now: now)
         return results
     }
 
     /// Writes a notification to the Notification History, its text in the Home Language. One that did not go out
     /// (`key` given, an outcome other than sent or failed) is written once per 15 minutes for the same key.
-    func recordNotification(_ message: NotificationMessage, subject: String = "", outcome: NotificationHistory.Outcome, channels: [JSONValue] = [], key: String? = nil, now: Date = Date()) {
-        if let key, outcome != .sent, outcome != .failed {
+    func recordNotification(_ message: NotificationMessage, subject: String = "", outcome: NotificationHistory.Outcome, channels: [JSONValue] = [], key: String? = nil, earlier: Date? = nil, now: Date = Date()) {
+        if let key, channels.isEmpty {
             let fresh = home.dispatch.withLockedValue { state -> Bool in
                 state.unsentNoted = state.unsentNoted.filter { now.timeIntervalSince($0.value) < NotificationRules.cooldown }
                 // By outcome too: held by its cooldown after no channel took it is another line.
@@ -618,11 +621,11 @@ extension HomeswiftCatalog {
         // An Automation's subject is its id and a token of the run: nothing to read.
         let about = message.automation == nil ? subject : ""
         home.notificationHistory.record(
-            NotificationHistory.Entry(date: now, event: message.event, title: message.title.text(in: language), message: message.message.text(in: language), subject: about, automation: message.automation, outcome: outcome, channels: channels),
+            NotificationHistory.Entry(date: now, event: message.event, title: message.title.text(in: language), message: message.message.text(in: language), subject: about, automation: message.automation, automationId: message.automationId, earlier: earlier, outcome: outcome, channels: channels),
             retentionDays: HistoryRetention(host.configuration.bridge).days)
     }
 
-    /// The Notification History's entries, newest first: `{"total", "entries", "days"}`, `days` how long they are kept.
+    /// The Notification History's entries, newest first: `NotificationHistory.entriesJSON`'s answer and `days`, how long they are kept.
     public func notificationHistoryJSON(_ query: NotificationHistory.Query = NotificationHistory.Query()) -> JSONValue {
         var answer = home.notificationHistory.entriesJSON(query).objectValue ?? [:]
         answer["days"] = .number(Double(HistoryRetention(host.configuration.bridge).days))
@@ -647,14 +650,14 @@ extension HomeswiftCatalog {
             } catch {
                 result = ["channel": "browser", "ok": false, "error": .string(String(Redaction.redactText("\(error)").prefix(300)))]
             }
-            recordNotification(message, outcome: result["ok"] == true ? .sent : .failed, channels: [result], now: now)
+            recordNotification(message, outcome: NotificationHistory.outcome(of: [result]), channels: [result], now: now)
             return ["results": [result]]
         }
         let settings = home.notifications.value
         let only = channel.map { [$0] } ?? NotificationChannel.allCases.filter(settings.isEnabled)
         guard only.contains(where: settings.isConfigured) else { throw CatalogError("No channel is set up to send to") }
         let results = await sendAll(message, only: only)
-        recordNotification(message, outcome: results.contains { $0["ok"] == true } ? .sent : .failed, channels: results, now: now)
+        recordNotification(message, outcome: NotificationHistory.outcome(of: results), channels: results, now: now)
         return ["results": .array(results)]
     }
 
@@ -815,10 +818,10 @@ extension HomeswiftCatalog {
             MCPTool(
                 name: "get_notification_history", title: "Read the notification history",
                 description: "The notifications Homeswift had to send, newest first, and what became of each: time, event, title, message, the Automation that wrote it, "
-                    + "outcome (sent; failed: every channel refused it; cooldown: the same event about the same thing went out less than 15 minutes before; "
+                    + "outcome (sent: every channel took it; partlySent: a channel took it and another refused it; failed: every channel refused it; cooldown: the same event about the same thing went out less than 15 minutes before; "
                     + "hourlyLimit: 12 had gone out within the hour; noChannel: no channel is on and set up) and each channel's result with its error. "
                     + "Kept as long as the Logbook (days). One that did not go out is written once per 15 minutes for the same thing. "
-                    + "Filter by event, outcome (notSent for every one that did not go out), since and until (ISO time or 30m, 1h, 2d). For questions like \"why did I get no alert\".",
+                    + "Filter by event, outcome (heldBack for the two limits, notSent for every one that did not reach every channel), since and until (ISO time or 30m, 1h, 2d). For questions like \"why did I get no alert\".",
                 inputSchema: ["type": "object", "properties": [
                     "event": ["type": "string", "enum": .array(NotificationEvent.allCases.map { .string($0.rawValue) })],
                     "outcome": ["type": "string", "enum": .array(NotificationHistory.outcomeFilters.map { .string($0) })],

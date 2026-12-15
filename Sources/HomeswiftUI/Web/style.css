@@ -3516,12 +3516,53 @@ pre.diff .diff-fold { display: block; color: var(--muted); font-style: italic; }
   .notification-save > button { flex: none; }
 }
 @media (max-width: 960px) { .notification-layout { grid-template-columns: 1fr; } }
-.notification-history-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); margin-bottom: var(--space-16); }
-.notification-history-filters select { width: auto; flex: 0 1 240px; min-width: 0; }
-.notification-history-filters [role="status"] { margin-right: auto; }
-@media (max-width: 600px) { .notification-history-filters select { flex: 1 1 40%; } }
-.notification-history-text { min-width: 220px; overflow-wrap: anywhere; }
-.notification-history-text .muted { white-space: pre-line; }
+/* The Notification History: the audit log's filter card and table, its rows under their days. */
+.notification-history-filters .audit-filter-grid:has(> .audit-range) { grid-template-columns: 1fr 1fr; }
+.notification-history-filters .audit-filter-grid select { width: 100%; min-width: 0; }
+.notification-history-filters .audit-filter-footer > button:last-child { margin-left: auto; }
+.notification-history-filters .clear-filters:not([hidden]) + button { margin-left: 0; }
+.notification-history-status { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 var(--space-12); }
+.notification-history-updated { font-variant-numeric: tabular-nums; }
+@media (max-width: 460px) { .notification-history-filters .audit-filter-grid:has(> .audit-range) { grid-template-columns: minmax(0, 1fr); } }
+.notification-history-problem { margin: 0 0 var(--space-12); }
+.notification-history-summary { display: flex; flex-wrap: wrap; gap: var(--space-8); margin: 0 0 var(--space-12); }
+.notification-history-summary a { text-decoration: none; min-height: 28px; }
+.notification-history-summary a[aria-current] { background: var(--control); box-shadow: var(--shadow-control); }
+@media (hover: hover) and (pointer: fine) { .notification-history-summary a:hover { background: var(--material-thin); } }
+.notification-history-body.stale { opacity: 0.5; }
+/* The page scrolls, not a box inside it; a row leads nowhere, so it does not light up under the pointer. */
+.notification-history-results .table-scroll { max-height: none; overflow-y: visible; }
+.notification-history-results .data-table th { position: static; }
+@media (hover: hover) and (pointer: fine) { .notification-history-results .data-table tbody tr:hover { background: none; } }
+.notification-history-results .data-table th[scope="row"] { color: var(--text); font-weight: var(--weight-regular, 400); background: none; }
+.notification-history-results .data-table .notification-history-day th { padding-block: var(--space-10); color: var(--muted); font-size: var(--text-xs); font-weight: var(--weight-semibold); background: var(--material-thin); }
+.notification-history-time { width: 1%; color: var(--muted); }
+.notification-history-what { min-width: 0; overflow-wrap: anywhere; }
+.notification-history-what > strong { display: block; font-weight: var(--weight-semibold); }
+.notification-history-kind:empty { display: none; }
+.notification-history-kind { display: flex; flex-wrap: wrap; gap: 0 var(--space-6); margin-bottom: 2px; color: var(--muted); font-size: var(--text-xs); }
+.notification-history-message { max-width: 70ch; white-space: pre-line; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.notification-history-message.open { display: block; }
+.notification-history-what > button { margin-top: var(--space-4); }
+.notification-history-outcome { width: 34%; min-width: 220px; }
+.notification-history-outcome .error { margin-top: var(--space-4); }
+.notification-history-fix { display: inline-block; margin-top: var(--space-6); }
+.notification-history-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); padding-right: var(--space-16); }
+@media (max-width: 600px) {
+  /* A phone: each notification a block, what became of it at its top right, its time under its name. */
+  .audit-results.notification-history-results .table-scroll { overflow: visible; }
+  .audit-results.notification-history-results .data-table, .notification-history-results .data-table tbody { display: block; }
+  .audit-results.notification-history-results .data-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .audit-results.notification-history-results .data-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "what time" "outcome outcome";
+    gap: var(--space-8) var(--space-12); padding: var(--space-14) var(--space-16); border-bottom: 1px solid var(--line); }
+  .audit-results.notification-history-results .data-table tr > * { display: block; padding: 0; border: 0; min-width: 0; width: auto; }
+  .audit-results.notification-history-results .data-table .notification-history-day { display: block; padding: 0; }
+  .audit-results.notification-history-results .data-table .notification-history-day th { padding: var(--space-8) var(--space-16); }
+  .audit-results.notification-history-results .data-table .notification-history-time { grid-area: time; font-size: var(--text-sm); }
+  .audit-results.notification-history-results .data-table .notification-history-what { grid-area: what; }
+  .audit-results.notification-history-results .data-table .notification-history-outcome { grid-area: outcome; }
+  .notification-history-foot { flex-wrap: wrap; }
+}
 @media (max-width: 540px) { .notification-channels { grid-template-columns: 1fr; } .notification-events { padding: var(--space-8) var(--space-20) var(--space-20); } }
 /* A phone: one row the floating Assistant's height, on its line over the tab bar: Send a test round (its words its
    name), Save across the rest, the state before them while there is one. */

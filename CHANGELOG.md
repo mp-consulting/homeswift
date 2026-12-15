@@ -8,11 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- Notifications have a History: Settings › Notifications › History lists what the bridge had to tell you, newest first,
-  with the channels each one went through and their errors. A notification that did not go out says why: the same event
-  about the same thing went out less than 15 minutes before, 12 had gone out within the hour, or no channel was on and
-  set up. Tests are listed too. It is kept as long as the Logbook, in `notification-history/` next to config.json. The
-  MCP tool `get_notification_history` and `GET /api/notifications/history` read it.
+- Notifications have a History: Settings › Notifications › History lists what the bridge had to tell you, newest first
+  under its days, with what became of each: sent, partly sent (a channel took it, another refused it, with the error in
+  words), failed, not sent (no channel was on and set up) or held back by a limit (the same event about the same thing
+  less than 15 minutes before, or 12 within the hour). It filters by time range, event and outcome, reads again by
+  itself, and links a row a channel let down to the channels. Tests are listed too. It is kept as long as the Logbook,
+  in `notification-history/` next to config.json. The MCP tool `get_notification_history` and
+  `GET /api/notifications/history` read it.
 
 ### Changed
 

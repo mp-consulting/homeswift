@@ -587,6 +587,8 @@ struct NotificationTests {
         #expect(backups.last?["channels"]?[0]?["channel"] == "ntfy")
         #expect(backups.last?["channels"]?[0]?["ok"] == true)
         #expect(backups.last?["title"] == "Backup")
+        // The one held back says when the one before it went out.
+        #expect(backups.first?["earlier"] == backups.last?["ts"])
 
         // Every channel refusing it is a failure, with the error and none of the secrets.
         sender.status = 500
@@ -652,6 +654,29 @@ struct NotificationTests {
         // A message's secret is masked before the message is cut.
         history.record(.init(date: now.addingTimeInterval(5), event: .automationMessage, title: "Long", message: String(repeating: "a", count: NotificationHistory.messageMax - 20) + " rtsp://user:hunter2secret@192.0.2.1/stream", outcome: .sent))
         #expect(history.entriesJSON()["entries"]?[0]?["message"]?.stringValue?.contains("hunter2") == false)
+    }
+
+    @Test func historyCountsWhatItsFiltersWouldFind() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("homeswift-notification-history-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = NotificationHistory(directory: directory)
+        // A channel that took it and one that did not: partly sent, never a plain "sent".
+        #expect(NotificationHistory.outcome(of: [["channel": "browser", "ok": true], ["channel": "ntfy", "ok": false]]) == .partlySent)
+        #expect(NotificationHistory.outcome(of: [["channel": "ntfy", "ok": true]]) == .sent)
+        #expect(NotificationHistory.outcome(of: [["channel": "ntfy", "ok": false]]) == .failed)
+        let now = Date()
+        for (offset, event, outcome) in [(1.0, NotificationEvent.backupFailed, NotificationHistory.Outcome.sent), (2, .backupFailed, .cooldown), (3, .test, .partlySent),
+                                         (4, .test, .hourlyLimit), (5, .test, .sent), (7200, .test, .failed)] {
+            history.record(.init(date: now.addingTimeInterval(-offset), event: event, title: "t", message: "", outcome: outcome))
+        }
+        let found = history.entriesJSON(.init(event: "test", outcome: "heldBack", since: now.addingTimeInterval(-3600)))
+        #expect(found["total"] == 1)
+        // Every entry of the hour; each outcome of the event chosen; each event of the outcome chosen.
+        #expect(found["kept"] == 5)
+        #expect(found["counts"]?["outcomes"] == ["partlySent": 1, "hourlyLimit": 1, "sent": 1])
+        #expect(found["counts"]?["events"] == ["backupFailed": 1, "test": 1])
+        // Not sent: every one that did not reach every channel.
+        #expect(history.entriesJSON(.init(outcome: "notSent"))["total"] == 4)
     }
 
     @Test func pushesToSubscribedBrowsers() async throws {

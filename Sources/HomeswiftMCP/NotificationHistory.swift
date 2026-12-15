@@ -13,8 +13,10 @@ import NIOConcurrencyHelpers
 public final class NotificationHistory: Sendable {
     /// What became of a notification.
     public enum Outcome: String, Sendable, CaseIterable {
-        /// At least one channel took it.
+        /// Every channel it was sent to took it.
         case sent
+        /// A channel took it and another refused it.
+        case partlySent
         /// Every channel it was sent to refused it.
         case failed
         /// The same event about the same thing went out less than 15 minutes before.
@@ -34,11 +36,17 @@ public final class NotificationHistory: Sendable {
         public var subject: String
         /// The Automation whose Notify Step wrote it.
         public var automation: String?
+        /// That Automation's id, for a link to it.
+        public var automationId: String?
+        /// When the one before it went out, for one its cooldown held back.
+        public var earlier: Date?
         public var outcome: Outcome
         /// `sendAll`'s answer: `{"channel", "ok", "error"?}` each, the errors already redacted.
         public var channels: [JSONValue]
 
-        public init(date: Date = Date(), event: NotificationEvent, title: String, message: String, subject: String = "", automation: String? = nil, outcome: Outcome, channels: [JSONValue] = []) {
+        public init(date: Date = Date(), event: NotificationEvent, title: String, message: String, subject: String = "", automation: String? = nil, automationId: String? = nil, earlier: Date? = nil, outcome: Outcome, channels: [JSONValue] = []) {
+            self.automationId = automationId
+            self.earlier = earlier
             self.date = date
             self.event = event
             self.title = title
@@ -60,6 +68,8 @@ public final class NotificationHistory: Sendable {
             ]
             if !subject.isEmpty { object["subject"] = .string(subject) }
             if let automation { object["automation"] = .string(automation) }
+            if let automationId { object["automationId"] = .string(automationId) }
+            if let earlier { object["earlier"] = .string(ISO8601DateFormatter().string(from: earlier)) }
             if !channels.isEmpty { object["channels"] = .array(channels) }
             return .object(object)
         }
@@ -67,7 +77,7 @@ public final class NotificationHistory: Sendable {
 
     public struct Query: Sendable {
         public var event: String?
-        /// An `Outcome`, or `notSent` for every one that kept it from going out.
+        /// An `Outcome`, `heldBack` for the two limits, or `notSent` for every one that did not reach every channel.
         public var outcome: String?
         public var since: Date?
         public var until: Date?
@@ -84,7 +94,13 @@ public final class NotificationHistory: Sendable {
 
     /// A message is kept up to this many characters: the digest is long.
     static let messageMax = 2000
-    public static let outcomeFilters = Outcome.allCases.map(\.rawValue) + ["notSent"]
+    public static let outcomeFilters = Outcome.allCases.map(\.rawValue) + ["heldBack", "notSent"]
+
+    /// What became of one sent to its channels, from `sendAll`'s answer.
+    public static func outcome(of results: [JSONValue]) -> Outcome {
+        let taken = results.filter { $0["ok"] == true }.count
+        return taken == 0 ? .failed : taken == results.count ? .sent : .partlySent
+    }
 
     public let directory: URL
     private let lock = NIOLock()
@@ -138,31 +154,44 @@ public final class NotificationHistory: Sendable {
         }
     }
 
-    /// The entries a query matches, newest first: `{"total", "entries"}`, `total` before `limit`.
+    /// The entries a query matches, newest first: `{"total", "entries", "kept", "counts"}`, `total` before `limit`,
+    /// `kept` every entry in the query's time range. `counts` are what the filters would find in that range:
+    /// `outcomes` for the query's event, `events` for its outcome.
     public func entriesJSON(_ query: Query = Query()) -> JSONValue {
         let formatter = ISO8601DateFormatter()
         var matched: [JSONValue] = []
+        var kept = 0
+        var outcomes: [String: Int] = [:], events: [String: Int] = [:]
         let texts = lock.withLock { days().compactMap { try? String(contentsOf: file($0), encoding: .utf8) } }
         for text in texts {
             for line in text.split(separator: "\n").reversed() {
                 guard let entry = try? JSONValue(string: String(line)), entry.objectValue != nil else { continue }
-                if let event = query.event, entry["event"]?.stringValue != event { continue }
-                if let outcome = query.outcome, !Self.entry(entry, hasOutcome: outcome) { continue }
                 let date = entry["ts"]?.stringValue.flatMap(formatter.date(from:))
                 if let since = query.since, let date, date < since { continue }
                 if let until = query.until, let date, date >= until { continue }
-                matched.append(entry)
+                kept += 1
+                let ofEvent = query.event.map { entry["event"]?.stringValue == $0 } ?? true
+                let ofOutcome = query.outcome.map { Self.entry(entry, hasOutcome: $0) } ?? true
+                if ofEvent, let outcome = entry["outcome"]?.stringValue { outcomes[outcome, default: 0] += 1 }
+                if ofOutcome, let event = entry["event"]?.stringValue { events[event, default: 0] += 1 }
+                if ofEvent, ofOutcome { matched.append(entry) }
             }
         }
         // By its time, not by when it was written: one that went out is written once its channels answered.
         let time = { (entry: JSONValue) in entry["ts"]?.stringValue ?? "" }
         matched = matched.enumerated().sorted { time($0.element) != time($1.element) ? time($0.element) > time($1.element) : $0.offset < $1.offset }.map(\.element)
         let limit = min(max(query.limit, 1), 1000)
-        return ["total": .number(Double(matched.count)), "entries": .array(Array(matched.prefix(limit)))]
+        let numbers = { (counts: [String: Int]) in JSONValue.object(counts.mapValues { .number(Double($0)) }) }
+        return ["total": .number(Double(matched.count)), "entries": .array(Array(matched.prefix(limit))), "kept": .number(Double(kept)),
+                "counts": ["outcomes": numbers(outcomes), "events": numbers(events)]]
     }
 
     static func entry(_ entry: JSONValue, hasOutcome outcome: String) -> Bool {
         let own = entry["outcome"]?.stringValue ?? ""
-        return outcome == "notSent" ? own != Outcome.sent.rawValue : own == outcome
+        switch outcome {
+        case "notSent": return own != Outcome.sent.rawValue
+        case "heldBack": return own == Outcome.cooldown.rawValue || own == Outcome.hourlyLimit.rawValue
+        default: return own == outcome
+        }
     }
 }
