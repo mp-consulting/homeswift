@@ -88,6 +88,9 @@ try{
   await send("Page.enable"); await send("Runtime.enable"); await send("Log.enable");
   await viewport(1440,1100);await appearance("light");
   await navigate("/design/", "#story-title");
+  // A control in the Controls panel, by its label (which names its input). Defined again after each navigation.
+  const installKnob = () => evaluate("window.knob=(name)=>[...document.querySelectorAll('#knobs .knob')].find(k=>k.querySelector('label').textContent===name)?.querySelector('input,select')");
+  await installKnob();
   const waitFor = async expression => {for(let i=0;i<100;i++){if(await evaluate(expression))return;await sleep(25);}throw Error("Timed out: "+expression+"\n"+JSON.stringify(errors,null,2));};
   const canvas = expression => evaluate(`(()=>{const f=window;return (${expression})})()`);
   await waitFor("!!document.querySelector('.widget')");
@@ -113,7 +116,7 @@ try{
   await shot("light-medium-full-dark", "body");
   await appearance("light");
 
-  if(await evaluate("document.querySelectorAll('.story-link').length")!==267)throw Error("Incomplete story navigation");
+  if(await evaluate("document.querySelectorAll('.story-link').length")!==268)throw Error("Incomplete story navigation");
   const checkBadges = async () => {
     const sizes = await evaluate("[...document.querySelectorAll('#size-picker button')].map(n=>{const r=n.getBoundingClientRect();return [r.width,r.height]})");
     if(sizes.length!==4 || sizes.some(([w,h])=>w<44||h<44||Math.abs(w-h)>.5))throw Error("Size badges need square 44px targets");
@@ -123,7 +126,7 @@ try{
   await send("Input.dispatchKeyEvent",{type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});
   await send("Input.dispatchKeyEvent",{type:"keyUp",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});await sleep(100);
   if(!await evaluate("document.activeElement.matches('.story-link[aria-current=page]')"))throw Error("Story navigation lost desktop keyboard focus");
-  const modes = await evaluate("[...document.querySelector('#knobs select[aria-label=\"Target Heater-Cooler State\"]').options].map(n=>n.textContent)");
+  const modes = await evaluate("[...knob('Target heater-cooler state').options].map(n=>n.textContent)");
   if(modes.join(',')!=="Auto (0),Heat (1),Cool (2)")throw Error("Mode names or raw values missing");
   const expected={gate:"garage-door",alarm:"security-system",switch:"toggle"};
   for(const story of await evaluate("HomeswiftDesignStories.widgets.map(w=>w.id)")){
@@ -150,7 +153,7 @@ try{
   console.log("PASS: all "+ids.length+" characteristic stories render");
   await evaluate("location.hash='widget/light'");await sleep(150);
   await canvas("f.document.querySelector('.widget input[type=checkbox]').click()");await sleep(80);
-  if(await evaluate("document.querySelector('#knobs input[aria-label=On]').checked"))throw Error("Production toggle did not update controls");
+  if(await evaluate("knob('On').checked"))throw Error("Production toggle did not update controls");
   if(!await evaluate("document.querySelector('#events').textContent.includes('On = false')"))throw Error("Write event missing");
   if(!await evaluate("document.querySelector('#last-event').textContent.includes('On = false')"))throw Error("Live action feedback missing");
   if(!await evaluate("document.querySelector('#preview').closest('.preview-card').contains(document.querySelector('#events'))"))throw Error("Events are detached from the canvas");
@@ -158,10 +161,10 @@ try{
   if(!await evaluate("document.querySelector('#event-details').open"))throw Error("Event log cannot open");
   await evaluate("document.querySelector('#clear-events').click()");
   if(await evaluate("document.querySelector('#event-count').textContent")!=="(0)")throw Error("Event count did not clear");
-  await evaluate("(()=>{const n=document.querySelector('#knobs input[aria-label=Brightness]');n.value=43;n.dispatchEvent(new Event('change'));})()");await sleep(70);
+  await evaluate("(()=>{const n=knob('Brightness');n.value=43;n.dispatchEvent(new Event('change'));})()");await sleep(70);
   if(!await evaluate("document.querySelector('#fixture').textContent.includes('43')"))throw Error("Knob did not update");
   await evaluate("document.querySelector('#reset').click()");await sleep(70);
-  if(await evaluate("document.querySelector('#knobs input[aria-label=Brightness]').value")!=="75")throw Error("Reset failed");
+  if(await evaluate("knob('Brightness').value")!=="75")throw Error("Reset failed");
   const state = async value => {await evaluate(`document.querySelector('#state').value=${literal(value)};document.querySelector('#state').dispatchEvent(new Event('change'))`);await sleep(80);};
   await state("readonly");
   if(await canvas("!!f.document.querySelector('.widget input[type=checkbox]')"))throw Error("Read-only power is writable");
@@ -182,6 +185,15 @@ try{
   await evaluate("document.querySelector('#search').value='nothingshouldmatchthis';document.querySelector('#search').dispatchEvent(new Event('input'))");
   if(await evaluate("document.querySelectorAll('.story-link').length")!==0)throw Error("Search filter failed");
   await evaluate("document.querySelector('#search').value='';document.querySelector('#search').dispatchEvent(new Event('input'))");
+  // Everyday words, HomeKit's service names and every spelling of a UUID find their story, widgets first.
+  for (const [query, first] of [["thermostat", "#widget/climate"], ["lightbulb", "#widget/light"], ["garage", "#widget/gate"], ["door lock", "#widget/lock"], ["outlet", "#widget/switch"], ["00000025-0000-1000-8000-0026BB765291", "#widget/light"], ["00000025", "#widget/light"]]) {
+    await evaluate(`document.querySelector('#search').value=${literal(query)};document.querySelector('#search').dispatchEvent(new Event('input'))`);
+    if (await evaluate("document.querySelector('#stories .story-link')?.hash") !== first) throw Error(`Search for ${query} does not start with ${first}`);
+  }
+  await evaluate("document.querySelector('#search').value='';document.querySelector('#search').dispatchEvent(new Event('input'))");
+  // A security target is set by the widget's hold, never straight from the Controls panel.
+  await evaluate("location.hash='widget/lock'");await sleep(120);
+  if(!await evaluate("knob('Lock target state').disabled"))throw Error("Lock target is writable from Controls");
   console.log("PASS: read-only, paused, failed write rollback, inline size menu, protocol fields and search");
   await evaluate("location.hash='foundations'");await sleep(70);await shot("foundations","body");
   await evaluate("location.hash='widget/climate';document.querySelector('#theme').click()");await sleep(150);await shot("dark","body");
@@ -192,11 +204,11 @@ try{
   await evaluate("document.querySelector('.story-link[href=\"#widget/light\"]').click()");await sleep(100);
   if(await evaluate("document.querySelector('#story-browser').open"))throw Error("Mobile component browser did not collapse after selection");
   if(await evaluate("document.activeElement.id")!=="story-title")throw Error("Mobile story selection did not focus the heading");
-  await evaluate("(()=>{const input=document.querySelector('#knobs input[aria-label=Brightness]');input.value=62;input.dispatchEvent(new Event('change'));})()");
+  await evaluate("(()=>{const input=knob('Brightness');input.value=62;input.dispatchEvent(new Event('change'));})()");
   // Choosing the already-selected story dismisses navigation without discarding edited demo values.
   await evaluate("document.querySelector('#story-browser summary').click();document.querySelector('.story-link[aria-current=page]').click()");
   if(await evaluate("document.querySelector('#story-browser').open") || await evaluate("document.activeElement.id")!=="story-title")throw Error("Current mobile story lost focus");
-  if(await evaluate("document.querySelector('#knobs input[aria-label=Brightness]').value")!=="62")throw Error("Selecting the current story discarded demo values");
+  if(await evaluate("knob('Brightness').value")!=="62")throw Error("Selecting the current story discarded demo values");
   await checkBadges();
   if(!await evaluate("[...document.querySelectorAll('#knobs input:not([type=checkbox]),#knobs select,.preview-toolbar select,#search,#language')].every(n=>parseFloat(getComputedStyle(n).fontSize)>=16)"))throw Error("Mobile fields are smaller than 16px");
   if(await evaluate("document.documentElement.scrollWidth>innerWidth"))throw Error("Phone overflow");

@@ -46,10 +46,11 @@ const catalogs = { fr: {}, es: {}, pt: {} };
 const add = (code, strings) => { if (typeof code === "object") for (const [language, entries] of Object.entries(code)) add(language, entries); else Object.assign(catalogs[code], strings); };
 for (const language of Object.keys(catalogs)) vm.runInNewContext(readFileSync(join(root, `Sources/HomeswiftUI/Web/i18n-${language}.js`), "utf8"), { HomeswiftI18n: { add } });
 vm.runInNewContext(readFileSync(join(root, "site/design/translations.js"), "utf8"), { HomeswiftI18n: { add } });
-const keys = new Set(["Foundations", "Widgets", "Characteristics", "All", "Small", "Medium", "Large", "Extra large", "XL", "Accent", "Text", "Secondary text", "Surface", "Success", "Warning", "Error", "Active tile", "Layout", "Interaction", "Chip", "Small control", "Control", "Group", "Card", "Panel", "Capsule"]);
+const keys = new Set(["Foundations", "Patterns", "Widgets", "Characteristics", "All", "Time range", "Thick", "Regular", "Thin", "Chrome", "Solid", "Small", "Medium", "Large", "Extra large", "XL", "Accent", "Text", "Secondary text", "Surface", "Success", "Warning", "Error", "Active tile", "Layout", "Interaction", "Chip", "Small control", "Control", "Group", "Card", "Panel", "Capsule"]);
 for (const file of ["explorer.js", "canvas.js"]) {
   const text = readFileSync(join(root, "site/design", file), "utf8");
   for (const match of text.matchAll(/\b(?:t|note|pair)\("((?:[^"\\]|\\.)*)"/g)) keys.add(JSON.parse(`"${match[1]}"`));
+  for (const match of text.matchAll(/\btn\("((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"/g)) { keys.add(JSON.parse(`"${match[1]}"`)); keys.add(JSON.parse(`"${match[2]}"`)); }
 }
 const html = readFileSync(join(root, "site/design/index.html"), "utf8");
 for (const match of html.matchAll(/<[a-z][^>]*\bdata-i18n\b[^>]*>/g)) {
@@ -59,7 +60,7 @@ for (const match of html.matchAll(/<[a-z][^>]*\bdata-i18n\b[^>]*>/g)) {
 }
 const context = { HomeswiftDesignCatalog: { characteristics, services }, structuredClone, window: {} };
 vm.runInNewContext(readFileSync(join(root, "site/design/stories.js"), "utf8"), context);
-for (const story of context.window.HomeswiftDesignStories.widgets) { keys.add(story.name); keys.add(story.description); story.build(); }
+for (const story of context.window.HomeswiftDesignStories.widgets) { keys.add(story.name); keys.add(story.description); for (const rule of story.rules) keys.add(rule); story.build(); }
 for (const c of characteristics) keys.add(c.type);
 const missing = Object.entries(catalogs).flatMap(([language, strings]) => [...keys].filter(key => !strings[key]).map(key => `${language}: ${key}`));
 if (missing.length) throw new Error(`Missing design-system translations:\n${missing.join("\n")}`);

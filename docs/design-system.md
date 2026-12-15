@@ -11,24 +11,37 @@ an account, a framework or a build step.
 On phones, **Browse components** opens the component list and selecting a story brings the preview back into view.
 Desktop navigation preserves keyboard focus on the selected story; mobile selection moves focus to its heading.
 The explorer uses scalable text, 44 px size targets and neutral surfaces around the production widget.
-The sidebar contains foundations, 14 widget stories, and one story for each of the 252 characteristics in
-`Definitions.swift`. Search by a characteristic's name, Swift identifier, service identifier or short UUID.
-Filters separate widgets, characteristics and foundations.
+The sidebar contains foundations, a time range pattern, 14 widget stories, and one story for each of the 252
+characteristics in `Definitions.swift`, folded by the service HomeKit first lists them in. Search by everyday words
+(thermostat, garage, door lock, outlet), a widget's services and characteristics, a characteristic's name, Swift
+identifier or service, or its UUID in any spelling (`0x25`, `25`, `00000025`, `00000025-0000-1000-8000-0026BB765291`);
+widgets come first. A search that finds nothing offers Clear search, and Show all types when a filter is on. Filters
+separate widgets, patterns, characteristics and foundations. `/` focuses search; ↑ and ↓ move between stories.
 
 - **Widgets** render the production accessory card. Select S, M, L or XL; change values in Controls or operate
-  the widget itself. The widget's ⋯ menu also offers the four sizes as a segmented control.
+  the widget itself. The widget's ⋯ menu also offers the four sizes as a segmented control. Design & behaviour lists
+  the widget's own rules (a light's mireds and swatches, a climate's 0.5° step, a lock's hold), then the size rule
+  every widget shares. Each control's label links to its characteristic story; its caption gives the service and the
+  range in human units, the raw format staying in the Contract.
 - **Characteristics** render the production inspector row for that characteristic, with its exact format,
   permissions, ranges, steps, units, enum values, maximum string length and supporting services. Fields the
-  UI deliberately hides, including protocol payloads, explain why they have no standalone control.
-- **Foundations** show the live colour, shape (radius), type-size and weight tokens, the rules for layout and interaction, and
-  the time range control every page uses (`HomeswiftCommon.rangeControl`: presets, then Custom…'s pop-over), live.
+  UI deliberately hides, including protocol payloads, explain why they have no standalone control. The Contract
+  gives the short and full UUID, the widgets that use the characteristic (Used by) and a link to the code.
+- **Foundations** show the live colour, spacing, shape (radius), type-size and weight, motion and material tokens, a
+  real wall for layout and a real hold button for interaction.
+- **Patterns** show the time range control every page uses (`HomeswiftCommon.rangeControl`: presets, then Custom…'s
+  pop-over), live.
 
-Use the canvas toolbar to choose a viewport or Fit, simulate a paused or unavailable accessory, or remove
-write permissions. The Controls panel simulates incoming readings even for read-only characteristics.
-The feedback line beneath the canvas shows the latest reading, write or failure; expand Events for its history.
+Use the canvas toolbar to choose a viewport or Fit, simulate a paused or unavailable accessory, remove write
+permissions or give it a long name, and Show one card, all sizes or all states side by side. The Controls panel
+simulates incoming readings even for read-only characteristics; a security target (lock, garage door, alarm) is
+read-only there, set only by the widget's hold. The feedback line beneath the canvas shows the latest command,
+reading or failure, and a hold let go as a tap ("Hold not completed"); expand Events for its history.
 Enum controls show names alongside protocol values, such as Auto (0), Heat (1) and Cool (2). Expand Fixture to
-inspect the data sent to the renderer. Reset restores the story's demonstration values. Theme and language apply to both the explorer and its canvas.
-Copy link preserves the story, size, viewport, state and language, for example:
+inspect the data sent to the renderer. Reset all restores the story's demonstration values, size, view, viewport and
+state. Theme (the system's until one is chosen) and language apply to both the explorer and its canvas.
+Copy link preserves the story, size, view, viewport, state and language; when the browser refuses the clipboard, the
+link appears selected below the button to copy by hand. For example:
 
 - [Expanded light](https://homeswift.dev/design/?size=xlarge&viewport=393#widget/light)
 - [Brightness inspector](https://homeswift.dev/design/#characteristic/brightness)

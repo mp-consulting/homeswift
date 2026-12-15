@@ -40815,6 +40815,8 @@ input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 .control select, .control input[type=text] { width: auto; max-width: 62%; }
 .control .range { flex: 1; justify-content: flex-end; min-width: 0; }
 .control input[type=range] { flex: 1 1 auto; width: auto; min-width: 60px; max-width: 190px; }
+/* A row's slider (a TV's contrast, a light's colour temperature) takes the room a range input would: a flex item without a width is 0px. */
+.control > .level { flex: 1 1 auto; min-width: 60px; max-width: 190px; }
 /* A value wraps anywhere rather than widen its card: no text a device sends can push the page sideways. */
 .control .value { min-width: 0; overflow-wrap: anywhere; }
 .control .range .value { flex: none; min-width: 3.6em; text-align: right; }
@@ -40924,7 +40926,8 @@ input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 .size-large .swatches { gap: 5px; flex-wrap: nowrap; }
 .widget.size-large .swatch { width: min(28px, calc((100% - 40px) / 9)); height: auto; aspect-ratio: 1; }
 .size-xlarge .w-body { justify-content: safe center; gap: var(--space-8); overflow-y: auto; scrollbar-width: none; }
-.size-xlarge:has(> .w-corner) .w-body > :last-child { margin-right: 26px; }
+/* The last row ends before the ⋯ button in the corner (28px, 10px in) with a gap: a select there never runs under it. */
+.size-xlarge:has(> .w-corner) .w-body > :last-child { margin-right: 34px; }
 /* A large box's chips on one line, swiped sideways when there are more than fit. */
 .widget.size-xlarge .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px; }
 .widget.size-xlarge .chips > * { flex: none; }
@@ -41353,6 +41356,13 @@ input[type=search]::-webkit-search-decoration { -webkit-appearance: none; }
 .widget .hold { position: relative; overflow: hidden; width: 100%; border-radius: var(--radius-md); padding: var(--space-10) var(--space-16); font-weight: var(--weight-semibold); touch-action: none; user-select: none; -webkit-user-select: none; }
 .hold-fill { position: absolute; inset: 0; display: grid; place-items: center; background: var(--warn); color: #fff; clip-path: inset(0 100% 0 0); transition: clip-path 200ms var(--ease-out); }
 .hold.holding .hold-fill, .hold-chip.holding .hold-fill { clip-path: inset(0 0 0 0); transition: clip-path 900ms linear; }
+/* A hold let go as a tap: the fill starts and falls back, so the button answers and shows it wants a longer press. */
+.hold-missed .hold-fill { animation: hold-missed 420ms var(--ease-out); }
+@keyframes hold-missed { 40% { clip-path: inset(0 82% 0 0); } }
+.w-hit.hold-missed { animation: hold-nudge 300ms var(--ease-out); }
+@keyframes hold-nudge { 30% { translate: -3px 0; } 70% { translate: 3px 0; } }
+@media (prefers-reduced-motion: reduce) { .w-hit.hold-missed { animation: hold-missed-fade 300ms linear; } }
+@keyframes hold-missed-fade { 50% { opacity: 0.6; } }
 /* A power station's output: a chip that fills while held. */
 .hold-chip { position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
 .hold-chip .hold-fill { border-radius: inherit; font-weight: var(--weight-semibold); display: flex; align-items: center; justify-content: center; gap: var(--space-6); }
@@ -47871,7 +47881,8 @@ registerProcessor("homeswift-talk", HomeswiftTalk);
       lowerButton.setAttribute("aria-label", lower(number.textContent));
       raiseButton.setAttribute("aria-label", raise(number.textContent));
     };
-    const show = (next) => { value = clamp(Math.round(next / step) * step, min, max); number.textContent = degrees(+value.toFixed(2)); name(); };
+    // A press lands on the step; a reported value (22.3° from a 0.1° accessory) shows as it is.
+    const show = (next, snap = true) => { value = clamp(snap ? Math.round(next / step) * step : next, min, max); number.textContent = degrees(+value.toFixed(2)); name(); };
     const bump = (delta) => {
       show(value + delta);
       clearTimeout(timer);
@@ -47881,7 +47892,7 @@ registerProcessor("homeswift-talk", HomeswiftTalk);
     const lowerButton = round("minus", -step), raiseButton = round("plus", step);
     name();
     const node = el("div", { class: "setpoint" }, lowerButton, el("div", { class: "sp-value", "aria-live": "polite" }, number, caption), raiseButton);
-    return { node, set: (next) => { if (!timer) show(next); }, retarget: (next) => { target = next; name(); } };
+    return { node, set: (next) => { if (!timer) show(next, false); }, retarget: (next) => { target = next; name(); } };
   }
 
   /// A 240° arc from `min` to `max`: the reading as a dot, a target as a tick, the band between them in the mode's colour.
@@ -47972,6 +47983,14 @@ registerProcessor("homeswift-talk", HomeswiftTalk);
   /// nothing happens. Space and Enter hold it from the keyboard. The fill's transition in style.css lasts as long.
   /// `armed`: whether a hold is needed now; when it is not, a tap calls `onTap` (a lock's safe side, an output off).
   const HOLD_MS = 900;
+  /// A hold let go as a tap: the button nudges and says so (`hold-incomplete`, which bubbles), so a tap is not silence.
+  function holdMissed(node) {
+    node.classList.remove("hold-missed");
+    void node.offsetWidth;
+    node.classList.add("hold-missed");
+    node.addEventListener("animationend", () => node.classList.remove("hold-missed"), { once: true });
+    node.dispatchEvent(new CustomEvent("hold-incomplete", { bubbles: true }));
+  }
   function hold(label, onConfirm, { armed = () => true, onTap = null, className = "hold", actionIcon } = {}) {
     const text = el("span", { text: label });
     const fillText = el("span", { class: "hold-fill", "aria-hidden": "true", text: label });
@@ -47993,7 +48012,7 @@ registerProcessor("homeswift-talk", HomeswiftTalk);
     node.addEventListener("click", (event) => {
       event.preventDefault();
       if (confirmed) { confirmed = false; return; }
-      if (!armed()) onTap?.();
+      if (!armed()) onTap?.(); else holdMissed(node);
     });
     const name = (next) => { text.textContent = next; fillText.textContent = next; node.setAttribute("aria-label", t("{action} (press and hold)", { action: next })); };
     name(label);
@@ -48636,7 +48655,7 @@ registerProcessor("homeswift-talk", HomeswiftTalk);
     const labels = new Map([[parts.heat, t("Heat to")], [parts.cool, t("Cool to")], [parts.single, t("Set to")]]);
     const controls = [...labels.keys()].filter((c) => canWrite(c)).map((characteristic) => {
       const target = characteristic === parts.heat ? "heat" : characteristic === parts.cool ? "cool" : null;
-      const control = setpoint({ label: labels.get(characteristic), target, min: characteristic.minValue ?? 10, max: characteristic.maxValue ?? 35, step: characteristic.minStep || 0.5 },
+      const control = setpoint({ label: labels.get(characteristic), target, min: characteristic.minValue ?? 10, max: characteristic.maxValue ?? 35, step: Math.max(characteristic.minStep || 0.5, 0.5) },
         (v) => ctx.write(parts.service, characteristic, v));
       ctx.watch(() => control.set(numberOf(characteristic)));
       return { characteristic, control };
@@ -50094,7 +50113,7 @@ registerProcessor("homeswift-talk", HomeswiftTalk);
         hit.addEventListener("click", () => {
           // Releasing a completed hold also fires click: do not immediately reverse the action.
           if (confirmed) { confirmed = false; return; }
-          if (!built.hold.armed()) built.hold.tap();
+          if (!built.hold.armed()) built.hold.tap(); else holdMissed(hit);
         });
         node.append(el("span", { class: "w-veil", "aria-hidden": "true" }));
       } else hit.addEventListener("click", () => {
