@@ -232,8 +232,11 @@ extension UIServer {
             let channel = body["channel"]?.stringValue.flatMap(NotificationChannel.init(rawValue:))
             return .json(try await catalog.sendTestNotification(channel: channel))
         case (.GET, ["notifications", "history"]):
-            var query = NotificationLog.Query(event: parameters["event"]?.nonEmpty, outcome: parameters["outcome"]?.nonEmpty, limit: parameters["limit"].flatMap(Int.init) ?? 100)
-            for (name, path) in [("since", \NotificationLog.Query.since), ("until", \NotificationLog.Query.until)] {
+            var query = NotificationHistory.Query(event: parameters["event"]?.nonEmpty, outcome: parameters["outcome"]?.nonEmpty, limit: parameters["limit"].flatMap(Int.init) ?? 100)
+            // A filter that names nothing is an error, not an empty history.
+            if let event = query.event, NotificationEvent(rawValue: event) == nil { return .error(400, "event: no such event") }
+            if let outcome = query.outcome, !NotificationHistory.outcomeFilters.contains(outcome) { return .error(400, "outcome: one of \(NotificationHistory.outcomeFilters.joined(separator: ", "))") }
+            for (name, path) in [("since", \NotificationHistory.Query.since), ("until", \NotificationHistory.Query.until)] {
                 guard let text = parameters[name]?.nonEmpty else { continue }
                 guard let date = HomeswiftCatalog.parseTimeBound(text) else { return .error(400, "\(name): use an ISO time or a duration such as 30m, 1h, 2d") }
                 query[keyPath: path] = date

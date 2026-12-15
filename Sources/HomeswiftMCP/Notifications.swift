@@ -580,7 +580,7 @@ extension HomeswiftCatalog {
             recordNotification(message, subject: subject, outcome: .noChannel, key: key, now: now)
             return nil
         }
-        let held = home.dispatch.withLockedValue { state -> NotificationLog.Outcome? in
+        let held = home.dispatch.withLockedValue { state -> NotificationHistory.Outcome? in
             if let last = state.lastSent[key], now.timeIntervalSince(last) < NotificationRules.cooldown { return .cooldown }
             // Past their cooldown, the keys are forgotten: an Automation's message has a new one each time.
             state.lastSent = state.lastSent.filter { now.timeIntervalSince($0.value) < NotificationRules.cooldown }
@@ -602,12 +602,14 @@ extension HomeswiftCatalog {
 
     /// Writes a notification to the Notification History, its text in the Home Language. One that did not go out
     /// (`key` given, an outcome other than sent or failed) is written once per 15 minutes for the same key.
-    func recordNotification(_ message: NotificationMessage, subject: String = "", outcome: NotificationLog.Outcome, channels: [JSONValue] = [], key: String? = nil, now: Date = Date()) {
+    func recordNotification(_ message: NotificationMessage, subject: String = "", outcome: NotificationHistory.Outcome, channels: [JSONValue] = [], key: String? = nil, now: Date = Date()) {
         if let key, outcome != .sent, outcome != .failed {
             let fresh = home.dispatch.withLockedValue { state -> Bool in
                 state.unsentNoted = state.unsentNoted.filter { now.timeIntervalSince($0.value) < NotificationRules.cooldown }
-                guard state.unsentNoted[key] == nil else { return false }
-                state.unsentNoted[key] = now
+                // By outcome too: held by its cooldown after no channel took it is another line.
+                let noted = "\(key):\(outcome.rawValue)"
+                guard state.unsentNoted[noted] == nil else { return false }
+                state.unsentNoted[noted] = now
                 return true
             }
             guard fresh else { return }
@@ -615,14 +617,14 @@ extension HomeswiftCatalog {
         let language = homeLanguage
         // An Automation's subject is its id and a token of the run: nothing to read.
         let about = message.automation == nil ? subject : ""
-        home.notificationLog.record(
-            NotificationLog.Entry(date: now, event: message.event, title: message.title.text(in: language), message: message.message.text(in: language), subject: about, automation: message.automation, outcome: outcome, channels: channels),
+        home.notificationHistory.record(
+            NotificationHistory.Entry(date: now, event: message.event, title: message.title.text(in: language), message: message.message.text(in: language), subject: about, automation: message.automation, outcome: outcome, channels: channels),
             retentionDays: HistoryRetention(host.configuration.bridge).days)
     }
 
     /// The Notification History's entries, newest first: `{"total", "entries", "days"}`, `days` how long they are kept.
-    public func notificationHistoryJSON(_ query: NotificationLog.Query = NotificationLog.Query()) -> JSONValue {
-        var answer = home.notificationLog.entriesJSON(query).objectValue ?? [:]
+    public func notificationHistoryJSON(_ query: NotificationHistory.Query = NotificationHistory.Query()) -> JSONValue {
+        var answer = home.notificationHistory.entriesJSON(query).objectValue ?? [:]
         answer["days"] = .number(Double(HistoryRetention(host.configuration.bridge).days))
         return .object(answer)
     }
@@ -643,7 +645,7 @@ extension HomeswiftCatalog {
                 _ = try await sendPush(message, endpoint: endpoint)
                 result = ["channel": "browser", "ok": true]
             } catch {
-                result = ["channel": "browser", "ok": false, "error": .string("\(error)")]
+                result = ["channel": "browser", "ok": false, "error": .string(String(Redaction.redactText("\(error)").prefix(300)))]
             }
             recordNotification(message, outcome: result["ok"] == true ? .sent : .failed, channels: [result], now: now)
             return ["results": [result]]
@@ -819,14 +821,14 @@ extension HomeswiftCatalog {
                     + "Filter by event, outcome (notSent for every one that did not go out), since and until (ISO time or 30m, 1h, 2d). For questions like \"why did I get no alert\".",
                 inputSchema: ["type": "object", "properties": [
                     "event": ["type": "string", "enum": .array(NotificationEvent.allCases.map { .string($0.rawValue) })],
-                    "outcome": ["type": "string", "enum": .array(NotificationLog.outcomeFilters.map { .string($0) })],
+                    "outcome": ["type": "string", "enum": .array(NotificationHistory.outcomeFilters.map { .string($0) })],
                     "since": ["type": "string", "maxLength": 40], "until": ["type": "string", "maxLength": 40],
                     "limit": ["type": "integer", "minimum": 1, "maximum": 500, "description": "Entries returned (default 50)"],
                 ]],
                 scope: .admin, readOnly: true, idempotent: true
             ) { call in
-                var query = NotificationLog.Query(event: call.optionalString("event"), outcome: call.optionalString("outcome"), limit: call.int("limit", default: 50))
-                for (name, path) in [("since", \NotificationLog.Query.since), ("until", \NotificationLog.Query.until)] {
+                var query = NotificationHistory.Query(event: call.optionalString("event"), outcome: call.optionalString("outcome"), limit: min(call.int("limit", default: 50), 500))
+                for (name, path) in [("since", \NotificationHistory.Query.since), ("until", \NotificationHistory.Query.until)] {
                     guard let text = call.optionalString(name) else { continue }
                     guard let date = Self.parseTimeBound(text) else { return .error("\(name): use an ISO time or a duration such as 30m, 1h, 2d") }
                     query[keyPath: path] = date

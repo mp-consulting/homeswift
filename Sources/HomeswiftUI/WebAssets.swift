@@ -23133,14 +23133,17 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
           failed.map((one) => el("div", { class: "error", text: `${one.channel}: ${HomeswiftI18n.message(one.error ?? "")}` }))));
     };
     let loads = 0;
-    async function load() {
+    async function load(chosen = false) {
       const own = ++loads;
       const query = new URLSearchParams({ limit: "200" });
       if (event.value) query.set("event", event.value);
       if (outcome.value) query.set("outcome", outcome.value);
-      // The filters are the page's address, so a reload or a link shows the same rows.
-      const shown = new URLSearchParams([...query].filter(([name]) => name !== "limit")).toString();
-      history.replaceState(null, "", `${location.pathname}${shown ? `?${shown}` : ""}`);
+      // A filter chosen here becomes the page's address, so a reload or a link shows the same rows; never once
+      // another view has taken the page.
+      if (chosen && body.isConnected) {
+        const shown = new URLSearchParams([...query].filter(([name]) => name !== "limit")).toString();
+        history.replaceState(null, "", `${location.pathname}${shown ? `?${shown}` : ""}`);
+      }
       let found;
       try { found = await app.api(`/api/notifications/history?${query}`); } catch (e) { if (own === loads) count.textContent = e.message; return; }
       if (own !== loads) return;
@@ -23153,11 +23156,11 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         : el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("bell")),
             el("p", { class: "muted", text: event.value || outcome.value ? t("No notification matches.") : t("No notification yet.") })));
     }
-    for (const choice of [event, outcome]) choice.addEventListener("change", load);
+    for (const choice of [event, outcome]) choice.addEventListener("change", () => load(true));
     app.show(main,
       app.pageHead(t("Notifications"), t("What Homeswift had to tell you, and whether it reached you.")), ...frame,
       el("div", { class: "notification-history-filters" }, event, outcome, count,
-        el("button", { type: "button", actionIcon: "loop", text: t("Refresh"), onclick: load })),
+        el("button", { type: "button", actionIcon: "loop", text: t("Refresh"), onclick: () => load() })),
       body);
     await load();
   }

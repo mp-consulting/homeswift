@@ -568,7 +568,8 @@ struct NotificationTests {
         let sender = RecordingSender()
         let catalog = environment.catalog
         catalog.home.http = sender
-        func history(_ query: NotificationLog.Query = NotificationLog.Query()) -> [JSONValue] { catalog.notificationHistoryJSON(query)["entries"]?.arrayValue ?? [] }
+        let day = NotificationHistory.day(Date())
+        func history(_ query: NotificationHistory.Query = NotificationHistory.Query()) -> [JSONValue] { catalog.notificationHistoryJSON(query)["entries"]?.arrayValue ?? [] }
 
         // No channel yet: written once for the same thing, however often it comes.
         for _ in 0..<3 { await catalog.notify(.accessoryOffline, title: "Lamp", message: "gone", subject: "lamp") }
@@ -618,24 +619,39 @@ struct NotificationTests {
         let read = try await client.tool("get_notification_history", ["outcome": "sent", "since": "1h"])
         #expect(read["structuredContent"]?["entries"]?.arrayValue?.contains { $0["event"] == "backupFailed" } == true)
         #expect(read["content"]?[0]?["text"]?.stringValue?.hasPrefix("<untrusted-data source=\"notification-history\">") == true)
-        let file = catalog.home.notificationLog.directory.appendingPathComponent("\(NotificationLog.day(Date())).jsonl")
+        let file = catalog.home.notificationHistory.directory.appendingPathComponent("\(day).jsonl")
         #expect((try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int) == 0o600)
     }
 
     @Test func historyForgetsDaysPastItsRetention() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("homeswift-notification-log-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let log = NotificationLog(directory: directory)
+        let log = NotificationHistory(directory: directory)
         let now = Date()
         log.record(.init(date: now.addingTimeInterval(-20 * 86400), event: .test, title: "Old", message: "", outcome: .sent), retentionDays: 90)
         log.record(.init(date: now.addingTimeInterval(-2 * 86400), event: .test, title: "Recent", message: "", outcome: .sent), retentionDays: 90)
         #expect(log.entriesJSON()["total"] == 2)
         // A new log, as after a restart, looks again on its first line of the day.
-        NotificationLog(directory: directory).record(.init(date: now, event: .test, title: "New", message: "", outcome: .failed), retentionDays: 14)
+        NotificationHistory(directory: directory).record(.init(date: now, event: .test, title: "New", message: "", outcome: .failed), retentionDays: 14)
         let titles = log.entriesJSON()["entries"]?.arrayValue?.compactMap { $0["title"]?.stringValue }
         #expect(titles == ["New", "Recent"])
         #expect(log.entriesJSON(.init(since: now.addingTimeInterval(-3600)))["total"] == 1)
         #expect(log.entriesJSON(.init(until: now.addingTimeInterval(-3600)))["total"] == 1)
+    }
+
+    @Test func historyIsByTimeNotByWhenItWasWritten() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("homeswift-notification-history-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = NotificationHistory(directory: directory)
+        let now = Date()
+        // One held back is written at once; one sent before it, only when its channels answered.
+        history.record(.init(date: now, event: .backupFailed, title: "Held", message: "", outcome: .cooldown))
+        history.record(.init(date: now.addingTimeInterval(-5), event: .backupFailed, title: "Sent", message: "", outcome: .sent))
+        #expect(history.entriesJSON()["entries"]?.arrayValue?.compactMap { $0["title"]?.stringValue } == ["Held", "Sent"])
+        #expect(history.entriesJSON(.init(limit: 1))["entries"]?[0]?["title"] == "Held")
+        // A message's secret is masked before the message is cut.
+        history.record(.init(date: now.addingTimeInterval(5), event: .automationMessage, title: "Long", message: String(repeating: "a", count: NotificationHistory.messageMax - 20) + " rtsp://user:hunter2secret@192.0.2.1/stream", outcome: .sent))
+        #expect(history.entriesJSON()["entries"]?[0]?["message"]?.stringValue?.contains("hunter2") == false)
     }
 
     @Test func pushesToSubscribedBrowsers() async throws {

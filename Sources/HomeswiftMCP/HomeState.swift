@@ -75,8 +75,8 @@ public final class HomeState: Sendable {
     /// How an Automation's waits are counted; tests make them shorter.
     public let automationTimeScale = NIOLockedValueBox(1.0)
     public let notifications: JSONFileStore<NotificationSettings>
-    /// The Notification History: what was to be sent and what became of it (`NotificationLog.swift`).
-    public let notificationLog: NotificationLog
+    /// The Notification History: what was to be sent and what became of it (`NotificationHistory.swift`).
+    public let notificationHistory: NotificationHistory
     /// The notifications with buttons, while their tokens last (`NotificationActions.swift`).
     let notificationActions = NIOLockedValueBox<[String: PendingNotification]>([:])
     /// Reads the Telegram bot's button presses while one waits.
@@ -116,7 +116,7 @@ public final class HomeState: Sendable {
         scenes = JSONFileStore(url: directory.appendingPathComponent("scenes.json")) { SceneFile() }
         automations = JSONFileStore(url: directory.appendingPathComponent("automations.json")) { AutomationFile() }
         notifications = JSONFileStore(url: directory.appendingPathComponent("notifications.json")) { NotificationSettings() }
-        notificationLog = NotificationLog(directory: directory.appendingPathComponent("notification-history"))
+        notificationHistory = NotificationHistory(directory: directory.appendingPathComponent("notification-history"))
         sceneUndo = JSONFileStore(url: directory.appendingPathComponent("scene-undo.json")) { [:] }
         heldLights = JSONFileStore(url: directory.appendingPathComponent("held-lights.json")) { [] }
         // Moods kept their undo there before they became scenes; what it held has no run to undo now.

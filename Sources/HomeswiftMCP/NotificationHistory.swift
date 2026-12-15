@@ -10,7 +10,7 @@ import NIOConcurrencyHelpers
 /// that did not says why (its limits, no channel to send to). Days past the Logbook's retention are deleted.
 ///
 /// The text is kept once, in the Home Language: a browser may have read it in its user's own.
-public final class NotificationLog: Sendable {
+public final class NotificationHistory: Sendable {
     /// What became of a notification.
     public enum Outcome: String, Sendable, CaseIterable {
         /// At least one channel took it.
@@ -54,7 +54,8 @@ public final class NotificationLog: Sendable {
                 "ts": .string(ISO8601DateFormatter().string(from: date)),
                 "event": .string(event.rawValue),
                 "title": .string(Redaction.redactText(title)),
-                "message": .string(Redaction.redactText(NotificationRules.truncate(message, NotificationLog.messageMax))),
+                // Masked before it is cut: a secret cut in two no longer looks like one.
+                "message": .string(NotificationRules.truncate(Redaction.redactText(message), NotificationHistory.messageMax)),
                 "outcome": .string(outcome.rawValue),
             ]
             if !subject.isEmpty { object["subject"] = .string(subject) }
@@ -118,7 +119,9 @@ public final class NotificationLog: Sendable {
                 let day = Self.day(entry.date)
                 let url = file(day)
                 let line = entry.json.encoded() + Data("\n".utf8)
-                if let handle = try? FileHandle(forWritingTo: url) {
+                // Only a day with no file yet gets a new one: a file that cannot be opened is never written over.
+                if FileManager.default.fileExists(atPath: url.path) {
+                    let handle = try FileHandle(forWritingTo: url)
                     defer { try? handle.close() }
                     try handle.seekToEnd()
                     try handle.write(contentsOf: line)
@@ -151,6 +154,9 @@ public final class NotificationLog: Sendable {
                 matched.append(entry)
             }
         }
+        // By its time, not by when it was written: one that went out is written once its channels answered.
+        let time = { (entry: JSONValue) in entry["ts"]?.stringValue ?? "" }
+        matched = matched.enumerated().sorted { time($0.element) != time($1.element) ? time($0.element) > time($1.element) : $0.offset < $1.offset }.map(\.element)
         let limit = min(max(query.limit, 1), 1000)
         return ["total": .number(Double(matched.count)), "entries": .array(Array(matched.prefix(limit)))]
     }
