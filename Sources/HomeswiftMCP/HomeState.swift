@@ -75,6 +75,8 @@ public final class HomeState: Sendable {
     /// How an Automation's waits are counted; tests make them shorter.
     public let automationTimeScale = NIOLockedValueBox(1.0)
     public let notifications: JSONFileStore<NotificationSettings>
+    /// The Notification History: what was to be sent and what became of it (`NotificationLog.swift`).
+    public let notificationLog: NotificationLog
     /// The notifications with buttons, while their tokens last (`NotificationActions.swift`).
     let notificationActions = NIOLockedValueBox<[String: PendingNotification]>([:])
     /// Reads the Telegram bot's button presses while one waits.
@@ -114,6 +116,7 @@ public final class HomeState: Sendable {
         scenes = JSONFileStore(url: directory.appendingPathComponent("scenes.json")) { SceneFile() }
         automations = JSONFileStore(url: directory.appendingPathComponent("automations.json")) { AutomationFile() }
         notifications = JSONFileStore(url: directory.appendingPathComponent("notifications.json")) { NotificationSettings() }
+        notificationLog = NotificationLog(directory: directory.appendingPathComponent("notification-history"))
         sceneUndo = JSONFileStore(url: directory.appendingPathComponent("scene-undo.json")) { [:] }
         heldLights = JSONFileStore(url: directory.appendingPathComponent("held-lights.json")) { [] }
         // Moods kept their undo there before they became scenes; what it held has no run to undo now.
@@ -155,6 +158,9 @@ struct DispatchState: Sendable {
     var lastSent: [String: Date] = [:]
     var sent: [Date] = []
     var tests: [Date] = []
+    /// The notifications that did not go out and were written to the Notification History, by key and when: one
+    /// line per 15 minutes each, so a plugin's stream of errors does not fill it.
+    var unsentNoted: [String: Date] = [:]
     /// Accessories seen unavailable, since when, and whether that was notified.
     var offline: [String: (since: Date, notified: Bool)] = [:]
     /// Security states seen (`SecurityAlerts`), by event and service, since when, and whether that was notified.

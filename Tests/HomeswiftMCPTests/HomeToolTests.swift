@@ -561,6 +561,83 @@ struct NotificationTests {
         await #expect(throws: CatalogError.self) { try await catalog.sendTestNotification() }
     }
 
+    @Test func keepsAHistoryOfWhatWentOutAndWhatDidNot() async throws {
+        let environment = try MCPTestEnvironment()
+        try await environment.start()
+        defer { Task { await environment.stop() } }
+        let sender = RecordingSender()
+        let catalog = environment.catalog
+        catalog.home.http = sender
+        func history(_ query: NotificationLog.Query = NotificationLog.Query()) -> [JSONValue] { catalog.notificationHistoryJSON(query)["entries"]?.arrayValue ?? [] }
+
+        // No channel yet: written once for the same thing, however often it comes.
+        for _ in 0..<3 { await catalog.notify(.accessoryOffline, title: "Lamp", message: "gone", subject: "lamp") }
+        let unsent = history(.init(event: "accessoryOffline"))
+        #expect(unsent.count == 1)
+        #expect(unsent.first?["outcome"] == "noChannel")
+        #expect(unsent.first?["subject"] == "lamp")
+
+        _ = try catalog.updateNotificationSettings(["channels": ["ntfy": ["enabled": true, "server": "https://ntfy.example.com/", "topic": "homeswift-test", "token": "tk_secret123"]], "events": ["pluginError": false]])
+        // Sent, with the channel's result; then held back by its cooldown, once.
+        await catalog.notify(.backupFailed, title: "Backup", message: "failed")
+        for _ in 0..<3 { await catalog.notify(.backupFailed, title: "Backup", message: "failed") }
+        let backups = history(.init(event: "backupFailed"))
+        #expect(backups.map { $0["outcome"]?.stringValue } == ["cooldown", "sent"])
+        #expect(backups.last?["channels"]?[0]?["channel"] == "ntfy")
+        #expect(backups.last?["channels"]?[0]?["ok"] == true)
+        #expect(backups.last?["title"] == "Backup")
+
+        // Every channel refusing it is a failure, with the error and none of the secrets.
+        sender.status = 500
+        _ = try await catalog.sendTestNotification()
+        sender.status = 200
+        let failed = try #require(history(.init(outcome: "failed")).first)
+        #expect(failed["event"] == "test")
+        #expect(failed["channels"]?[0]?["error"] == "HTTP 500")
+        #expect(!catalog.notificationHistoryJSON().encoded().contains(Data("tk_secret123".utf8)))
+
+        // An event turned off is not the history's business; the hourly limit is.
+        await catalog.notify(.pluginError, title: "x", message: "y")
+        #expect(history(.init(event: "pluginError")).isEmpty)
+        for index in 0..<NotificationRules.maxPerHour { await catalog.notify(.sceneFailed, title: "Scene", message: "failed", subject: "\(index)") }
+        #expect(history(.init(outcome: "hourlyLimit")).count == 1)
+        #expect(history(.init(outcome: "notSent")).allSatisfy { $0["outcome"] != "sent" })
+        #expect(history(.init(limit: 2)).count == 2)
+
+        // An Automation's message carries its name, not its run's key.
+        var note = NotificationMessage(event: .automationMessage, title: .literal("Power"), message: .literal("Close to the limit"))
+        note.automation = "Power limit warning"
+        catalog.recordNotification(note, subject: "id:token", outcome: .sent)
+        let automation = try #require(history(.init(event: "automationMessage")).first)
+        #expect(automation["automation"] == "Power limit warning")
+        #expect(automation["subject"] == nil)
+
+        // Through the MCP server, as data; the file is the owner's alone.
+        let client = DirectClient(server: environment.server)
+        try await client.initialize()
+        let read = try await client.tool("get_notification_history", ["outcome": "sent", "since": "1h"])
+        #expect(read["structuredContent"]?["entries"]?.arrayValue?.contains { $0["event"] == "backupFailed" } == true)
+        #expect(read["content"]?[0]?["text"]?.stringValue?.hasPrefix("<untrusted-data source=\"notification-history\">") == true)
+        let file = catalog.home.notificationLog.directory.appendingPathComponent("\(NotificationLog.day(Date())).jsonl")
+        #expect((try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int) == 0o600)
+    }
+
+    @Test func historyForgetsDaysPastItsRetention() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("homeswift-notification-log-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = NotificationLog(directory: directory)
+        let now = Date()
+        log.record(.init(date: now.addingTimeInterval(-20 * 86400), event: .test, title: "Old", message: "", outcome: .sent), retentionDays: 90)
+        log.record(.init(date: now.addingTimeInterval(-2 * 86400), event: .test, title: "Recent", message: "", outcome: .sent), retentionDays: 90)
+        #expect(log.entriesJSON()["total"] == 2)
+        // A new log, as after a restart, looks again on its first line of the day.
+        NotificationLog(directory: directory).record(.init(date: now, event: .test, title: "New", message: "", outcome: .failed), retentionDays: 14)
+        let titles = log.entriesJSON()["entries"]?.arrayValue?.compactMap { $0["title"]?.stringValue }
+        #expect(titles == ["New", "Recent"])
+        #expect(log.entriesJSON(.init(since: now.addingTimeInterval(-3600)))["total"] == 1)
+        #expect(log.entriesJSON(.init(until: now.addingTimeInterval(-3600)))["total"] == 1)
+    }
+
     @Test func pushesToSubscribedBrowsers() async throws {
         let environment = try MCPTestEnvironment()
         try await environment.start()
