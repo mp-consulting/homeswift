@@ -3516,6 +3516,12 @@ pre.diff .diff-fold { display: block; color: var(--muted); font-style: italic; }
   .notification-save > button { flex: none; }
 }
 @media (max-width: 960px) { .notification-layout { grid-template-columns: 1fr; } }
+.notification-history-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); margin-bottom: var(--space-16); }
+.notification-history-filters select { width: auto; flex: 0 1 240px; min-width: 0; }
+.notification-history-filters [role="status"] { margin-right: auto; }
+@media (max-width: 600px) { .notification-history-filters select { flex: 1 1 40%; } }
+.notification-history-text { min-width: 220px; overflow-wrap: anywhere; }
+.notification-history-text .muted { white-space: pre-line; }
 @media (max-width: 540px) { .notification-channels { grid-template-columns: 1fr; } .notification-events { padding: var(--space-8) var(--space-20) var(--space-20); } }
 /* A phone: one row the floating Assistant's height, on its line over the tab bar: Send a test round (its words its
    name), Save across the rest, the state before them while there is one. */

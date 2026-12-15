@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Notifications have a History: Settings › Notifications › History lists what the bridge had to tell you, newest first,
+  with the channels each one went through and their errors. A notification that did not go out says why: the same event
+  about the same thing went out less than 15 minutes before, 12 had gone out within the hour, or no channel was on and
+  set up. Tests are listed too. It is kept as long as the Logbook, in `notification-history/` next to config.json. The
+  MCP tool `get_notification_history` and `GET /api/notifications/history` read it.
+
 ### Changed
 
 - The `config.json` the first run writes has a `{ "platform": "HomeswiftUI" }` block, so a Homebrew or source install

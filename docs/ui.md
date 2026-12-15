@@ -707,6 +707,18 @@ first.
   - A used or expired button says so on the page. `/notify/act/<token>` takes no cookie and no `Origin`: its token is
     its only credential, as the OAuth endpoints' are theirs. The tokens live in memory and go with a restart.
 
+**History** (`/settings/notifications/history`), the page's second view, is the Notification History (GLOSSARY.md):
+one table, newest first, of what the bridge had to say: the time, the event (and the Automation that wrote it), the
+title and message in the Home Language, and the outcome. *Sent* names the channels that took it and any that refused it
+with its error; *Failed* means every channel refused it; *Not sent* says why: the same event about the same thing had
+gone out less than 15 minutes before, 12 had gone out within the hour, or no channel was on and set up. A notification
+that did not go out is written once per 15 minutes for the same thing, so a plugin's stream of errors is one line; an
+event turned off writes nothing. Tests are in it too. The event and the outcome filter the table and are the page's
+address. `GET /api/notifications/history` (`event`, `outcome`: an outcome's name or `notSent`, `since`, `until`,
+`limit`) answers `{"total", "entries", "days"}`, an administrator's. The entries are kept in
+`notification-history/<UTC day>.jsonl` next to config.json (owner-only) for as long as the Logbook
+(`historyDays`).
+
 The settings live in `notifications.json` next to config.json (owner-only), not in config.json. Tokens, keys, header
 values and the webhook URL come back to the page as `********`: sent back unchanged they keep the stored value, and a
 removed header row deletes it. Neither `get_config` nor the Assistant ever reads them. For Web Push the bridge makes its

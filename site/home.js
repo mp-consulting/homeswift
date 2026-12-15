@@ -331,7 +331,7 @@
     control: ['set_accessory', 'set_accessories', 'set_security_accessory', 'identify_accessory', 'run_scene'],
     admin: ['update_config', 'patch_config', 'restart_bridge', 'get_audit_log', 'save_scene', 'reset_pairings', '…'],
   };
-  const scopeCount = { read: 36, control: 43, admin: 81 };
+  const scopeCount = { read: 36, control: 43, admin: 82 };
   function pickScope(scope) {
     document.querySelectorAll('.scope').forEach((s) => { s.setAttribute('aria-checked', s.dataset.scope === scope); s.tabIndex = s.dataset.scope === scope ? 0 : -1; });
     const before = { control: t('all of Read’s {n}', { n: scopeCount.read }), admin: t('all of Control’s {n}', { n: scopeCount.control }) }[scope];

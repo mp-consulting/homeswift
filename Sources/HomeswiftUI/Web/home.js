@@ -1786,8 +1786,11 @@
   }
 
   /// Settings › Notifications (`/settings/notifications`; `/notifications` leads there), under Settings' row of pages.
-  async function notificationsView(main, subnav = null) {
+  async function notificationsView(main, subnav = null, view = "") {
     const settings = await app.api("/api/notifications");
+    // Its two views, under Settings' row: what to send and where, and what was sent.
+    const tabs = HomeswiftCommon.subnav(t("Notifications views"), "/settings/notifications", [["", t("Channels and events"), "sliders"], ["history", t("History"), "history"]], view === "history" ? "history" : "");
+    if (view === "history") return notificationHistory(main, [subnav, tabs], settings);
     const line = statusLine();
     const inputs = {};
     const test = async (channel) => {
@@ -1943,7 +1946,7 @@
       catch (e) { say(line, e.message, "error"); save.disabled = false; }
     });
     app.show(main,
-      app.pageHead(t("Notifications"), t("Choose where alerts arrive and which events matter to you.")), subnav,
+      app.pageHead(t("Notifications"), t("Choose where alerts arrive and which events matter to you.")), subnav, tabs,
       el("div", { class: "notification-layout" },
         el("section", { class: "notification-delivery", "aria-label": t("Delivery channels") },
           el("div", { class: "section-head" }, el("h2", { text: t("Delivery channels") })),
@@ -1962,6 +1965,71 @@
     main.addEventListener("change", changed);
     main.addEventListener("click", (event) => { if (event.target.closest(".webhook-header-row button, .webhook-headers > button")) queueMicrotask(changed); });
     app.setLeaveGuard?.(async () => snapshot() === saved || HomeswiftCommon.confirmDialog(t("Leave without saving the notification settings?"), { title: t("Unsaved changes"), confirmLabel: t("Discard changes"), cancelLabel: t("Keep editing"), confirmIcon: "trash", danger: true }));
+  }
+
+  /// Settings › Notifications › History (`/settings/notifications/history`): the Notification History, newest first,
+  /// one table; a notification that did not go out says why on its row.
+  async function notificationHistory(main, frame, settings) {
+    const labels = new Map(settings.events.map((event) => [event.name, HomeswiftI18n.message(event.label)]));
+    labels.set("test", t("Test"));
+    const params = new URLSearchParams(location.search);
+    const pick = (label, name, choices) => {
+      const select = el("select", { "aria-label": label }, choices.map(([value, text]) => el("option", { value, text })));
+      select.value = choices.some(([value]) => value === params.get(name)) ? params.get(name) : "";
+      return select;
+    };
+    const event = pick(t("Event"), "event", [["", t("All events")], ...[...labels].sort((a, b) => a[1].localeCompare(b[1]))]);
+    const outcome = pick(t("Outcome"), "outcome", [["", t("All outcomes")], ["sent", t("Sent")], ["notSent", t("Not sent")]]);
+    const count = el("span", { class: "muted", role: "status" });
+    const body = el("div", { class: "notification-history-body" });
+    const reasons = {
+      cooldown: t("The same event about the same thing went out less than 15 minutes before."),
+      hourlyLimit: t("12 notifications had already gone out within the hour."),
+      noChannel: t("No channel was on and set up."),
+    };
+    const row = (entry) => {
+      const channels = entry.channels ?? [];
+      const failed = channels.filter((one) => !one.ok);
+      const [text, kind] = entry.outcome === "sent" ? [t("Sent"), "on"] : entry.outcome === "failed" ? [t("Failed"), "bad"] : [t("Not sent"), "away"];
+      const through = channels.filter((one) => one.ok).map((one) => one.channel).join(", ");
+      return el("tr", {},
+        el("td", { text: entry.ts ? dateTimeFormat.format(new Date(entry.ts)) : "–", title: entry.ts ?? "" }),
+        el("td", {}, el("span", { text: labels.get(entry.event) ?? entry.event }),
+          entry.automation ? el("div", { class: "muted", text: entry.automation }) : null),
+        el("td", { class: "notification-history-text" }, el("strong", { text: entry.title ?? "" }), entry.message ? el("div", { class: "muted", text: entry.message }) : null),
+        el("td", {}, el("span", { class: `pill status ${kind}`, text }),
+          through ? el("div", { class: "muted", text: t("Through {channels}", { channels: through }) }) : null,
+          reasons[entry.outcome] ? el("div", { class: "muted", text: reasons[entry.outcome] }) : null,
+          failed.map((one) => el("div", { class: "error", text: `${one.channel}: ${HomeswiftI18n.message(one.error ?? "")}` }))));
+    };
+    let loads = 0;
+    async function load() {
+      const own = ++loads;
+      const query = new URLSearchParams({ limit: "200" });
+      if (event.value) query.set("event", event.value);
+      if (outcome.value) query.set("outcome", outcome.value);
+      // The filters are the page's address, so a reload or a link shows the same rows.
+      const shown = new URLSearchParams([...query].filter(([name]) => name !== "limit")).toString();
+      history.replaceState(null, "", `${location.pathname}${shown ? `?${shown}` : ""}`);
+      let found;
+      try { found = await app.api(`/api/notifications/history?${query}`); } catch (e) { if (own === loads) count.textContent = e.message; return; }
+      if (own !== loads) return;
+      count.textContent = t("{shown} of {total}", { shown: found.entries.length, total: found.total });
+      body.replaceChildren(found.entries.length
+        ? el("div", { class: "card audit-results" }, el("div", { class: "table-scroll" }, el("table", { class: "data-table" },
+            el("thead", {}, el("tr", {}, [t("Time"), t("Event"), t("Notification"), t("Outcome")].map((text) => el("th", { text })))),
+            el("tbody", {}, found.entries.map(row)))),
+            el("p", { class: "muted note", text: tn("Kept for {n} day, as the Logbook.", "Kept for {n} days, as the Logbook.", found.days) }))
+        : el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("bell")),
+            el("p", { class: "muted", text: event.value || outcome.value ? t("No notification matches.") : t("No notification yet.") })));
+    }
+    for (const choice of [event, outcome]) choice.addEventListener("change", load);
+    app.show(main,
+      app.pageHead(t("Notifications"), t("What Homeswift had to tell you, and whether it reached you.")), ...frame,
+      el("div", { class: "notification-history-filters" }, event, outcome, count,
+        el("button", { type: "button", actionIcon: "loop", text: t("Refresh"), onclick: load })),
+      body);
+    await load();
   }
 
   /// This browser's subscription and the others'.
