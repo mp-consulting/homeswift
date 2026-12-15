@@ -102,7 +102,7 @@ try {
     const { data } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: selector !== ".menu", clip });
     // Extra visual checks stay temporary unless the caller requested a preview directory.
     const directory = !process.argv[2] && (name.startsWith("site-") || name === "phone-dark" || name === "menu-phone") ? profile : out;
-    writeFileSync(!process.argv[2] && name === "notifications" ? join(root, "docs/images/notifications.png") : join(directory, `${name}.png`), Buffer.from(data, "base64"));
+    writeFileSync(!process.argv[2] && name.startsWith("notifications") ? join(root, `docs/images/${name}.png`) : join(directory, `${name}.png`), Buffer.from(data, "base64"));
     console.log(`shot ${name}: ${Math.round(clip.width)} × ${Math.round(clip.height)}`);
   };
   await send("Page.enable");
@@ -287,6 +287,24 @@ try {
     await HomeswiftHome.notificationsView(document.querySelector('main'), HomeswiftAdmin.subnav('notifications'));
   })()`);
   await shot("notifications");
+  // Its History view: the Notification History, with one of each outcome.
+  await evaluate(`(async () => {
+    const at = (minutes) => new Date(Date.UTC(2026, 4, 12, 19, 30) - minutes * 60000).toISOString();
+    const entries = [
+      {ts: at(3), event: 'automationMessage', automation: 'Power limit warning', title: 'Power close to the limit', message: 'The house is drawing more than 27 A. Turn something off.', outcome: 'sent', channels: [{channel: 'browser', ok: true}, {channel: 'ntfy', ok: true}]},
+      {ts: at(41), event: 'pluginError', subject: 'Demo Lights', title: 'Demo Lights: error', message: 'Could not reach the hub at 192.0.2.10: timed out', outcome: 'cooldown'},
+      {ts: at(52), event: 'pluginError', subject: 'Demo Lights', title: 'Demo Lights: error', message: 'Could not reach the hub at 192.0.2.10: timed out', outcome: 'sent', channels: [{channel: 'browser', ok: true}, {channel: 'ntfy', ok: false, error: 'HTTP 500'}]},
+      {ts: at(118), event: 'accessoryOffline', title: 'Hallway Lamp is not responding', message: 'Hallway Lamp has answered No Response for 5 minutes.', outcome: 'sent', channels: [{channel: 'browser', ok: true}]},
+      {ts: at(240), event: 'test', title: 'Test notification', message: 'Notifications from Homeswift are working.', outcome: 'failed', channels: [{channel: 'ntfy', ok: false, error: 'HTTP 403'}]},
+      {ts: at(300), event: 'bridgeStarted', title: 'Homeswift started', message: 'Homeswift is running with 24 accessories.', outcome: 'noChannel'},
+    ];
+    const settings = {events: [['bridgeStarted','Homeswift started'],['pluginError','A plugin reported an error'],['accessoryOffline','An accessory stopped responding'],['automationMessage','A message from an automation']].map(([name,label])=>({name,label,enabled:true}))};
+    const context = {views:{}, api:async(path)=>path.includes('/history') ? {total: entries.length, entries, days: 14} : settings, show:(main,...nodes)=>main.replaceChildren(...nodes),
+      pageHead:(title,subtitle)=>HomeswiftCommon.el('div',{class:'page-head'},HomeswiftCommon.el('h1',{text:title}),HomeswiftCommon.el('p',{text:subtitle}))};
+    HomeswiftHome.install(context);
+    await HomeswiftHome.notificationsView(document.querySelector('main'), HomeswiftAdmin.subnav('notifications'), 'history');
+  })()`);
+  await shot("notifications-history");
   await open("wall");
   await evaluate(`(() => {
     const layout = {groups: []};

@@ -707,6 +707,8 @@ first.
   - A used or expired button says so on the page. `/notify/act/<token>` takes no cookie and no `Origin`: its token is
     its only credential, as the OAuth endpoints' are theirs. The tokens live in memory and go with a restart.
 
+![The Notification History, one row per notification with its outcome](images/notifications-history.png)
+
 **History** (`/settings/notifications/history`), the page's second view, is the Notification History (GLOSSARY.md):
 one table, newest first, of what the bridge had to say: the time, the event (and the Automation that wrote it), the
 title and message in the Home Language, and the outcome. *Sent* names the channels that took it and any that refused it
