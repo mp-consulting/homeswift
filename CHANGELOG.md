@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-16
+
 ### Added
 
 - Notifications have a History: Settings › Notifications › History lists what the bridge had to tell you, newest first

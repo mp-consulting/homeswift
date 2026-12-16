@@ -69,7 +69,7 @@ Add Homeswift to your package:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/mp-consulting/homeswift.git", from: "0.39.5"),
+    .package(url: "https://github.com/mp-consulting/homeswift.git", from: "0.40.0"),
 ],
 targets: [
     .executableTarget(name: "MyBridge", dependencies: [
