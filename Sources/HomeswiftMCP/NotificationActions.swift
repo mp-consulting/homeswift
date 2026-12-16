@@ -122,7 +122,10 @@ extension HomeswiftCatalog {
     /// Sends an Automation's message with its buttons: each gets a token, the notification a confirmation page.
     func notifyWithButtons(_ buttons: [NotificationButton], title: String, message: String, automation: Automation) async -> [JSONValue]? {
         guard !buttons.isEmpty else {
-            return await notify(.automationMessage, title: .literal(title), message: .literal(message), path: "/automations", subject: "\(automation.id):\(UUID().uuidString)")
+            var plain = NotificationMessage(event: .automationMessage, title: .literal(title), message: .literal(message), path: "/automations")
+            plain.automation = automation.name
+            plain.automationId = automation.id
+            return await notify(plain, subject: "\(automation.id):\(UUID().uuidString)")
         }
         let pending = withLookup { () -> PendingNotification in
             PendingNotification(id: Secrets.randomToken(), title: title, message: message, automation: automation.name, created: Date(),
@@ -141,6 +144,8 @@ extension HomeswiftCatalog {
         }
         var note = NotificationMessage(event: .automationMessage, title: .literal(title), message: .literal(message), path: confirm)
         note.buttons = delivered
+        note.automation = automation.name
+        note.automationId = automation.id
         let sent = await notify(note, subject: "\(automation.id):\(pending.id)")
         // Nothing went out (the event off, no channel, the limit): its buttons go too.
         if sent?.contains(where: { $0["ok"] == true }) != true { home.notificationActions.withLockedValue { _ = $0.removeValue(forKey: pending.id) } }

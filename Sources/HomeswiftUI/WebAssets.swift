@@ -51,10 +51,10 @@ enum WebAssets {
 
   const sectionHead = (title, note, ...tools) => el("div", { class: "section-head" }, el("h2", { text: title }), note ? el("span", { class: "muted", text: note }) : null, ...tools);
 
-  async function view(main, [page = ""] = []) {
+  async function view(main, [page = "", sub = ""] = []) {
     // Settings opens on its first page, Bridge.
     if (!page) { history.replaceState(null, "", "/settings/bridge"); page = "bridge"; }
-    const draw = { bridge: bridgePage, prices: pricesPage, config: (main) => app().configPage(main, subnav("config")), "child-bridges": childBridgesPage, backups: backupsPage, vault: vaultPage, notifications: (main) => window.HomeswiftHome.notificationsView(main, subnav("notifications")), updates: updatesPage, audit: auditPage, assistant: (main) => app().assistantPage(main, subnav("assistant")) }[page];
+    const draw = { bridge: bridgePage, prices: pricesPage, config: (main) => app().configPage(main, subnav("config")), "child-bridges": childBridgesPage, backups: backupsPage, vault: vaultPage, notifications: (main) => window.HomeswiftHome.notificationsView(main, subnav("notifications"), sub), updates: updatesPage, audit: auditPage, assistant: (main) => app().assistantPage(main, subnav("assistant")) }[page];
     if (!draw) { app().show(main, app().pageHead(t("Settings"), t("No such page.")), subnav(null)); return; }
     await draw(main);
   }
@@ -22899,6 +22899,16 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   const eventGroups = [["Homeswift", ["bridgeStarted", "bridgeStopped", "pluginError"]], [t("Accessories"), ["accessoryOffline", "energyInsight"]],
     [t("Automations"), ["sceneFailed", "automationMessage"]], [t("Backups"), ["backupFailed", "backupSucceeded"]], [t("Assistant"), ["dailyDigest"]]];
 
+  /// The events under their headings, as both views of the Notifications page list them: `[title, events]`.
+  /// Security first: a door or gate left open, a jammed lock, the alarm going off.
+  function groupedEvents(events) {
+    const viewGroups = [[t("Security"), ["doorLeftOpen", "lockJammed", "alarmTriggered"]], ...eventGroups];
+    const known = new Set(viewGroups.flatMap(([, names]) => names));
+    return [...viewGroups, [t("Other"), events.map((event) => event.name).filter((name) => !known.has(name))]]
+      .map(([title, names]) => [title, names.map((name) => events.find((event) => event.name === name)).filter(Boolean)])
+      .filter(([, list]) => list.length);
+  }
+
   /// A short name for this browser: "Safari on macOS".
   function browserLabel() {
     const ua = navigator.userAgent;
@@ -22916,7 +22926,10 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
   }
 
   /// Settings › Notifications (`/settings/notifications`; `/notifications` leads there), under Settings' row of pages.
-  async function notificationsView(main, subnav = null) {
+  async function notificationsView(main, subnav = null, view = "") {
+    // Its two views, under Settings' row: what to send and where, and what was sent.
+    const tabs = HomeswiftCommon.subnav(t("Notifications views"), "/settings/notifications", [["", t("Channels and events"), "sliders"], ["history", t("History"), "history"]], view === "history" ? "history" : "");
+    if (view === "history") return notificationHistory(main, [subnav, tabs]);
     const settings = await app.api("/api/notifications");
     const line = statusLine();
     const inputs = {};
@@ -22926,6 +22939,8 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
         const answer = await app.api("/api/notifications/test", { method: "POST", body: channel ? { channel } : {} });
         const failed = answer.results.filter((r) => !r.ok);
         say(line, failed.length ? failed.map((r) => `${r.channel}: ${HomeswiftI18n.message(r.error)}`).join("; ") : t("Sent through {channels}.", { channels: answer.results.map((r) => r.channel).join(", ") }), failed.length ? "error" : "ok");
+        // What became of it stays in the Notification History, each channel's answer with it.
+        line.append(" ", el("a", { href: "/settings/notifications/history", text: t("See the history") }));
       } catch (e) { say(line, e.message, "error"); }
     };
     const cards = Object.entries(channelInfo).sort(([a], [b]) => Number(b === "browser") - Number(a === "browser")).map(([channel, [title, help, fields]]) => {
@@ -23018,12 +23033,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       sync();
       return [row, when];
     };
-    // Security first: a door or gate left open, a jammed lock, the alarm going off.
-    const viewGroups = [[t("Security"), ["doorLeftOpen", "lockJammed", "alarmTriggered"]], ...eventGroups];
-    const known = new Set(viewGroups.flatMap(([, names]) => names));
-    const groups = [...viewGroups, [t("Other"), settings.events.map((event) => event.name).filter((name) => !known.has(name))]]
-      .map(([title, names]) => [title, names.map((name) => settings.events.find((event) => event.name === name)).filter(Boolean)])
-      .filter(([, list]) => list.length)
+    const groups = groupedEvents(settings.events)
       .map(([title, list]) => el("div", { class: "notification-group", role: "group", "aria-label": title },
         el("h3", { class: "notification-group-title", text: title }), list.flatMap(eventRow)));
     // Where a notification's tap and buttons lead, when the web UI's own address is not the one a phone reaches.
@@ -23073,7 +23083,7 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
       catch (e) { say(line, e.message, "error"); save.disabled = false; }
     });
     app.show(main,
-      app.pageHead(t("Notifications"), t("Choose where alerts arrive and which events matter to you.")), subnav,
+      app.pageHead(t("Notifications"), t("Choose where alerts arrive and which events matter to you.")), subnav, tabs,
       el("div", { class: "notification-layout" },
         el("section", { class: "notification-delivery", "aria-label": t("Delivery channels") },
           el("div", { class: "section-head" }, el("h2", { text: t("Delivery channels") })),
@@ -23092,6 +23102,204 @@ el("p", { class: "muted", text: t("A backup made by Download a backup or kept be
     main.addEventListener("change", changed);
     main.addEventListener("click", (event) => { if (event.target.closest(".webhook-header-row button, .webhook-headers > button")) queueMicrotask(changed); });
     app.setLeaveGuard?.(async () => snapshot() === saved || HomeswiftCommon.confirmDialog(t("Leave without saving the notification settings?"), { title: t("Unsaved changes"), confirmLabel: t("Discard changes"), cancelLabel: t("Keep editing"), confirmIcon: "trash", danger: true }));
+  }
+
+  /// Settings › Notifications › History (`/settings/notifications/history`): the Notification History, newest first,
+  /// day by day in one table. Each row says what became of the notification, why when it did not reach every channel,
+  /// and where to put that right. The filters (time range, event, outcome) are the page's address.
+  async function notificationHistory(main, frame) {
+    const params = new URLSearchParams(location.search);
+    const labels = new Map([["test", t("Test")]]);
+    // What became of one, in the pill's words: held back by a limit is the rules at work, the others want a look.
+    const looks = { sent: [t("Sent"), "on"], partlySent: [t("Partly sent"), "away"], failed: [t("Failed"), "bad"], noChannel: [t("Not sent"), "away"],
+      cooldown: [t("Held back"), "standby"], hourlyLimit: [t("Held back"), "standby"] };
+    const outcomes = [["sent", t("Sent")], ["partlySent", t("Partly sent")], ["failed", t("Failed")], ["noChannel", t("Not sent")], ["heldBack", t("Held back")]];
+    const counted = (counts, name) => name === "heldBack" ? (counts.cooldown ?? 0) + (counts.hourlyLimit ?? 0) : counts[name] ?? 0;
+    const pick = (label, name, all, choices) => {
+      const select = el("select", {}, el("option", { value: "", text: all }), choices.map(([value, text]) => el("option", { value, text })));
+      select.dataset.asked = params.get(name) ?? "";
+      select.value = choices.some(([value]) => value === select.dataset.asked) ? select.dataset.asked : "";
+      return { select, field: el("label", {}, el("span", { text: label }), select) };
+    };
+    /// Each choice with how many the other filters leave it; one with none is dimmed, unless it is the one chosen.
+    const paint = (select, texts, count) => {
+      for (const option of select.options) {
+        if (!option.value) continue;
+        const n = count(option.value);
+        option.textContent = n ? `${texts.get(option.value)} (${n})` : texts.get(option.value);
+        option.disabled = !n && option.value !== select.value;
+      }
+    };
+    const event = pick(t("Event"), "event", t("All events"), []);
+    const outcome = pick(t("Outcome"), "outcome", t("All outcomes"), outcomes);
+    const range = HomeswiftCommon.rangeControl(params, { presets: HomeswiftCommon.rangePresets({ after: [["all", t("All")]] }), fallback: "all",
+      earliestDays: () => kept, changed: () => load() });
+    const count = el("span", { class: "muted count", role: "status" });
+    const updated = el("span", { class: "muted notification-history-updated" });
+    const problem = el("p", { class: "error notification-history-problem", role: "alert", hidden: true });
+    const summary = el("p", { class: "notification-history-summary", "aria-label": t("By outcome"), hidden: true });
+    const body = el("div", { class: "notification-history-body" });
+    const reasons = {
+      hourlyLimit: () => t("12 notifications had already gone out within the hour."),
+      noChannel: () => t("No channel was on and set up."),
+      cooldown: (entry) => entry.earlier
+        ? t("The same event about the same thing went out at {time}, less than 15 minutes before.", { time: timeFormat.format(new Date(entry.earlier)) })
+        : t("The same event about the same thing went out less than 15 minutes before."),
+    };
+    const channelName = (channel) => channel === "browser" ? t("browsers") : channelInfo[channel]?.[0] ?? channel;
+    /// A channel's error as a sentence where its status says enough, the status kept beside it.
+    const explain = (error = "") => {
+      const status = Number(/^HTTP (\d{3})\b/.exec(error)?.[1]);
+      if (status === 401 || status === 403) return t("it refused the token or the address ({error})", { error });
+      if (status === 404 || status === 410) return t("nothing answers at its address any more ({error})", { error });
+      if (status === 429) return t("it had been sent too many ({error})", { error });
+      if (status >= 500) return t("its server failed ({error}); the next one may go through", { error });
+      return HomeswiftI18n.message(error);
+    };
+    const dayName = HomeswiftI18n.dateTimeFormat({ weekday: "long", day: "numeric", month: "long" });
+    const dayKey = HomeswiftI18n.dateTimeFormat({ dateStyle: "short" });
+    const row = (entry) => {
+      const channels = entry.channels ?? [];
+      const failed = channels.filter((one) => !one.ok);
+      const [text, kind] = looks[entry.outcome] ?? [entry.outcome, "standby"];
+      const through = channels.filter((one) => one.ok).map((one) => channelName(one.channel)).join(", ");
+      const when = entry.ts ? new Date(entry.ts) : null;
+      const kindText = labels.get(entry.event) ?? entry.event;
+      const message = entry.message ? el("div", { class: "muted notification-history-message", text: entry.message }) : null;
+      // Where to put it right: the channels for one none or not all of them took, nothing for the limits at work.
+      const fix = entry.outcome === "noChannel" ? t("Set up a channel") : failed.length ? t("Check the channel's settings") : null;
+      return el("tr", {},
+        el("td", { class: "notification-history-time" }, when ? el("time", { datetime: entry.ts, title: dateTimeFormat.format(when), text: timeFormat.format(when) }) : "–"),
+        el("th", { scope: "row", class: "notification-history-what" },
+          // Its event over its title, unless the title says the same ("Homeswift started").
+          el("div", { class: "notification-history-kind" }, kindText !== entry.title ? el("span", { text: kindText }) : null,
+            entry.automation ? el("span", {}, t("from"), " ", entry.automationId
+              ? el("a", { href: `/automations/${encodeURIComponent(entry.automationId)}`, text: entry.automation }) : entry.automation) : null),
+          el("strong", { text: entry.title ?? "" }), message),
+        el("td", { class: "notification-history-outcome" }, el("span", { class: `pill status ${kind}`, text }),
+          through ? el("div", { class: "muted", text: t("Through {channels}", { channels: through }) }) : null,
+          reasons[entry.outcome] ? el("div", { class: "muted", text: reasons[entry.outcome](entry) }) : null,
+          failed.map((one) => el("div", { class: "error", text: `${channelName(one.channel)}: ${explain(one.error)}` })),
+          fix ? el("a", { class: "notification-history-fix", href: "/settings/notifications", text: fix }) : null));
+    };
+    /// The rows under their days: "Today", "Yesterday", then the day's name.
+    const rows = (entries) => {
+      const today = dayKey.format(new Date()), yesterday = dayKey.format(new Date(Date.now() - 86400000));
+      let last = null;
+      return entries.flatMap((entry) => {
+        const when = entry.ts ? new Date(entry.ts) : null;
+        const key = when ? dayKey.format(when) : "";
+        const head = key !== last ? el("tr", { class: "notification-history-day" },
+          el("th", { colSpan: 3, scope: "colgroup", text: key === today ? t("Today") : key === yesterday ? t("Yesterday") : when ? dayName.format(when) : "–" })) : null;
+        last = key;
+        return [head, row(entry)];
+      });
+    };
+    /// A long message (the digest) shows its first lines, the rest behind a button, once the rows are on the page.
+    const fold = () => {
+      for (const message of body.querySelectorAll(".notification-history-message")) {
+        if (message.scrollHeight <= message.clientHeight + 1) continue;
+        const more = el("button", { type: "button", class: "link small", actionIcon: "down", text: t("Show all"), "aria-expanded": "false",
+          onclick: () => { message.classList.add("open"); more.remove(); } });
+        message.after(more);
+      }
+    };
+    let loads = 0, limit = 200, kept = 14, drawn = "";
+    /// `quiet`: the page reading again by itself. It leaves the address alone and draws only what changed.
+    async function load(quiet = false) {
+      const own = ++loads;
+      const query = new URLSearchParams();
+      if (event.select.value) query.set("event", event.select.value);
+      if (outcome.select.value) query.set("outcome", outcome.select.value);
+      // The filters are the page's address, so a reload or a link shows the same rows; never once another view has
+      // taken the page.
+      if (!quiet && body.isConnected) {
+        const address = new URLSearchParams(query);
+        range.address(address);
+        history.replaceState(null, "", `${location.pathname}${address.size ? `?${address}` : ""}`);
+      }
+      const span = range.span();
+      if (span?.[0]) query.set("since", span[0].toISOString());
+      if (span?.[1]) query.set("until", span[1].toISOString());
+      query.set("limit", String(limit));
+      if (!quiet) count.textContent = t("Loading…");
+      let found;
+      try { found = await app.api(`/api/notifications/history?${query}`); } catch (e) {
+        if (own !== loads) return;
+        // What is on the page is no longer known to be the history: said, and dimmed until it is read again.
+        problem.textContent = t("The history could not be read: {error}", { error: e.message });
+        problem.hidden = false;
+        body.classList.add("stale");
+        if (!quiet) count.textContent = "";
+        return;
+      }
+      if (own !== loads) return;
+      problem.hidden = true;
+      body.classList.remove("stale");
+      kept = found.days;
+      updated.textContent = t("Updated {time}", { time: timeFormat.format(new Date()) });
+      const filtered = Boolean(event.select.value || outcome.select.value);
+      const shape = `${query}|${found.total}|${found.kept}|${found.entries.length}|${found.entries[0]?.ts ?? ""}|${found.entries[0]?.outcome ?? ""}`;
+      if (quiet && shape === drawn) return;
+      drawn = shape;
+      count.textContent = filtered ? t("{shown} of {total}", { shown: found.total, total: tn("{n} notification", "{n} notifications", found.kept) })
+        : tn("{n} notification", "{n} notifications", found.total);
+      paint(event.select, labels, (name) => found.counts.events[name] ?? 0);
+      paint(outcome.select, new Map(outcomes), (name) => counted(found.counts.outcomes, name));
+      // How it went at a glance, each number a way in to its rows.
+      const shares = outcomes.map(([name, label]) => [name, label, counted(found.counts.outcomes, name)]).filter(([, , n]) => n);
+      summary.hidden = shares.length < 2 && !outcome.select.value;
+      summary.replaceChildren(...shares.map(([name, label, n]) => el("a", { class: `pill status ${looks[name === "heldBack" ? "cooldown" : name][1]}`,
+        href: `?outcome=${name}`, "aria-current": outcome.select.value === name ? "true" : null, text: `${n} ${label.toLocaleLowerCase()}`,
+        onclick: (click) => {
+          click.preventDefault();
+          outcome.select.value = outcome.select.value === name ? "" : name;
+          outcome.select.dispatchEvent(new Event("change"));
+        } })));
+      const days = tn("Kept for {n} day, like the Logbook.", "Kept for {n} days, like the Logbook.", found.days);
+      body.replaceChildren(found.entries.length
+        ? el("div", { class: "card audit-results notification-history-results" }, el("div", { class: "table-scroll" }, el("table", { class: "data-table", "aria-label": t("Notification history") },
+            el("thead", {}, el("tr", {}, [t("When"), t("Notification"), t("Outcome")].map((text) => el("th", { scope: "col", text })))),
+            el("tbody", {}, rows(found.entries)))),
+            el("div", { class: "notification-history-foot" }, el("p", { class: "muted note", text: days }),
+              found.entries.length < found.total && limit < 1000 ? el("button", { type: "button", class: "small", actionIcon: "arrowDown", text: t("Show older"),
+                onclick: (click) => HomeswiftCommon.busyButton(click.currentTarget, () => { limit = Math.min(limit + 200, 1000); return load(); }) }) : null))
+        : el("div", { class: "card empty" }, el("span", { class: "empty-glyph" }, HomeswiftCommon.icon("bell")),
+            el("p", { class: "muted", text: filtered || range.chosen() ? t("No notification matches these filters.") : tn("No notification in the last {n} day.", "No notification in the last {n} days.", found.days) }),
+            filtered || range.chosen() ? el("button", { type: "button", actionIcon: "restore", text: t("Show all"), onclick: () => clear.click() }) : null));
+      fold();
+    }
+    for (const choice of [event.select, outcome.select]) choice.addEventListener("change", () => load());
+    const clear = HomeswiftCommon.clearFilters([[event.select, ""], [outcome.select, ""]], { active: () => range.chosen(), events: [[range.control, "change"]], reset: () => range.reset() });
+    const refresh = el("button", { type: "button", class: "small", actionIcon: "loop", text: t("Refresh"), onclick: () => HomeswiftCommon.busyButton(refresh, () => load()) });
+    app.show(main,
+      app.pageHead(t("Notification history"), t("What Homeswift had to tell you, and whether it reached you.")), ...frame,
+      el("div", { class: "card audit-filters notification-history-filters" },
+        el("div", { class: "audit-filter-grid" },
+          el("div", { class: "audit-range" }, el("span", { text: t("Time range") }), range.control), event.field, outcome.field),
+        el("div", { class: "audit-filter-footer" }, el("div", { class: "notification-history-status" }, count, updated), clear, refresh)),
+      problem, summary, body);
+    count.textContent = t("Loading…");
+    // The events' own names, under the headings the other view lists them by, once the settings answered.
+    try {
+      const settings = await app.api("/api/notifications");
+      for (const one of settings.events) labels.set(one.name, HomeswiftI18n.message(one.label));
+      event.select.append(...groupedEvents(settings.events).map(([title, list]) => el("optgroup", { label: title }, list.map((one) => el("option", { value: one.name, text: labels.get(one.name) })))),
+        el("option", { value: "test", text: labels.get("test") }));
+      if (labels.has(event.select.dataset.asked)) {
+        event.select.value = event.select.dataset.asked;
+        // Clear filters looks again: the event asked for is a filter now.
+        event.select.dispatchEvent(new Event("input"));
+      }
+    } catch { /* The history reads without them: an event shows by its name. */ }
+    await load();
+    // A test sent from the other view, an alert going out: read again every few seconds while the page is looked at.
+    // The timer goes with the page.
+    const again = setInterval(() => {
+      if (!body.isConnected) { clearInterval(again); return; }
+      if (!document.hidden && !HomeswiftCommon.menuOpen()) load(true);
+    }, 10000);
+    HomeswiftCommon.viewSignal().addEventListener("abort", () => clearInterval(again));
   }
 
   /// This browser's subscription and the others'.
@@ -27558,6 +27766,42 @@ HomeswiftI18n.add("es", {
   "Jump to a block of config.json, the others folded": "Ir a un bloque de config.json, los demás plegados",
   "{name} · {platform}": "{name} · {platform}",
   "Leave without saving the notification settings?": "¿Salir sin guardar los ajustes de notificaciones?",
+  "Notifications views": "Vistas de notificaciones",
+  "Channels and events": "Canales y eventos",
+  "Test": "Prueba",
+  "All events": "Todos los eventos",
+  "All outcomes": "Todos los resultados",
+  "Sent": "Enviada",
+  "Not sent": "No enviada",
+  "The same event about the same thing went out less than 15 minutes before.": "El mismo evento sobre lo mismo había salido menos de 15 minutos antes.",
+  "12 notifications had already gone out within the hour.": "Ya habían salido 12 notificaciones en esa hora.",
+  "No channel was on and set up.": "Ningún canal estaba activado y configurado.",
+  "Through {channels}": "Por {channels}",
+  "What Homeswift had to tell you, and whether it reached you.": "Lo que Homeswift tenía que decirte, y si te llegó.",
+  "By outcome": "Por resultado",
+  "Check the channel's settings": "Revisar los ajustes del canal",
+  "Held back": "Retenida",
+  "Kept for {n} day, like the Logbook.": "Se conserva {n} día, como la Bitácora.",
+  "Kept for {n} days, like the Logbook.": "Se conserva {n} días, como la Bitácora.",
+  "No notification in the last {n} day.": "Ninguna notificación en el último {n} día.",
+  "No notification in the last {n} days.": "Ninguna notificación en los últimos {n} días.",
+  "No notification matches these filters.": "Ninguna notificación coincide con estos filtros.",
+  "Notification history": "Historial de notificaciones",
+  "Partly sent": "Enviada en parte",
+  "See the history": "Ver el historial",
+  "Set up a channel": "Configurar un canal",
+  "Show older": "Mostrar anteriores",
+  "The history could not be read: {error}": "No se pudo leer el historial: {error}",
+  "The same event about the same thing went out at {time}, less than 15 minutes before.": "El mismo evento sobre lo mismo salió a las {time}, menos de 15 minutos antes.",
+  "Updated {time}": "Actualizado a las {time}",
+  "browsers": "navegadores",
+  "from": "de",
+  "it had been sent too many ({error})": "había recibido demasiadas ({error})",
+  "it refused the token or the address ({error})": "rechazó el token o la dirección ({error})",
+  "its server failed ({error}); the next one may go through": "su servidor falló ({error}); puede que la siguiente pase",
+  "nothing answers at its address any more ({error})": "ya nada responde en su dirección ({error})",
+  "{n} notification": "{n} notificación",
+  "{n} notifications": "{n} notificaciones",
 });
 
 """#),
@@ -31646,6 +31890,42 @@ HomeswiftI18n.add("fr", {
   "Jump to a block of config.json, the others folded": "Aller à un bloc de config.json, les autres repliés",
   "{name} · {platform}": "{name} · {platform}",
   "Leave without saving the notification settings?": "Quitter sans enregistrer les réglages des notifications ?",
+  "Notifications views": "Vues des notifications",
+  "Channels and events": "Canaux et événements",
+  "Test": "Test",
+  "All events": "Tous les événements",
+  "All outcomes": "Tous les résultats",
+  "Sent": "Envoyée",
+  "Not sent": "Non envoyée",
+  "The same event about the same thing went out less than 15 minutes before.": "Le même événement, pour le même sujet, était parti moins de 15 minutes plus tôt.",
+  "12 notifications had already gone out within the hour.": "12 notifications étaient déjà parties dans l'heure.",
+  "No channel was on and set up.": "Aucun canal n'était activé et configuré.",
+  "Through {channels}": "Par {channels}",
+  "What Homeswift had to tell you, and whether it reached you.": "Ce que Homeswift avait à vous dire, et si cela vous est parvenu.",
+  "By outcome": "Par résultat",
+  "Check the channel's settings": "Vérifier les réglages du canal",
+  "Held back": "Retenue",
+  "Kept for {n} day, like the Logbook.": "Conservé {n} jour, comme le Journal de bord.",
+  "Kept for {n} days, like the Logbook.": "Conservé {n} jours, comme le Journal de bord.",
+  "No notification in the last {n} day.": "Aucune notification depuis {n} jour.",
+  "No notification in the last {n} days.": "Aucune notification depuis {n} jours.",
+  "No notification matches these filters.": "Aucune notification ne correspond à ces filtres.",
+  "Notification history": "Historique des notifications",
+  "Partly sent": "Envoyée en partie",
+  "See the history": "Voir l'historique",
+  "Set up a channel": "Configurer un canal",
+  "Show older": "Afficher les plus anciennes",
+  "The history could not be read: {error}": "L'historique n'a pas pu être lu : {error}",
+  "The same event about the same thing went out at {time}, less than 15 minutes before.": "Le même événement sur le même sujet est parti à {time}, moins de 15 minutes avant.",
+  "Updated {time}": "Mis à jour à {time}",
+  "browsers": "navigateurs",
+  "from": "de",
+  "it had been sent too many ({error})": "il en avait reçu trop ({error})",
+  "it refused the token or the address ({error})": "il a refusé le jeton ou l'adresse ({error})",
+  "its server failed ({error}); the next one may go through": "son serveur a échoué ({error}) ; la suivante passera peut-être",
+  "nothing answers at its address any more ({error})": "plus rien ne répond à son adresse ({error})",
+  "{n} notification": "{n} notification",
+  "{n} notifications": "{n} notifications",
 });
 
 """#),
@@ -35734,6 +36014,42 @@ HomeswiftI18n.add("pt", {
   "Jump to a block of config.json, the others folded": "Ir para um bloco do config.json, os outros recolhidos",
   "{name} · {platform}": "{name} · {platform}",
   "Leave without saving the notification settings?": "Sair sem guardar as definições de notificações?",
+  "Notifications views": "Vistas das notificações",
+  "Channels and events": "Canais e eventos",
+  "Test": "Teste",
+  "All events": "Todos os eventos",
+  "All outcomes": "Todos os resultados",
+  "Sent": "Enviada",
+  "Not sent": "Não enviada",
+  "The same event about the same thing went out less than 15 minutes before.": "O mesmo evento sobre o mesmo assunto tinha saído menos de 15 minutos antes.",
+  "12 notifications had already gone out within the hour.": "Já tinham saído 12 notificações nessa hora.",
+  "No channel was on and set up.": "Nenhum canal estava ativado e configurado.",
+  "Through {channels}": "Por {channels}",
+  "What Homeswift had to tell you, and whether it reached you.": "O que o Homeswift tinha para dizer, e se chegou ao destino.",
+  "By outcome": "Por resultado",
+  "Check the channel's settings": "Verificar as definições do canal",
+  "Held back": "Retida",
+  "Kept for {n} day, like the Logbook.": "Guardado durante {n} dia, como o Diário de bordo.",
+  "Kept for {n} days, like the Logbook.": "Guardado durante {n} dias, como o Diário de bordo.",
+  "No notification in the last {n} day.": "Nenhuma notificação no último {n} dia.",
+  "No notification in the last {n} days.": "Nenhuma notificação nos últimos {n} dias.",
+  "No notification matches these filters.": "Nenhuma notificação corresponde a estes filtros.",
+  "Notification history": "Histórico de notificações",
+  "Partly sent": "Enviada em parte",
+  "See the history": "Ver o histórico",
+  "Set up a channel": "Configurar um canal",
+  "Show older": "Mostrar mais antigas",
+  "The history could not be read: {error}": "Não foi possível ler o histórico: {error}",
+  "The same event about the same thing went out at {time}, less than 15 minutes before.": "O mesmo evento sobre a mesma coisa saiu às {time}, menos de 15 minutos antes.",
+  "Updated {time}": "Atualizado às {time}",
+  "browsers": "navegadores",
+  "from": "de",
+  "it had been sent too many ({error})": "tinha recebido demasiadas ({error})",
+  "it refused the token or the address ({error})": "recusou o token ou o endereço ({error})",
+  "its server failed ({error}); the next one may go through": "o servidor dele falhou ({error}); a seguinte talvez passe",
+  "nothing answers at its address any more ({error})": "já nada responde no endereço dele ({error})",
+  "{n} notification": "{n} notificação",
+  "{n} notifications": "{n} notificações",
 });
 
 """#),
@@ -43404,6 +43720,53 @@ pre.diff .diff-fold { display: block; color: var(--muted); font-style: italic; }
   .notification-save > button { flex: none; }
 }
 @media (max-width: 960px) { .notification-layout { grid-template-columns: 1fr; } }
+/* The Notification History: the audit log's filter card and table, its rows under their days. */
+.notification-history-filters .audit-filter-grid:has(> .audit-range) { grid-template-columns: 1fr 1fr; }
+.notification-history-filters .audit-filter-grid select { width: 100%; min-width: 0; }
+.notification-history-filters .audit-filter-footer > button:last-child { margin-left: auto; }
+.notification-history-filters .clear-filters:not([hidden]) + button { margin-left: 0; }
+.notification-history-status { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 var(--space-12); }
+.notification-history-updated { font-variant-numeric: tabular-nums; }
+@media (max-width: 460px) { .notification-history-filters .audit-filter-grid:has(> .audit-range) { grid-template-columns: minmax(0, 1fr); } }
+.notification-history-problem { margin: 0 0 var(--space-12); }
+.notification-history-summary { display: flex; flex-wrap: wrap; gap: var(--space-8); margin: 0 0 var(--space-12); }
+.notification-history-summary a { text-decoration: none; min-height: 28px; }
+.notification-history-summary a[aria-current] { background: var(--control); box-shadow: var(--shadow-control); }
+@media (hover: hover) and (pointer: fine) { .notification-history-summary a:hover { background: var(--material-thin); } }
+.notification-history-body.stale { opacity: 0.5; }
+/* The page scrolls, not a box inside it; a row leads nowhere, so it does not light up under the pointer. */
+.notification-history-results .table-scroll { max-height: none; overflow-y: visible; }
+.notification-history-results .data-table th { position: static; }
+@media (hover: hover) and (pointer: fine) { .notification-history-results .data-table tbody tr:hover { background: none; } }
+.notification-history-results .data-table th[scope="row"] { color: var(--text); font-weight: var(--weight-regular, 400); background: none; }
+.notification-history-results .data-table .notification-history-day th { padding-block: var(--space-10); color: var(--muted); font-size: var(--text-xs); font-weight: var(--weight-semibold); background: var(--material-thin); }
+.notification-history-time { width: 1%; color: var(--muted); }
+.notification-history-what { min-width: 0; overflow-wrap: anywhere; }
+.notification-history-what > strong { display: block; font-weight: var(--weight-semibold); }
+.notification-history-kind:empty { display: none; }
+.notification-history-kind { display: flex; flex-wrap: wrap; gap: 0 var(--space-6); margin-bottom: 2px; color: var(--muted); font-size: var(--text-xs); }
+.notification-history-message { max-width: 70ch; white-space: pre-line; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.notification-history-message.open { display: block; }
+.notification-history-what > button { margin-top: var(--space-4); }
+.notification-history-outcome { width: 34%; min-width: 220px; }
+.notification-history-outcome .error { margin-top: var(--space-4); }
+.notification-history-fix { display: inline-block; margin-top: var(--space-6); }
+.notification-history-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); padding-right: var(--space-16); }
+@media (max-width: 600px) {
+  /* A phone: each notification a block, what became of it at its top right, its time under its name. */
+  .audit-results.notification-history-results .table-scroll { overflow: visible; }
+  .audit-results.notification-history-results .data-table, .notification-history-results .data-table tbody { display: block; }
+  .audit-results.notification-history-results .data-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .audit-results.notification-history-results .data-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "what time" "outcome outcome";
+    gap: var(--space-8) var(--space-12); padding: var(--space-14) var(--space-16); border-bottom: 1px solid var(--line); }
+  .audit-results.notification-history-results .data-table tr > * { display: block; padding: 0; border: 0; min-width: 0; width: auto; }
+  .audit-results.notification-history-results .data-table .notification-history-day { display: block; padding: 0; }
+  .audit-results.notification-history-results .data-table .notification-history-day th { padding: var(--space-8) var(--space-16); }
+  .audit-results.notification-history-results .data-table .notification-history-time { grid-area: time; font-size: var(--text-sm); }
+  .audit-results.notification-history-results .data-table .notification-history-what { grid-area: what; }
+  .audit-results.notification-history-results .data-table .notification-history-outcome { grid-area: outcome; }
+  .notification-history-foot { flex-wrap: wrap; }
+}
 @media (max-width: 540px) { .notification-channels { grid-template-columns: 1fr; } .notification-events { padding: var(--space-8) var(--space-20) var(--space-20); } }
 /* A phone: one row the floating Assistant's height, on its line over the tab bar: Send a test round (its words its
    name), Save across the rest, the state before them while there is one. */

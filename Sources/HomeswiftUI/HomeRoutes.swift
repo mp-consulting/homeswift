@@ -31,6 +31,7 @@ import NIOHTTP1
 //   GET    /api/notifications                 settings, secrets as ********
 //   PUT    /api/notifications
 //   POST   /api/notifications/test            {"channel"?}
+//   GET    /api/notifications/history         ?event=&outcome=&since=&until=&limit=: the Notification History
 //   GET    /api/notifications/push            the VAPID public key and the subscribed browsers
 //   POST   /api/notifications/push/subscribe  this browser's PushSubscription.toJSON() and a label
 //   GET    /api/automations                   the Automations, and the plugins' actions a Step may call
@@ -48,10 +49,10 @@ import NIOHTTP1
 //   POST   /api/notifications/push/test       {"endpoint"?}
 //   DELETE /api/notifications/push/subscriptions/<id>
 extension UIServer {
-    func homeAPI(_ route: [String], _ method: HTTPMethod, body: JSONValue, username: String, language: String? = nil) async throws -> Reply? {
+    func homeAPI(_ route: [String], _ method: HTTPMethod, body: JSONValue, query: [String: String] = [:], username: String, language: String? = nil) async throws -> Reply? {
         guard let first = route.first, ["rooms", "home-link", "zones", "scenes", "automations", "remotes", "notifications"].contains(first) else { return nil }
         do {
-            return try await homeRoute(route, method, body: body, username: username, language: language)
+            return try await homeRoute(route, method, body: body, query: query, username: username, language: language)
         } catch let error as CatalogError {
             return .error(error.notFound ? 404 : 400, error.description)
         } catch let error as JSONGenerationError {
@@ -59,7 +60,7 @@ extension UIServer {
         }
     }
 
-    private func homeRoute(_ route: [String], _ method: HTTPMethod, body: JSONValue, username: String, language: String?) async throws -> Reply? {
+    private func homeRoute(_ route: [String], _ method: HTTPMethod, body: JSONValue, query parameters: [String: String], username: String, language: String?) async throws -> Reply? {
         switch (method, route) {
         case (.GET, ["rooms"]):
             return .json(catalog.layoutJSON())
@@ -230,6 +231,17 @@ extension UIServer {
         case (.POST, ["notifications", "test"]):
             let channel = body["channel"]?.stringValue.flatMap(NotificationChannel.init(rawValue:))
             return .json(try await catalog.sendTestNotification(channel: channel))
+        case (.GET, ["notifications", "history"]):
+            var query = NotificationHistory.Query(event: parameters["event"]?.nonEmpty, outcome: parameters["outcome"]?.nonEmpty, limit: parameters["limit"].flatMap(Int.init) ?? 100)
+            // A filter that names nothing is an error, not an empty history.
+            if let event = query.event, NotificationEvent(rawValue: event) == nil { return .error(400, "event: no such event") }
+            if let outcome = query.outcome, !NotificationHistory.outcomeFilters.contains(outcome) { return .error(400, "outcome: one of \(NotificationHistory.outcomeFilters.joined(separator: ", "))") }
+            for (name, path) in [("since", \NotificationHistory.Query.since), ("until", \NotificationHistory.Query.until)] {
+                guard let text = parameters[name]?.nonEmpty else { continue }
+                guard let date = HomeswiftCatalog.parseTimeBound(text) else { return .error(400, "\(name): use an ISO time or a duration such as 30m, 1h, 2d") }
+                query[keyPath: path] = date
+            }
+            return .json(catalog.notificationHistoryJSON(query))
         case (.GET, ["notifications", "push"]):
             return .json(["publicKey": .string(try catalog.webPushPublicKey()), "subscriptions": catalog.notificationSettingsJSON()["subscriptions"] ?? []])
         case (.POST, ["notifications", "push", "subscribe"]):

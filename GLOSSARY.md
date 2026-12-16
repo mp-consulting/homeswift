@@ -404,6 +404,10 @@ _Avoid_: Recorder, log, statistics
 The list of what changed in the home, each entry with its Change Source.
 _Avoid_: Activity, events, audit log
 
+**Notification History**:
+The list of the notifications the bridge had to send, each with what became of it: sent, partly sent (a channel took it, another refused it), failed, not sent (no channel to send to) or held back by a limit.
+_Avoid_: Notification log, sent messages, outbox
+
 **Change Source**:
 Who or what made a change: the Home app, a Homeswift user, an MCP client, an Automation or Scene, a Remote's
 Control, or the Device itself.

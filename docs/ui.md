@@ -707,6 +707,27 @@ first.
   - A used or expired button says so on the page. `/notify/act/<token>` takes no cookie and no `Origin`: its token is
     its only credential, as the OAuth endpoints' are theirs. The tokens live in memory and go with a restart.
 
+![The Notification History, one row per notification with its outcome](images/notifications-history.png)
+
+**History** (`/settings/notifications/history`), the page's second view, is the Notification History (GLOSSARY.md):
+one table, newest first under its days, of what the bridge had to say: the time, the event (and the Automation that
+wrote it, a link to it), the title and message in the Home Language, and the outcome. *Sent* names the channels that
+took it; *Partly sent* means a channel took it and another refused it, each refusal with its error in words (a 403 is a
+token or an address refused, a 500 the channel's own server failing); *Failed* means every channel refused it; *Not
+sent* means no channel was on and set up; *Held back* is the limits at work: the same event about the same thing had
+gone out less than 15 minutes before (the row says when), or 12 had gone out within the hour. A row a channel let down
+links to the channels. A notification that did not go out is written once per 15 minutes for the same thing and the
+same reason, so a plugin's stream of errors is one line; an event turned off writes nothing. Tests are in it too, and
+a test's answer on the other view links here.
+
+Its filters are the audit log's: a time range, the event and the outcome, each choice with how many it would find,
+and a line of counts by outcome that are filters too; all of them are the page's address. The page reads again every
+10 seconds while it is looked at, and **Show older** goes past the newest 200. On a phone each notification is a
+block, its outcome under its text. `GET /api/notifications/history` (`event`; `outcome`: an outcome's name, `heldBack`
+or `notSent` for every one that did not reach every channel; `since`, `until`, `limit`) answers `{"total", "entries",
+"kept", "counts", "days"}`, an administrator's. The entries are kept in `notification-history/<UTC day>.jsonl` next
+to config.json (owner-only) for as long as the Logbook (`historyDays`).
+
 The settings live in `notifications.json` next to config.json (owner-only), not in config.json. Tokens, keys, header
 values and the webhook URL come back to the page as `********`: sent back unchanged they keep the stored value, and a
 removed header row deletes it. Neither `get_config` nor the Assistant ever reads them. For Web Push the bridge makes its

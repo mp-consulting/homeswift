@@ -764,7 +764,7 @@ public final class UIServer: Sendable {
             }
         }
         // Rooms, scenes and notifications (HomeRoutes.swift).
-        if let reply = try await homeAPI(route, request.method, body: body, username: username, language: Self.language(request)) { return reply }
+        if let reply = try await homeAPI(route, request.method, body: body, query: request.query, username: username, language: Self.language(request)) { return reply }
         switch request.method {
         case .GET:
             switch route {
