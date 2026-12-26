@@ -100,11 +100,20 @@ struct MobileOAuth: Sendable {
 
     /// Logs in from scratch and answers the token set (not stored: the caller keeps it).
     func authenticate() async throws -> TokenSet {
+        try await runLoginFlow(allowRegistration: true)
+    }
+
+    /// One OAuth transaction: its own PKCE pair, OIDC context and cookies. Completing a pending registration leaves
+    /// them stale, so the flow starts over once, and that second login never registers again.
+    private func runLoginFlow(allowRegistration: Bool) async throws -> TokenSet {
         let verifier = Secrets.base64URL(Secrets.randomBytes(32))
         let challenge = Secrets.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
         let context = try await oidcContext(challenge: challenge)
         let cookies = try await bootstrapGigya(context: context)
-        let loginToken = try await login(cookies: cookies)
+        guard let loginToken = try await login(cookies: cookies, allowRegistration: allowRegistration) else {
+            log("Pending registration completed; restarting authentication with a fresh OAuth transaction...")
+            return try await runLoginFlow(allowRegistration: false)
+        }
         let code = try await authorize(context: context, loginToken: loginToken, cookies: cookies)
         return try await exchange(code: code, verifier: verifier)
     }
@@ -171,9 +180,9 @@ struct MobileOAuth: Sendable {
             + time + #"","b9":0,"b10":{"state":"denied"},"b11":false,"b12":null,"b13":[5,"402|874|24",false,true]}"#
     }
 
-    /// Step 3: the email and password, for a login token. An account with a pending registration (206001)
-    /// is completed on the way, as the Onecta app does.
-    private func login(cookies: String) async throws -> String {
+    /// Step 3: the email and password, for a login token. An account with a pending registration (206001) is
+    /// completed on the way, as the Onecta app does: the answer is then `nil`, for the caller to start over.
+    private func login(cookies: String, allowRegistration: Bool) async throws -> String? {
         let fields = sdkFields + [
             ("loginID", email), ("password", password), ("sessionExpiration", "31536000"), ("includeUserInfo", "true"), ("loginMode", "standard"),
             ("lang", "en"), ("riskContext", riskContext()),
@@ -181,18 +190,25 @@ struct MobileOAuth: Sendable {
         let url = "\(settings.gigyaBaseURL)/accounts.login"
         let response = try await request("POST", url, headers: postHeaders(cookies: cookies), body: URLEncoding.form(fields))
         let result = try gigyaResult(response, url: url, context: "Login failed")
-        if result.errorCode == 206001 {
-            log("Account has pending registration (206001). Attempting to complete registration automatically...")
-            if let token = result.loginToken { return token }
-            if let regToken = result.regToken {
-                return try await completeRegistration(regToken: regToken, result: result, cookies: cookies)
+        if result.errorCode == CredentialsRejected.pendingRegistration {
+            if let token = result.loginToken {
+                log("Account has pending registration (206001), but Daikin issued a login token anyway.")
+                return token
             }
+            // Without a regToken there is nothing to complete, and a login still pending right after the registration
+            // went through will not change by registering again: either way the same login cannot succeed.
+            guard let regToken = result.regToken, allowRegistration else { throw CredentialsRejected.registrationPending() }
+            log("Account has pending registration (206001). Attempting to complete registration automatically...")
+            try await completeRegistration(regToken: regToken, result: result, cookies: cookies)
+            return nil
         }
         if let rejected = result.rejection(context: "Login failed") { throw rejected }
         return try result.requireLoginToken(context: "Login failed")
     }
 
-    private func completeRegistration(regToken: String, result: GigyaResult, cookies: String) async throws -> String {
+    /// Finishes the registration. Any login token in the answer belongs to the stale OAuth transaction and is not
+    /// read: only success matters, since the caller starts over.
+    private func completeRegistration(regToken: String, result: GigyaResult, cookies: String) async throws {
         let custom = result.json["data"]?["profile"]
         let country = custom?["countryResidence"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "US"
         let language = custom?["communicationLanguage"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "en"
@@ -217,9 +233,13 @@ struct MobileOAuth: Sendable {
         ]
         let url = "\(settings.gigyaBaseURL)/accounts.register"
         let response = try await request("POST", url, headers: postHeaders(cookies: cookies), body: URLEncoding.form(fields))
-        let token = try gigyaResult(response, url: url, context: "Registration completion failed").requireLoginToken(context: "Registration completion failed")
+        let registered = try gigyaResult(response, url: url, context: "Registration completion failed")
+        // A refusal of the request (4xxxxx) will be the same next time: stop, rather than send the password twice a retry.
+        if let rejected = registered.rejection(context: "Registration completion failed") {
+            throw CredentialsRejected.registrationPending(rejected.message, gigyaErrorCode: rejected.gigyaErrorCode)
+        }
+        try registered.requireSuccess(context: "Registration completion failed")
         log("Pending registration completed successfully.")
-        return token
     }
 
     /// Step 4: the login token, for an authorization code (in the redirect to the app's scheme).
@@ -259,8 +279,8 @@ struct MobileOAuth: Sendable {
     struct GigyaResult {
         var json: JSONValue
         var errorCode: Int
-        var regToken: String? { json["regToken"]?.stringValue }
-        var loginToken: String? { json["sessionInfo"]?["login_token"]?.stringValue }
+        var regToken: String? { json["regToken"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } }
+        var loginToken: String? { json["sessionInfo"]?["login_token"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } }
 
         private var detail: String {
             json["errorMessage"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? json["errorDetails"]?.stringValue ?? "undefined"
@@ -272,10 +292,50 @@ struct MobileOAuth: Sendable {
             return CredentialsRejected(message: "\(context) (\(errorCode)): \(detail)", gigyaErrorCode: errorCode)
         }
 
-        func requireLoginToken(context: String) throws -> String {
+        func requireSuccess(context: String) throws {
             if errorCode != 0 { throw DaikinError("\(context) (\(errorCode)): \(detail)") }
+        }
+
+        func requireLoginToken(context: String) throws -> String {
+            try requireSuccess(context: context)
             guard let loginToken else { throw DaikinError("No login_token in \(context) response") }
             return loginToken
+        }
+
+        /// The names of the fields an answer needs and lacks, or that have another type than the login reads
+        /// (`errorCode, sessionInfo.login_token`). Names only: the values can be tokens or personal data.
+        static func invalidFields(_ json: JSONValue) -> [String] {
+            guard case .object(let object) = json else { return ["(body)"] }
+            var fields: [String] = []
+            func optionalString(_ value: JSONValue?, _ name: String) {
+                switch value {
+                case nil, .string: break
+                default: fields.append(name)
+                }
+            }
+            switch object["errorCode"] {
+            case .number: break
+            default: fields.append("errorCode")
+            }
+            optionalString(object["errorMessage"], "errorMessage")
+            optionalString(object["errorDetails"], "errorDetails")
+            optionalString(object["regToken"], "regToken")
+            switch object["sessionInfo"] {
+            case nil: break
+            case .object(let session): optionalString(session["login_token"], "sessionInfo.login_token")
+            default: fields.append("sessionInfo")
+            }
+            return fields
+        }
+
+        /// The Gigya error of an answer that did not validate. Only `errorCode` and `errorMessage` are read.
+        static func describeError(_ json: JSONValue) -> String {
+            guard case .object(let object) = json, case .number(let code) = object["errorCode"] else { return "" }
+            var text = "; Gigya error \(MobileOAuth.errorCode(code))"
+            if case .string(let message) = object["errorMessage"] {
+                text += ": " + String(message.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(200))
+            }
+            return text
         }
     }
 
@@ -283,8 +343,11 @@ struct MobileOAuth: Sendable {
     private func gigyaResult(_ response: HTTPResponse, url: String, context: String) throws -> GigyaResult {
         let target = URL(string: url) ?? settings.tokenEndpoint
         let json = try TokenResponse.json(response, url: target, context: context)
-        guard let code = json["errorCode"]?.doubleValue, json.objectValue != nil else {
-            throw DaikinError("\(context): \(target.host ?? "") returned an unexpected response (HTTP \(response.status))")
+        let invalid = GigyaResult.invalidFields(json)
+        guard invalid.isEmpty, let code = json["errorCode"]?.doubleValue else {
+            throw DaikinError(
+                "\(context): \(target.host ?? "") returned an unexpected response (HTTP \(response.status), "
+                    + "missing or malformed: \(invalid.joined(separator: ", "))\(GigyaResult.describeError(json)))")
         }
         return GigyaResult(json: json, errorCode: Self.errorCode(code))
     }
@@ -330,8 +393,8 @@ struct MobileOAuth: Sendable {
     /// When the refresh token itself is refused (`invalid_grant`), it logs in again with the configured email and
     /// password: they are in the config, so there is nothing for the user to do. This runs inside the client's one
     /// refresh at a time, so polling, HomeKit writes and the WebSocket all recover and share one login. Once Gigya has
-    /// refused the credentials, it does not send them again until a refresh succeeds (after a sign-in through Setup,
-    /// say): each attempt would count towards an account lockout.
+    /// refused the credentials or left the registration pending, it does not send them again until a refresh succeeds
+    /// (after a sign-in through Setup, say): each attempt would count towards an account lockout.
     static func client(
         file: TokenLocation, credentials: (email: String, password: String)?, http: DaikinHTTP, log: @escaping @Sendable (String) -> Void,
         onError: @escaping @Sendable (String) -> Void, sleep: (@Sendable (Duration) async throws -> Void)? = nil
@@ -348,6 +411,11 @@ struct MobileOAuth: Sendable {
                 return tokens
             } catch let error as OAuthError where error.isInvalidGrant && canLogIn {
                 if let earlier = rejected.withLockedValue({ $0 }) {
+                    if earlier.registration != nil {
+                        var again = earlier
+                        again.message = "Refresh token rejected, and the login was refused earlier: \(earlier.message)"
+                        throw again
+                    }
                     throw CredentialsRejected(
                         message: "Refresh token rejected, and the configured credentials were rejected earlier (\(earlier.message)). "
                             + "Check the email and password, then sign in again on Add accessories in the Homeswift UI.",

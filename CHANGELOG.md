@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Daikin Cloud: the Onecta app's login of an account whose registration is pending (Gigya's 206001) starts over with a
+  fresh sign-in once the registration went through, rather than going on with the one that had gone stale. A registration
+  Daikin keeps pending, or refuses, stops the login until it is finished in the Daikin Onecta app, rather than sending
+  the password again at every retry; the message says so. An answer of Daikin's login the plugin cannot read names what
+  is missing in it.
+
 ## [0.40.0] - 2026-12-16
 
 ### Added

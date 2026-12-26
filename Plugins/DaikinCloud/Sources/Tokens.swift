@@ -88,12 +88,34 @@ struct OAuthError: Error, CustomStringConvertible, Equatable, Sendable {
 /// Gigya refused the configured email and password (a wrong password, an unknown or locked account). Its codes
 /// from 400000 to 499999 are answers about the request itself, unlike the 5xxxxx server errors, so the same
 /// credentials cannot succeed and each new attempt counts towards an account lockout.
+///
+/// A registration Daikin keeps pending (206001) that the plugin could not finish is the same kind of refusal: logging
+/// in again would send the password and the registration again without changing anything, until the user has
+/// finished it in the Onecta app.
 struct CredentialsRejected: Error, CustomStringConvertible, Equatable, Sendable {
     var message: String
     var gigyaErrorCode: Int
+    /// For a refusal about the account's registration, not its email or password: what Daikin said, without what
+    /// to do about it (`message` has both).
+    var registration: String?
     var description: String { message }
 
+    /// Gigya's "Account Pending Registration".
+    static let pendingRegistration = 206_001
+    static let finishRegistration = "Finish the registration in the Daikin Onecta app (sign in and accept the terms)"
+
     static func isRequestError(_ gigyaErrorCode: Int) -> Bool { (400_000..<500_000).contains(gigyaErrorCode) }
+
+    /// The registration is still pending and the plugin could not complete it; `summary` has no final period.
+    static func registrationPending(
+        _ summary: String = "Login failed (\(pendingRegistration)): Daikin reports that the registration of this account is still pending and Homeswift could not complete it",
+        gigyaErrorCode: Int = pendingRegistration
+    ) -> CredentialsRejected {
+        CredentialsRejected(message: "\(summary). \(finishRegistration), then restart Homeswift.", gigyaErrorCode: gigyaErrorCode, registration: summary)
+    }
+
+    /// The message for a sign-in on Setup, where the next step is another try rather than a restart.
+    var setupMessage: String { registration.map { "\($0). \(Self.finishRegistration), then try again." } ?? message }
 }
 
 /// Whether a token refresh failed because the refresh token was refused.
