@@ -204,8 +204,10 @@ actor DaikinSession {
             return .ready
         } catch let error as CredentialsRejected {
             logger.error("[Auth] Authentication failed: \(error.message)")
-            // Sending them again would count towards an account lockout.
-            logger.error("[Auth] Daikin rejected the configured email or password. Correct them, or sign in again on Add accessories in the Homeswift UI.")
+            // Sending them again would count towards an account lockout; a pending registration's message says what to do.
+            if error.registration == nil {
+                logger.error("[Auth] Daikin rejected the configured email or password. Correct them, or sign in again on Add accessories in the Homeswift UI.")
+            }
             return .stop
         } catch {
             logger.error("[Auth] Authentication failed: \(message(of: error))")

@@ -269,7 +269,8 @@ extension DaikinCloudPlugin {
             try TokenFile.save(tokens, to: tokenFile(.mobileApp))
         } catch {
             logger.error("[DaikinCloud] Mobile auth test failed: \(message(of: error))")
-            return ["success": false, "message": .string(message(of: error))]
+            // A refused login says what to do next on this page: another try, not a restart.
+            return ["success": false, "message": .string((error as? CredentialsRejected)?.setupMessage ?? message(of: error))]
         }
         logger.info("[DaikinCloud] Mobile authentication successful")
         var count = 0

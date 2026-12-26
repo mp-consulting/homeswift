@@ -183,7 +183,8 @@ struct OAuthTests {
 
     // MARK: Mobile App
 
-    /// The Gigya and OIDC endpoints, with what `login` answers.
+    /// The Gigya and OIDC endpoints, with what `login` answers: `afterRegistration` once `register` was called.
+    /// Each OIDC authorize request gets a context of its own (`test-context-123`, then `-124`, ...).
     final class Gigya: @unchecked Sendable {
         let login: JSONValue
         let register: JSONValue
@@ -192,13 +193,16 @@ struct OAuthTests {
 
         /// `refresh`: what the token endpoint answers a refresh grant, with HTTP 400 (an OAuth error body).
         init(
-            login: JSONValue, register: JSONValue = ["errorCode": 0, "sessionInfo": ["login_token": "login-token-xyz"]], failures: Int = 0, code: String = "ETIMEDOUT",
+            login: JSONValue, register: JSONValue = ["errorCode": 0, "sessionInfo": ["login_token": "stale-login-token"]],
+            afterRegistration: JSONValue = ["errorCode": 0, "sessionInfo": ["login_token": "fresh-login-token"]], failures: Int = 0, code: String = "ETIMEDOUT",
             refresh: JSONValue? = nil
         ) {
             self.login = login
             self.register = register
             self.failures.withLockedValue { $0 = failures }
             let remaining = self.failures
+            let registered = NIOLockedValueBox(false)
+            let contexts = NIOLockedValueBox(122)
             http = FakeHTTP { request, _ in
                 if remaining.withLockedValue({ value -> Bool in
                     guard value > 0 else { return false }
@@ -209,10 +213,16 @@ struct OAuthTests {
                 }
                 let url = request.url.absoluteString
                 if url.contains("/authorize/continue") { return HTTPResponse(status: 302, headers: [("location", "daikinunified://login?code=auth-code-456")]) }
-                if url.contains("/authorize?") { return HTTPResponse(status: 302, headers: [("location", "https://id.daikin.eu/cdc/onecta/oidc/proxy.html?context=test%2Dcontext-123&mode=login")]) }
+                if url.contains("/authorize?") {
+                    let context = contexts.withLockedValue { value -> Int in value += 1; return value }
+                    return HTTPResponse(status: 302, headers: [("location", "https://id.daikin.eu/cdc/onecta/oidc/proxy.html?context=test%2Dcontext-\(context)&mode=login")])
+                }
                 if url.contains("accounts.webSdkBootstrap") { return .json([:], headers: [("set-cookie", "gig_canary=abc123; Path=/"), ("set-cookie", "gig_canary_ver=1; Path=/")]) }
-                if url.contains("accounts.login") { return .json(login) }
-                if url.contains("accounts.register") { return .json(register) }
+                if url.contains("accounts.login") { return .json(registered.withLockedValue { $0 } ? afterRegistration : login) }
+                if url.contains("accounts.register") {
+                    registered.withLockedValue { $0 = true }
+                    return .json(register)
+                }
                 if let refresh, request.form["grant_type"] == "refresh_token" { return .json(refresh, status: 400) }
                 if url.contains("/oidc/token") { return .json(["access_token": "access-token-final", "refresh_token": "refresh-token-final", "token_type": "Bearer", "expires_in": 3600]) }
                 return .text("Unexpected", status: 500)
@@ -263,7 +273,20 @@ struct OAuthTests {
         #expect(try await mobile(gigya, log: log).authenticate().access_token == "access-token-final")
         #expect(log.contains("Account has pending registration (206001)"))
         #expect(log.contains("Pending registration completed successfully"))
+        #expect(log.contains("Pending registration completed; restarting authentication with a fresh OAuth transaction..."))
         #expect(!log.contains("Using derived name"))
+        // The login starts over: a second OIDC context, cookies, login and PKCE pair, and the token the registration
+        // answered (the stale transaction's) is not the one sent on.
+        let urls = gigya.http.all.map(\.url.absoluteString)
+        #expect(urls.map { url in ["/authorize?", "webSdkBootstrap", "accounts.login", "accounts.register", "/authorize/continue", "/oidc/token"].first { url.contains($0) } ?? url } == [
+            "/authorize?", "webSdkBootstrap", "accounts.login", "accounts.register", "/authorize?", "webSdkBootstrap", "accounts.login", "/authorize/continue", "/oidc/token",
+        ])
+        #expect(URLQuery.parameter("context", in: urls[7]) == "test-context-124")
+        #expect(URLQuery.parameter("login_token", in: urls[7]) == "fresh-login-token")
+        #expect(gigya.http.all[7].header("Cookie")?.hasSuffix("=fresh-login-token") == true)
+        let verifier = try #require(gigya.http.all[8].form["code_verifier"])
+        #expect(Secrets.base64URL(Data(SHA256Digest(verifier))) == URLQuery.parameter("code_challenge", in: urls[4]))
+        #expect(URLQuery.parameter("code_challenge", in: urls[4]) != URLQuery.parameter("code_challenge", in: urls[0]))
         let register = try #require(gigya.http.all.first { $0.url.absoluteString.contains("accounts.register") })
         #expect(register.form["regToken"] == "reg-token-abc")
         #expect(try JSONValue(string: register.form["profile"] ?? "") == ["firstName": "Jean", "lastName": "Dupont"])
@@ -279,6 +302,69 @@ struct OAuthTests {
         #expect(log.contains("countryResidence=US, communicationLanguage=en"))
     }
 
+    /// The registration only has to succeed: its answer needs no login token.
+    @Test func aRegistrationAnswersNoLoginToken() async throws {
+        let gigya = Gigya(login: ["errorCode": 206001, "regToken": "reg", "data": ["profile": [:]]], register: ["errorCode": 0])
+        #expect(try await mobile(gigya, log: LogRecorder()).authenticate().access_token == "access-token-final")
+        #expect(logins(gigya) == 2)
+        // A login that succeeds without a token is an error of its own, never a missing token sent on.
+        let tokenless = Gigya(login: ["errorCode": 0, "sessionInfo": ["expires_in": 3600]])
+        await #expect(throws: DaikinError("No login_token in Login failed response")) { try await mobile(tokenless, log: LogRecorder()).authenticate() }
+        #expect(!tokenless.http.all.contains { $0.url.absoluteString.contains("/authorize/continue") })
+    }
+
+    static let pending = CredentialsRejected(
+        message: "Login failed (206001): Daikin reports that the registration of this account is still pending and Homeswift could not complete it. "
+            + "Finish the registration in the Daikin Onecta app (sign in and accept the terms), then restart Homeswift.",
+        gigyaErrorCode: 206001,
+        registration: "Login failed (206001): Daikin reports that the registration of this account is still pending and Homeswift could not complete it")
+
+    /// A registration Daikin keeps pending is a refusal: the same login cannot succeed, so nothing sends it again.
+    @Test func aRegistrationStillPendingIsARefusal() async throws {
+        let stillPending: JSONValue = ["errorCode": 206001, "errorMessage": "Account Pending Registration", "regToken": "reg", "data": ["profile": [:]]]
+        let gigya = Gigya(login: stillPending, afterRegistration: stillPending)
+        await #expect(throws: Self.pending) { try await mobile(gigya, log: LogRecorder()).authenticate() }
+        // One registration, not one for each login.
+        #expect(gigya.http.all.filter { $0.url.absoluteString.contains("accounts.register") }.count == 1)
+        #expect(logins(gigya) == 2)
+        // Neither a login token nor a regToken: nothing to complete.
+        let bare = Gigya(login: ["errorCode": 206001, "errorMessage": "Account Pending Registration"])
+        await #expect(throws: Self.pending) { try await mobile(bare, log: LogRecorder()).authenticate() }
+        #expect(!bare.http.all.contains { $0.url.absoluteString.contains("accounts.register") })
+        #expect(Self.pending.setupMessage.hasSuffix("could not complete it. Finish the registration in the Daikin Onecta app (sign in and accept the terms), then try again."))
+    }
+
+    @Test func aPendingRegistrationIsNotSentAgain() async throws {
+        let gigya = Gigya(login: ["errorCode": 206001, "errorMessage": "Account Pending Registration"], refresh: ["error": "invalid_grant"])
+        let client = MobileOAuth.client(
+            file: try expiredMobileTokens(), credentials: ("john.doe@example.com", "test-password"), http: DaikinHTTP(transport: gigya.http),
+            log: { _ in }, onError: { _ in }, sleep: { _ in })
+        await #expect(throws: Self.pending) { try await client.accessToken() }
+        var again = Self.pending
+        again.message = "Refresh token rejected, and the login was refused earlier: \(Self.pending.message)"
+        await #expect(throws: again) { try await client.accessToken() }
+        #expect(logins(gigya) == 1)
+    }
+
+    /// A registration Gigya refuses (4xxxxx) will be refused again: it stops the retries as a refused login does.
+    @Test func aRefusedRegistrationIsNotSentAgain() async throws {
+        let refusal = CredentialsRejected(
+            message: "Registration completion failed (400006): Unallowed value. Finish the registration in the Daikin Onecta app (sign in and accept the terms), then restart Homeswift.",
+            gigyaErrorCode: 400006, registration: "Registration completion failed (400006): Unallowed value")
+        let pendingLogin: JSONValue = ["errorCode": 206001, "regToken": "reg", "data": ["profile": [:]]]
+        let gigya = Gigya(login: pendingLogin, register: ["errorCode": 400006, "errorMessage": "Unallowed value"], afterRegistration: pendingLogin, refresh: ["error": "invalid_grant"])
+        let client = MobileOAuth.client(
+            file: try expiredMobileTokens(), credentials: ("john.doe@example.com", "test-password"), http: DaikinHTTP(transport: gigya.http),
+            log: { _ in }, onError: { _ in }, sleep: { _ in })
+        await #expect(throws: refusal) { try await client.accessToken() }
+        await #expect(throws: CredentialsRejected.self) { try await client.accessToken() }
+        // The second refresh sent nothing.
+        #expect(logins(gigya) == 1)
+        // A server error of the registration may pass: it stays an error that is tried again.
+        let busy = Gigya(login: ["errorCode": 206001, "regToken": "reg", "data": ["profile": [:]]], register: ["errorCode": 500001, "errorMessage": "General Server Error"])
+        await #expect(throws: DaikinError("Registration completion failed (500001): General Server Error")) { try await mobile(busy, log: LogRecorder()).authenticate() }
+    }
+
     @Test func usesTheLoginTokenOfAPendingRegistration() async throws {
         let gigya = Gigya(login: ["errorCode": 206001, "errorMessage": "Account Pending Registration", "sessionInfo": ["login_token": "already-has-token"], "regToken": "unused"])
         let log = LogRecorder()
@@ -288,8 +374,6 @@ struct OAuthTests {
     }
 
     @Test func loginErrors() async throws {
-        let failing = Gigya(login: ["errorCode": 206001, "regToken": "reg", "data": ["profile": [:]]], register: ["errorCode": 400006, "errorMessage": "Unallowed value"])
-        await #expect(throws: DaikinError("Registration completion failed (400006): Unallowed value")) { try await mobile(failing, log: LogRecorder()).authenticate() }
         let wrong = Gigya(login: ["errorCode": 403042, "errorMessage": "Invalid LoginID"])
         await #expect(throws: CredentialsRejected(message: "Login failed (403042): Invalid LoginID", gigyaErrorCode: 403042)) {
             try await mobile(wrong, log: LogRecorder()).authenticate()
@@ -297,8 +381,34 @@ struct OAuthTests {
         // A Gigya server error is not a refusal of the credentials: it may pass.
         let busy = Gigya(login: ["errorCode": 500001, "errorMessage": "General Server Error"])
         await #expect(throws: DaikinError("Login failed (500001): General Server Error")) { try await mobile(busy, log: LogRecorder()).authenticate() }
+    }
+
+    /// An answer the login cannot read names what is missing or malformed, never a value, with Gigya's own error.
+    @Test func unexpectedGigyaAnswersNameTheirFields() async throws {
         let odd = Gigya(login: ["unexpected": true])
-        await #expect(throws: DaikinError("Login failed: cdc.daikin.eu returned an unexpected response (HTTP 200)")) { try await mobile(odd, log: LogRecorder()).authenticate() }
+        await #expect(throws: DaikinError("Login failed: cdc.daikin.eu returned an unexpected response (HTTP 200, missing or malformed: errorCode)")) {
+            try await mobile(odd, log: LogRecorder()).authenticate()
+        }
+        let list = Gigya(login: [1, 2])
+        await #expect(throws: DaikinError("Login failed: cdc.daikin.eu returned an unexpected response (HTTP 200, missing or malformed: (body))")) {
+            try await mobile(list, log: LogRecorder()).authenticate()
+        }
+        let text = Gigya(login: ["errorCode": "403042", "errorMessage": "Invalid LoginID", "regToken": 12])
+        await #expect(throws: DaikinError("Login failed: cdc.daikin.eu returned an unexpected response (HTTP 200, missing or malformed: errorCode, regToken)")) {
+            try await mobile(text, log: LogRecorder()).authenticate()
+        }
+        let malformed = Gigya(login: [
+            "errorCode": 400006, "errorMessage": "Invalid  parameter\nvalue", "errorDetails": ["secret-detail"], "sessionInfo": ["login_token": ["secret-token"]],
+        ])
+        await #expect(throws: DaikinError(
+            "Login failed: cdc.daikin.eu returned an unexpected response (HTTP 200, missing or malformed: errorDetails, sessionInfo.login_token; "
+                + "Gigya error 400006: Invalid parameter value)")) {
+            try await mobile(malformed, log: LogRecorder()).authenticate()
+        }
+        let scalar = Gigya(login: ["errorCode": 0, "sessionInfo": "secret-session"])
+        await #expect(throws: DaikinError("Login failed: cdc.daikin.eu returned an unexpected response (HTTP 200, missing or malformed: sessionInfo; Gigya error 0)")) {
+            try await mobile(scalar, log: LogRecorder()).authenticate()
+        }
     }
 
     /// Gigya's code from JSON never traps, and only an exact 0 is a success.

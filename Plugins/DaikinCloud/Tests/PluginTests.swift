@@ -52,6 +52,7 @@ final class FakeCloud: @unchecked Sendable {
         if url.contains("/oidc/op/v1.0/") { return HTTPResponse(status: 302, headers: [("location", "https://id.daikin.eu/?context=ctx&mode=login")]) }
         if url.contains("accounts.webSdkBootstrap") { return .json([:], headers: [("set-cookie", "gig=1; Path=/")]) }
         if url.contains("accounts.login") {
+            if request.form["password"] == "pending" { return .json(["errorCode": 206001, "errorMessage": "Account Pending Registration"]) }
             return request.form["password"] == "right" ? .json(["errorCode": 0, "sessionInfo": ["login_token": "lt"]]) : .json(["errorCode": 403042, "errorMessage": "Invalid LoginID"])
         }
         return .text("Unexpected \(url)", status: 500)
@@ -307,6 +308,21 @@ struct PluginTests {
         let host = try await environment.start(["authMode": "mobile_app", "daikinEmail": "me@example.com", "daikinPassword": "wrong"])
         defer { Task { await host.stop() } }
         #expect(environment.log.contains("[Auth] Daikin rejected the configured email or password."))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(environment.cloud.http.all.filter { $0.url.absoluteString.contains("accounts.login") }.count == 1)
+        #expect(!environment.log.contains("retrying in"))
+    }
+
+    /// A registration Daikin keeps pending needs the Onecta app: the start does not send the password again.
+    @Test func aPendingRegistrationIsNotTriedAgain() async throws {
+        let environment = DaikinEnvironment()
+        environment.timing.discoveryRetry = .milliseconds(10)
+        let host = try await environment.start(["authMode": "mobile_app", "daikinEmail": "me@example.com", "daikinPassword": "pending"])
+        defer { Task { await host.stop() } }
+        #expect(environment.log.contains(
+            "[Auth] Authentication failed: Login failed (206001): Daikin reports that the registration of this account is still pending and Homeswift could "
+                + "not complete it. Finish the registration in the Daikin Onecta app (sign in and accept the terms), then restart Homeswift."))
+        #expect(!environment.log.contains("Daikin rejected the configured email or password"))
         try await Task.sleep(for: .milliseconds(100))
         #expect(environment.cloud.http.all.filter { $0.url.absoluteString.contains("accounts.login") }.count == 1)
         #expect(!environment.log.contains("retrying in"))
@@ -710,6 +726,12 @@ struct PluginTests {
         let plugin = try #require(environment.plugin)
         await #expect(throws: SetupError("Login failed (403042): Invalid LoginID")) {
             _ = try await plugin.authorize(SetupRequest(target: .account, answers: ["authMode": "mobile_app", "email": "me@example.com", "password": "wrong"]))
+        }
+        // A pending registration says what to do, and that the next step here is another try.
+        await #expect(throws: SetupError(
+            "Login failed (206001): Daikin reports that the registration of this account is still pending and Homeswift could not complete it. "
+                + "Finish the registration in the Daikin Onecta app (sign in and accept the terms), then try again.")) {
+            _ = try await plugin.authorize(SetupRequest(target: .account, answers: ["authMode": "mobile_app", "email": "me@example.com", "password": "pending"]))
         }
         guard case .done(let outcome) = try await plugin.authorize(SetupRequest(target: .account, answers: [
             "authMode": "mobile_app", "email": "me@example.com", "password": "right",
