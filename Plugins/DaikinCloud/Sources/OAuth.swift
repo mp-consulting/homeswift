@@ -210,10 +210,10 @@ struct MobileOAuth: Sendable {
     /// read: only success matters, since the caller starts over.
     private func completeRegistration(regToken: String, result: GigyaResult, cookies: String) async throws {
         let custom = result.json["data"]?["profile"]
-        let country = custom?["countryResidence"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "US"
-        let language = custom?["communicationLanguage"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "en"
-        var firstName = result.json["profile"]?["firstName"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
-        var lastName = result.json["profile"]?["lastName"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        let country = DaikinSettings.nonEmpty(custom?["countryResidence"]) ?? "US"
+        let language = DaikinSettings.nonEmpty(custom?["communicationLanguage"]) ?? "en"
+        var firstName = DaikinSettings.nonEmpty(result.json["profile"]?["firstName"])
+        var lastName = DaikinSettings.nonEmpty(result.json["profile"]?["lastName"])
         if firstName == nil || lastName == nil {
             let user = email.split(separator: "@", omittingEmptySubsequences: false).first.map(String.init) ?? ""
             let parts = user.split(whereSeparator: { $0 == "." || $0 == "_" || $0 == "-" }).map(String.init)
@@ -238,6 +238,8 @@ struct MobileOAuth: Sendable {
         if let rejected = registered.rejection(context: "Registration completion failed") {
             throw CredentialsRejected.registrationPending(rejected.message, gigyaErrorCode: rejected.gigyaErrorCode)
         }
+        // So will a registration Daikin answers is still pending: it needs something this login does not have.
+        if registered.errorCode == CredentialsRejected.pendingRegistration { throw CredentialsRejected.registrationPending() }
         try registered.requireSuccess(context: "Registration completion failed")
         log("Pending registration completed successfully.")
     }
@@ -279,11 +281,11 @@ struct MobileOAuth: Sendable {
     struct GigyaResult {
         var json: JSONValue
         var errorCode: Int
-        var regToken: String? { json["regToken"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } }
-        var loginToken: String? { json["sessionInfo"]?["login_token"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } }
+        var regToken: String? { DaikinSettings.nonEmpty(json["regToken"]) }
+        var loginToken: String? { DaikinSettings.nonEmpty(json["sessionInfo"]?["login_token"]) }
 
         private var detail: String {
-            json["errorMessage"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? json["errorDetails"]?.stringValue ?? "undefined"
+            DaikinSettings.nonEmpty(json["errorMessage"]) ?? json["errorDetails"]?.stringValue ?? "undefined"
         }
 
         /// The credentials themselves were refused: a Gigya code from 400000 to 499999.
@@ -303,13 +305,14 @@ struct MobileOAuth: Sendable {
         }
 
         /// The names of the fields an answer needs and lacks, or that have another type than the login reads
-        /// (`errorCode, sessionInfo.login_token`). Names only: the values can be tokens or personal data.
+        /// (`errorCode, sessionInfo.login_token`). Names only: the values can be tokens or personal data. A `null` is
+        /// an absent field, as the login has always read it.
         static func invalidFields(_ json: JSONValue) -> [String] {
             guard case .object(let object) = json else { return ["(body)"] }
             var fields: [String] = []
             func optionalString(_ value: JSONValue?, _ name: String) {
                 switch value {
-                case nil, .string: break
+                case nil, .null, .string: break
                 default: fields.append(name)
                 }
             }
@@ -321,7 +324,7 @@ struct MobileOAuth: Sendable {
             optionalString(object["errorDetails"], "errorDetails")
             optionalString(object["regToken"], "regToken")
             switch object["sessionInfo"] {
-            case nil: break
+            case nil, .null: break
             case .object(let session): optionalString(session["login_token"], "sessionInfo.login_token")
             default: fields.append("sessionInfo")
             }
@@ -329,13 +332,8 @@ struct MobileOAuth: Sendable {
         }
 
         /// The Gigya error of an answer that did not validate. Only `errorCode` and `errorMessage` are read.
-        static func describeError(_ json: JSONValue) -> String {
-            guard case .object(let object) = json, case .number(let code) = object["errorCode"] else { return "" }
-            var text = "; Gigya error \(MobileOAuth.errorCode(code))"
-            if case .string(let message) = object["errorMessage"] {
-                text += ": " + String(message.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(200))
-            }
-            return text
+        static func describeError(code: Int, _ json: JSONValue) -> String {
+            "; Gigya error \(code)" + (json["errorMessage"]?.stringValue.flatMap { logExcerpt($0) }.map { ": \($0)" } ?? "")
         }
     }
 
@@ -344,12 +342,15 @@ struct MobileOAuth: Sendable {
         let target = URL(string: url) ?? settings.tokenEndpoint
         let json = try TokenResponse.json(response, url: target, context: context)
         let invalid = GigyaResult.invalidFields(json)
-        guard invalid.isEmpty, let code = json["errorCode"]?.doubleValue else {
-            throw DaikinError(
-                "\(context): \(target.host ?? "") returned an unexpected response (HTTP \(response.status), "
-                    + "missing or malformed: \(invalid.joined(separator: ", "))\(GigyaResult.describeError(json)))")
+        let code = json["errorCode"]?.doubleValue.map(Self.errorCode)
+        guard invalid.isEmpty, let code else {
+            let message = "\(context): \(target.host ?? "") returned an unexpected response (HTTP \(response.status), "
+                + "missing or malformed: \(invalid.joined(separator: ", "))\(code.map { GigyaResult.describeError(code: $0, json) } ?? ""))"
+            // A refusal of the request (4xxxxx) stays one whatever else its answer holds: it is not sent again.
+            if let code, CredentialsRejected.isRequestError(code) { throw CredentialsRejected(message: message, gigyaErrorCode: code) }
+            throw DaikinError(message)
         }
-        return GigyaResult(json: json, errorCode: Self.errorCode(code))
+        return GigyaResult(json: json, errorCode: code)
     }
 
     /// Gigya's code as an integer that never traps; anything but an exact 0 stays a failure (`errorCode !== 0`).
@@ -410,16 +411,12 @@ struct MobileOAuth: Sendable {
                 rejected.withLockedValue { $0 = nil }
                 return tokens
             } catch let error as OAuthError where error.isInvalidGrant && canLogIn {
-                if let earlier = rejected.withLockedValue({ $0 }) {
-                    if earlier.registration != nil {
-                        var again = earlier
-                        again.message = "Refresh token rejected, and the login was refused earlier: \(earlier.message)"
-                        throw again
-                    }
-                    throw CredentialsRejected(
-                        message: "Refresh token rejected, and the configured credentials were rejected earlier (\(earlier.message)). "
-                            + "Check the email and password, then sign in again on Add accessories in the Homeswift UI.",
-                        gigyaErrorCode: earlier.gigyaErrorCode)
+                if var again = rejected.withLockedValue({ $0 }) {
+                    again.message = again.registration != nil
+                        ? "Refresh token rejected, and the login was refused earlier: \(again.message)"
+                        : "Refresh token rejected, and the configured credentials were rejected earlier (\(again.message)). "
+                            + "Check the email and password, then sign in again on Add accessories in the Homeswift UI."
+                    throw again
                 }
                 log("Refresh token rejected (invalid_grant), logging in again with the configured credentials...")
                 do {
