@@ -360,6 +360,10 @@ struct OAuthTests {
         await #expect(throws: CredentialsRejected.self) { try await client.accessToken() }
         // The second refresh sent nothing.
         #expect(logins(gigya) == 1)
+        // A registration that itself answers "still pending" is the same refusal, not an error tried again for ever.
+        let unfinished = Gigya(login: pendingLogin, register: ["errorCode": 206001, "errorMessage": "Account Pending Registration"])
+        await #expect(throws: Self.pending) { try await mobile(unfinished, log: LogRecorder()).authenticate() }
+        #expect(logins(unfinished) == 1)
         // A server error of the registration may pass: it stays an error that is tried again.
         let busy = Gigya(login: ["errorCode": 206001, "regToken": "reg", "data": ["profile": [:]]], register: ["errorCode": 500001, "errorMessage": "General Server Error"])
         await #expect(throws: DaikinError("Registration completion failed (500001): General Server Error")) { try await mobile(busy, log: LogRecorder()).authenticate() }
@@ -400,15 +404,26 @@ struct OAuthTests {
         let malformed = Gigya(login: [
             "errorCode": 400006, "errorMessage": "Invalid  parameter\nvalue", "errorDetails": ["secret-detail"], "sessionInfo": ["login_token": ["secret-token"]],
         ])
-        await #expect(throws: DaikinError(
-            "Login failed: cdc.daikin.eu returned an unexpected response (HTTP 200, missing or malformed: errorDetails, sessionInfo.login_token; "
-                + "Gigya error 400006: Invalid parameter value)")) {
+        // Still a refusal of the request (4xxxxx): one that is not sent again, as before it named its fields.
+        await #expect(throws: CredentialsRejected(
+            message: "Login failed: cdc.daikin.eu returned an unexpected response (HTTP 200, missing or malformed: errorDetails, sessionInfo.login_token; "
+                + "Gigya error 400006: Invalid parameter value)", gigyaErrorCode: 400006)) {
             try await mobile(malformed, log: LogRecorder()).authenticate()
         }
         let scalar = Gigya(login: ["errorCode": 0, "sessionInfo": "secret-session"])
         await #expect(throws: DaikinError("Login failed: cdc.daikin.eu returned an unexpected response (HTTP 200, missing or malformed: sessionInfo; Gigya error 0)")) {
             try await mobile(scalar, log: LogRecorder()).authenticate()
         }
+    }
+
+    /// A `null` is an absent field: an answer the login read before is not one it refuses now.
+    @Test func aNullFieldIsAnAbsentOne() async throws {
+        let null = JSONValue.null
+        let gigya = Gigya(login: ["errorCode": 0, "errorMessage": null, "errorDetails": null, "regToken": null, "sessionInfo": ["login_token": "login-token-xyz"]])
+        #expect(try await mobile(gigya, log: LogRecorder()).authenticate().access_token == "access-token-final")
+        let pending = Gigya(login: ["errorCode": 206001, "regToken": "reg", "sessionInfo": null, "data": ["profile": [:]]], register: ["errorCode": 0, "sessionInfo": ["login_token": null]])
+        #expect(try await mobile(pending, log: LogRecorder()).authenticate().access_token == "access-token-final")
+        #expect(logins(pending) == 2)
     }
 
     /// Gigya's code from JSON never traps, and only an exact 0 is a success.
