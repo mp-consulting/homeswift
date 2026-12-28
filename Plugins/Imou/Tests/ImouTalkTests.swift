@@ -314,6 +314,13 @@ func feed(_ continuation: AsyncStream<PCMFrame>.Continuation, count: Int, sample
         return Fixture(camera: camera, talkCamera: talkCamera, talk: talk, log: log)
     }
 
+    @Test func halvingAveragesEachPair() {
+        #expect(ImouTalk.halve([.max, .max, .min, .min, -1, 0, 100, 201]) == [.max, .min, 0, 150])
+        // A last one without a partner is left out.
+        #expect(ImouTalk.halve([10, 20, 30]) == [15])
+        #expect(ImouTalk.halve([10]).isEmpty && ImouTalk.halve([]).isEmpty)
+    }
+
     @Test func postAudioSendsALawInPiecesOf1024() async throws {
         let f = fixture()
         let (talk, frames) = makeTalk()
