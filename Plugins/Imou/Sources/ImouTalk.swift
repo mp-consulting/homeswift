@@ -362,7 +362,11 @@ actor ImouTalk {
 
     /// 16 kHz to 8 kHz: each pair of samples averaged.
     static func halve(_ samples: [Int16]) -> [Int16] {
-        stride(from: 0, to: samples.count - 1, by: 2).map { Int16((Int(samples[$0]) + Int(samples[$0 + 1])) / 2) }
+        // In steps: as one expression, the compiler sometimes takes too long to check its types.
+        stride(from: 0, to: samples.count - 1, by: 2).map { (index: Int) -> Int16 in
+            let sum = Int(samples[index]) + Int(samples[index + 1])
+            return Int16(sum / 2)
+        }
     }
 
     /// Sends `bytes` within the write timeout; a camera that does not read ends the Talk.
